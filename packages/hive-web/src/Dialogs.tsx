@@ -9,7 +9,7 @@ import {
 } from "react";
 import { readMessage, useLiveRead } from "./live";
 import { type HiveSession, membersSchema } from "./live-contract";
-import { areaPath, type Board, type Issue } from "./model";
+import { areaPath, type Board, type Issue, projectLabel } from "./model";
 
 export type DialogKind = "area" | "project" | "add-issue";
 
@@ -82,13 +82,20 @@ export function TaskDialog({
   onAdd,
 }: DialogProps) {
   const [error, setError] = useState("");
-  const [project, setProject] = useState(selectedProject);
+  const projects = board.projects.filter(
+    (entry) => !entry.status || entry.status === "active",
+  );
+  const [project, setProject] = useState(() =>
+    projects.some((entry) => entry.id === selectedProject)
+      ? selectedProject
+      : "",
+  );
   const [area, setArea] = useState("");
   const [candidate, setCandidate] = useState("");
   const [filter, setFilter] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
-  const projectId = board.projects.find((entry) => entry.id === project)?.id;
+  const projectId = projects.find((entry) => entry.id === project)?.id;
   const membership = useLiveRead(
     session,
     kind === "add-issue" && projectId ? `project/${projectId}` : null,
@@ -164,9 +171,9 @@ export function TaskDialog({
                 }}
               >
                 <option value="">Project 선택</option>
-                {board.projects.map((entry) => (
+                {projects.map((entry) => (
                   <option key={entry.id} value={entry.id}>
-                    {entry.name}
+                    {projectLabel(board.projects, entry)}
                   </option>
                 ))}
               </select>

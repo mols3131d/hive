@@ -28,6 +28,8 @@ import { readMessage, useLiveRead } from "./live";
 import {
   type HiveSession,
   issueDetailSchema,
+  issueTypes,
+  maxAdditionalScopes,
   membersSchema,
   type PlanningInput,
   recordId,
@@ -45,6 +47,7 @@ import {
   issueProjects,
   linkIssue,
   type Project,
+  projectLabel,
   readBoard,
   readLastIssue,
   rememberIssue,
@@ -207,6 +210,7 @@ export function App({
   );
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [notice, setNotice] = useState("");
+  const [noticeLink, setNoticeLink] = useState<string>();
   const [reportScopes, setReportScopes] = useState<{
     route: string;
     values: string[];
@@ -227,6 +231,17 @@ export function App({
   const projectFilter = route.query.get("project") ?? "";
   const areaFilter = route.query.get("area") ?? "";
   const statusFilter = route.query.get("status") ?? "";
+  const typeFilter = route.query.get("type") ?? "";
+  const priorityFilter = route.query.get("priority") ?? "";
+  const labelFilter = route.query.get("label") ?? "";
+  const activeLabel = session?.labels.find((entry) => entry.id === labelFilter);
+  const labeledIssues = useLiveRead(
+    session,
+    route.view === "issues" && !route.id && activeLabel
+      ? `label/${activeLabel.id}`
+      : null,
+    membersSchema,
+  );
   const selectedProject =
     projectFilter ||
     (route.view === "home" && !session && !route.query.has("project")
@@ -366,6 +381,7 @@ export function App({
     const saved = saveBoard(next);
     setBoard(next);
     setDialog(null);
+    setNoticeLink(undefined);
     setNotice(
       saved
         ? message
@@ -376,6 +392,7 @@ export function App({
 
   async function runPlanning(input: PlanningInput) {
     if (!write || writeBlocked) return "진행 중인 요청부터 확인해 주세요.";
+    const originalRoute = location.hash;
     let result: WriteStatus;
     try {
       result = await write(input);
@@ -387,8 +404,26 @@ export function App({
     if (result.state === "refused") return writeMessage(result.code);
     setDialog(null);
     if (result.state === "confirmed" && !result.runtimePending) {
+      const issueNumber = session?.issues.find(
+        (entry) => entry.recordId === result.issue,
+      )?.id;
+      const target =
+        result.kind === "membership" &&
+        project?.id === result.record &&
+        route.view === "projects"
+          ? current
+          : planningLink(result);
       setNotice(planningMessage(result));
-      location.hash = planningLink(result);
+      setNoticeLink(
+        issueNumber
+          ? link(`issues/${issueNumber}`, {
+              from: target,
+              project: result.record,
+            })
+          : undefined,
+      );
+      if (location.hash === originalRoute && target !== originalRoute)
+        location.hash = target;
     }
   }
 
@@ -739,10 +774,11 @@ export function App({
       );
       return (
         <Page
-          title={project.name}
+          title={projectLabel(board.projects, project)}
           back={link("projects")}
           actions={
-            canWrite && (
+            canWrite &&
+            (!project.status || project.status === "active") && (
               <button
                 type="button"
                 className="button primary"
@@ -802,7 +838,7 @@ export function App({
             >
               <Layers3 size={19} />
               <div>
-                <b>{entry.name}</b>
+                <b>{projectLabel(board.projects, entry)}</b>
                 {!session && (
                   <small>
                     소속 Issue {board.memberships[entry.id]?.length ?? 0}건
@@ -831,12 +867,27 @@ export function App({
       );
     }
     if (!issue) {
+      function changeFilter(name: string, value: string) {
+        const query = new URLSearchParams(route.query);
+        if (value) query.set(name, value);
+        else query.delete(name);
+        location.hash = link("issues", Object.fromEntries(query));
+      }
+
       const entries = issues.filter(
         (entry) =>
           (!projectFilter ||
             board.memberships[projectFilter]?.includes(entry.id)) &&
           (!areaFilter || entry.areaId === areaFilter) &&
-          (!statusFilter || entry.status === statusFilter),
+          (!statusFilter || entry.status === statusFilter) &&
+          (!typeFilter || entry.type === typeFilter) &&
+          (!priorityFilter ||
+            (entry.priority !== null &&
+              String(entry.priority) === priorityFilter)) &&
+          (!session ||
+            !labelFilter ||
+            (entry.recordId &&
+              labeledIssues?.data?.issues.includes(entry.recordId))),
       );
       return (
         <Page title="Issues">
@@ -847,17 +898,13 @@ export function App({
                 <select
                   value={projectFilter}
                   onChange={(event) => {
-                    location.hash = link("issues", {
-                      project: event.target.value,
-                      area: areaFilter,
-                      status: statusFilter,
-                    });
+                    changeFilter("project", event.target.value);
                   }}
                 >
                   <option value="">전체</option>
                   {board.projects.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {entry.name}
+                      {projectLabel(board.projects, entry)}
                     </option>
                   ))}
                 </select>
@@ -867,11 +914,7 @@ export function App({
                 <select
                   value={areaFilter}
                   onChange={(event) => {
-                    location.hash = link("issues", {
-                      project: projectFilter,
-                      area: event.target.value,
-                      status: statusFilter,
-                    });
+                    changeFilter("area", event.target.value);
                   }}
                 >
                   <option value="">전체</option>
@@ -887,11 +930,7 @@ export function App({
                 <select
                   value={statusFilter}
                   onChange={(event) => {
-                    location.hash = link("issues", {
-                      project: projectFilter,
-                      area: areaFilter,
-                      status: event.target.value,
-                    });
+                    changeFilter("status", event.target.value);
                   }}
                 >
                   <option value="">전체</option>
@@ -902,20 +941,85 @@ export function App({
                   ))}
                 </select>
               </label>
+              {session && (
+                <>
+                  <label>
+                    유형{" "}
+                    <select
+                      value={typeFilter}
+                      onChange={(event) =>
+                        changeFilter("type", event.target.value)
+                      }
+                    >
+                      <option value="">전체</option>
+                      {issueTypes.options.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    우선순위{" "}
+                    <select
+                      value={priorityFilter}
+                      onChange={(event) =>
+                        changeFilter("priority", event.target.value)
+                      }
+                    >
+                      <option value="">전체</option>
+                      {[0, 1, 2, 3].map((priority) => (
+                        <option key={priority} value={priority}>
+                          P{priority}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    레이블{" "}
+                    <select
+                      value={labelFilter}
+                      onChange={(event) =>
+                        changeFilter("label", event.target.value)
+                      }
+                    >
+                      <option value="">전체</option>
+                      {session.labels.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
             </div>
             {membershipState()}
-            {(!session ||
-              !activeProject ||
-              (membership?.data &&
-                (entries.length > 0 || !membership.data.truncated))) && (
-              <IssueList
-                board={board}
-                entries={entries}
-                current={lastIssue}
-                from={current}
-                projectId={projectFilter}
-              />
+            {session && labelFilter && !labeledIssues?.data && (
+              <p
+                className="empty"
+                role={!activeLabel || labeledIssues?.error ? "alert" : "status"}
+              >
+                {!activeLabel
+                  ? "선택한 레이블을 찾을 수 없습니다."
+                  : labeledIssues?.error
+                    ? readMessage(labeledIssues.error)
+                    : "레이블에 연결된 Issue를 불러오는 중입니다."}
+              </p>
             )}
+            {(!session || !labelFilter || labeledIssues?.data) &&
+              (!session ||
+                !activeProject ||
+                (membership?.data &&
+                  (entries.length > 0 || !membership.data.truncated))) && (
+                <IssueList
+                  board={board}
+                  entries={entries}
+                  current={lastIssue}
+                  from={current}
+                  projectId={projectFilter}
+                />
+              )}
           </section>
         </Page>
       );
@@ -1015,6 +1119,18 @@ export function App({
                 </Suspense>
               ) : (
                 <p className="muted">저장된 본문이 없습니다.</p>
+              )}
+              {issueDetail?.data?.acceptanceCriteria && (
+                <>
+                  <h2>완료 기준</h2>
+                  <Suspense
+                    fallback={
+                      <p className="muted">완료 기준을 불러오는 중입니다.</p>
+                    }
+                  >
+                    <Markdown body={issueDetail.data.acceptanceCriteria} />
+                  </Suspense>
+                </>
               )}
             </section>
             <section className="panel list-panel">
@@ -1119,8 +1235,9 @@ export function App({
                       defaultValue={reportScopes?.values}
                       onChange={(event) => {
                         event.target.setCustomValidity(
-                          event.target.selectedOptions.length > 8
-                            ? "범위를 최대 8개까지 선택해 주세요."
+                          event.target.selectedOptions.length >
+                            maxAdditionalScopes
+                            ? `범위를 최대 ${maxAdditionalScopes}개까지 선택해 주세요.`
                             : "",
                         );
                       }}
@@ -1138,6 +1255,20 @@ export function App({
                             {entry.name}
                           </option>
                         ))}
+                      </optgroup>
+                      <optgroup label="Issues">
+                        {session?.issues
+                          .filter(
+                            (entry) => entry.recordId !== reportIssue?.recordId,
+                          )
+                          .map((entry) => (
+                            <option
+                              key={entry.recordId}
+                              value={`issue:${entry.recordId}`}
+                            >
+                              #{entry.id} {entry.title}
+                            </option>
+                          ))}
                       </optgroup>
                       {session?.resources.length ? (
                         <optgroup label="Resources">
@@ -1296,6 +1427,11 @@ export function App({
             <div className="notice" role="status">
               <Check size={16} />
               <span>{notice}</span>
+              {noticeLink && (
+                <a className="text-link" href={noticeLink}>
+                  추가된 Issue 열기
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => setNotice("")}

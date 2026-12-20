@@ -2,8 +2,11 @@ import { execFile } from "node:child_process";
 import { z } from "zod";
 import {
   commitId,
+  fingerprint,
   issueNumber,
   issueStatus,
+  issueTypes,
+  projectStatuses,
   recordId,
   revision,
 } from "../src/live-contract.ts";
@@ -30,13 +33,19 @@ const areaTree = areaFields.extend({
   },
 });
 const named = z.object({ id: recordId, name: z.string() });
-const project = named.extend({ revision });
+const project = named.extend({
+  revision,
+  status: projectStatuses,
+  slug: z.string().nullable().optional(),
+});
 const issueItem = z.object({
   id: recordId,
   number: issueNumber,
   area_id: recordId,
   title: z.string(),
   status: issueStatus,
+  type: issueTypes,
+  priority: z.number().int().min(0).max(3).nullable().default(null),
   revision,
 });
 const links = z.object({ items: z.array(recordId), truncated: z.boolean() });
@@ -158,9 +167,13 @@ export async function connectHive(binary, workspace, actor) {
     );
   }
 
-  function planningCommand(id, input, inspect) {
+  function listLabels(commit) {
+    return list(["label", "list", "--all"], named, commit, "all");
+  }
+
+  function planningCommand(id, input, mode, expectedFingerprint) {
     const actorArgs = ["--actor", actor];
-    if (inspect) {
+    if (mode === "inspect") {
       const condition =
         input.kind === "area"
           ? [
@@ -184,15 +197,22 @@ export async function connectHive(binary, workspace, actor) {
         id,
         "--planning",
         ...condition,
+        "--fingerprint",
+        expectedFingerprint,
         ...actorArgs,
       ];
     }
-    const request = [...actorArgs, "--request-id", id];
+    const request = [
+      ...actorArgs,
+      "--request-id",
+      id,
+      ...(mode === "preview" ? ["--preview"] : []),
+    ];
     if (input.kind === "area")
       return [
         "area",
         "create",
-        "--direct",
+        ...(mode === "preview" ? [] : ["--direct"]),
         `--name=${input.name}`,
         "--slug",
         input.slug,
@@ -223,18 +243,20 @@ export async function connectHive(binary, workspace, actor) {
     ];
   }
 
-  async function planning(id, input, inspect) {
+  function planningKind(input) {
+    return {
+      area: "area.create",
+      project: "project.create",
+      membership: "project.add-issue",
+    }[input.kind];
+  }
+
+  async function planning(id, input, mode, expectedFingerprint) {
     const { data, context } = await read(
-      planningCommand(id, input, inspect),
+      planningCommand(id, input, mode, expectedFingerprint),
       z.object({
         request_id: z.literal(id),
-        kind: z.literal(
-          {
-            area: "area.create",
-            project: "project.create",
-            membership: "project.add-issue",
-          }[input.kind],
-        ),
+        kind: z.literal(planningKind(input)),
         outcome: z.enum(["confirmed", "replayed"]),
         confirmed_commit: commitId,
         runtime_pending: z.boolean().default(false),
@@ -260,14 +282,34 @@ export async function connectHive(binary, workspace, actor) {
       kind: input.kind,
       state: "confirmed",
       record,
+      issue: input.kind === "membership" ? input.issue : undefined,
       runtimePending: data.runtime_pending,
     };
   }
 
   return {
     workspaceId,
-    apply: (id, input) => planning(id, input, false),
-    inspect: (id, input) => planning(id, input, true),
+    apply: (id, input) => planning(id, input, "apply"),
+    inspect: (id, input, expectedFingerprint) =>
+      planning(id, input, "inspect", expectedFingerprint),
+    async fingerprint(id, input) {
+      const { data } = await read(
+        planningCommand(id, input, "preview"),
+        z.object({
+          outcome: z.literal("preview"),
+          request: z.object({
+            binding: z.object({
+              operation: z.literal(planningKind(input)),
+              workspace_id: z.literal(workspaceId),
+              actor_ref: z.literal(actor),
+              request_id: z.literal(id),
+              fingerprint,
+            }),
+          }),
+        }),
+      );
+      return data.request.binding.fingerprint;
+    },
     async snapshot() {
       const { data, context } = await read(
         ["area", "tree"],
@@ -275,27 +317,52 @@ export async function connectHive(binary, workspace, actor) {
       );
       checkScope(context, "roots");
       const commit = context.db_commit;
-      const [projects, issues, resources] = await Promise.all([
+      const [projects, issues, resources, labels] = await Promise.all([
         list(["project", "list"], project, commit, "all"),
         list(["issue", "list", "--all"], issueItem, commit, "all"),
         list(["resource", "list", "--all"], named, commit, "all"),
+        listLabels(commit),
       ]);
       return {
         commit,
         areas: flattenAreas(data.roots),
         projects,
         resources,
+        labels,
         issues: issues.map(
-          ({ number, id, area_id, title, status, revision }) => ({
+          ({
+            number,
+            id,
+            area_id,
+            title,
+            status,
+            type,
+            priority,
+            revision,
+          }) => ({
             id: number,
             recordId: id,
             areaId: area_id,
             title,
             status,
+            type,
+            priority,
             revision,
           }),
         ),
       };
+    },
+    async labeledIssues(id, commit) {
+      const { name } =
+        (await listLabels(commit)).find((item) => item.id === id) ?? {};
+      if (name === undefined) throw new ReadError("NOT_FOUND");
+      const items = await list(
+        ["issue", "list", "--all", `--label=${name}`],
+        issueItem,
+        commit,
+        "all",
+      );
+      return { issues: items.map((item) => item.id), truncated: false };
     },
     async members(id, commit) {
       const items = await list(
@@ -311,7 +378,10 @@ export async function connectHive(binary, workspace, actor) {
       const { data, context } = await read(
         ["issue", "show", id],
         z.object({
-          issue: issueItem.extend({ body: z.string().nullable().optional() }),
+          issue: issueItem.extend({
+            body: z.string().nullable().optional(),
+            acceptance_criteria: z.string().nullable().optional(),
+          }),
           projects: links,
         }),
         commit,
@@ -320,6 +390,7 @@ export async function connectHive(binary, workspace, actor) {
         throw new ReadError("SCOPE_MISMATCH");
       return {
         body: data.issue.body ?? null,
+        acceptanceCriteria: data.issue.acceptance_criteria ?? null,
         projects: data.projects.items,
         projectsTruncated: data.projects.truncated,
       };

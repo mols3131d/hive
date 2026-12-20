@@ -57,7 +57,7 @@ npm run start -w hive-web -- \
 
 Open `http://127.0.0.1:4174` in a browser, including an IDE or ADE integrated
 browser. The launcher starts in read-only mode. Add `--actor YOUR-OPERATOR-REF`
-to enable direct Area creation, Project creation, and adding an existing
+with Linux `flock` available to enable direct Area creation, Project creation, and adding an existing
 Issue to a Project. Use a trusted single-user environment because local
 processes can reach the loopback port. Use a disposable workspace to try
 the workflow. `--port` selects another loopback port.

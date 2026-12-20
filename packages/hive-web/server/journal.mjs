@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   link,
   lstat,
@@ -9,8 +11,14 @@ import {
   unlink,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { planningInput, requestId, writeStatus } from "../src/live-contract.ts";
+import { dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
+import {
+  fingerprint,
+  planningInput,
+  requestId,
+  writeStatus,
+} from "../src/live-contract.ts";
 import { ReadError } from "./hive.mjs";
 
 const refusals = new Set([
@@ -22,6 +30,42 @@ const refusals = new Set([
   "REQUEST_CONFLICT",
   "STALE_REVISION",
 ]);
+const intentSchema = z.union([
+  z.object({ input: planningInput, fingerprint }),
+  planningInput.transform((input) => ({ input, fingerprint: undefined })),
+]);
+
+async function syncDirectory(directory) {
+  const handle = await open(directory, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function lockJournal(directory) {
+  const handle = await open(
+    join(directory, "launcher.lock"),
+    constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    // flock attaches to the inherited open description, which this launcher retains.
+    const exit = await new Promise((resolve, reject) => {
+      const child = spawn("flock", ["--exclusive", "--nonblock", "3"], {
+        stdio: ["ignore", "ignore", "ignore", handle.fd],
+      });
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+    if (exit !== 0) throw new ReadError("JOURNAL_LOCKED");
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
 
 async function readJson(path, schema) {
   try {
@@ -59,24 +103,24 @@ export async function openJournal(hive, actor) {
   if (!isAbsolute(root)) throw new Error("XDG_STATE_HOME must be absolute.");
   const account = createHash("sha256").update(actor).digest("hex");
   const directory = join(root, "hive-web", hive.workspaceId, account);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const created = await mkdir(directory, { recursive: true, mode: 0o700 });
   const stat = await lstat(directory);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
     throw new Error(
       "Hive Web's request directory must be private to the operator.",
     );
 
+  if (created) {
+    for (let parent = dirname(directory); ; parent = dirname(parent)) {
+      await syncDirectory(parent);
+      if (parent === dirname(created)) break;
+    }
+  }
+  const lock = await lockJournal(directory);
+
   const requestPath = (id) => join(directory, `${id}.request.json`);
   const resultPath = (id) => join(directory, `${id}.result.json`);
   let active = false;
-  const syncDirectory = async () => {
-    const handle = await open(directory, "r");
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  };
 
   async function pending() {
     for (const name of await readdir(directory)) {
@@ -88,20 +132,24 @@ export async function openJournal(hive, actor) {
   }
 
   async function load(id) {
-    const input = await readJson(requestPath(id), planningInput);
-    if (!input) throw new ReadError("NOT_FOUND");
-    return input;
+    const intent = await readJson(requestPath(id), intentSchema);
+    if (!intent) throw new ReadError("NOT_FOUND");
+    return intent;
   }
 
-  async function inspect(id, input) {
+  async function inspect(id, intent) {
+    const { input } = intent;
     const saved = await readJson(resultPath(id), writeStatus);
     if (saved?.state === "refused") return saved;
+    let checked;
     try {
-      return await hive.inspect(id, input);
+      const expected =
+        intent.fingerprint ?? (await hive.fingerprint(id, input));
+      checked = await hive.inspect(id, input, expected);
     } catch (error) {
+      const code = error instanceof ReadError ? error.code : "OUTCOME_UNKNOWN";
       if (saved?.state === "confirmed") {
-        // A stopped runtime cannot undo the already verified response.
-        return { ...saved, runtimePending: true };
+        return { id, kind: input.kind, state: "historical", code };
       }
       return {
         id,
@@ -109,18 +157,20 @@ export async function openJournal(hive, actor) {
         state: "unknown",
         canRetry:
           !active && error instanceof ReadError && error.code === "NOT_FOUND",
-        code: error instanceof ReadError ? error.code : "OUTCOME_UNKNOWN",
+        code,
       };
     }
+    return save(checked);
   }
 
   async function save(result) {
     await createJson(resultPath(result.id), result);
-    await syncDirectory();
+    await syncDirectory(directory);
     return result;
   }
 
-  async function apply(id, input) {
+  async function apply(id, intent) {
+    const { input } = intent;
     let result;
     try {
       result = await hive.apply(id, input);
@@ -133,7 +183,7 @@ export async function openJournal(hive, actor) {
           code: error.code,
         });
       }
-      return inspect(id, input);
+      return inspect(id, intent);
     }
     return save(result);
   }
@@ -149,19 +199,26 @@ export async function openJournal(hive, actor) {
   }
 
   return {
+    close: () => lock.close(),
     pending,
     async submit(id, input) {
       return exclusively(async () => {
         const waiting = await pending();
         if (waiting && waiting !== id) throw new ReadError("PENDING_REQUEST");
-        if (!(await createJson(requestPath(id), input))) {
+        if (waiting === id) {
           const original = await load(id);
-          if (JSON.stringify(original) !== JSON.stringify(input))
+          if (JSON.stringify(original.input) !== JSON.stringify(input))
             throw new ReadError("REQUEST_CONFLICT");
           return inspect(id, original);
         }
-        await syncDirectory();
-        return apply(id, input);
+        const intent = {
+          input,
+          fingerprint: await hive.fingerprint(id, input),
+        };
+        if (!(await createJson(requestPath(id), intent)))
+          throw new ReadError("PENDING_REQUEST");
+        await syncDirectory(directory);
+        return apply(id, intent);
       });
     },
     async status(id) {
@@ -179,15 +236,15 @@ export async function openJournal(hive, actor) {
     },
     async acknowledge(id) {
       return exclusively(async () => {
-        const input = await readJson(requestPath(id), planningInput);
-        if (!input) return { acknowledged: true };
-        const result = await inspect(id, input);
+        const intent = await readJson(requestPath(id), intentSchema);
+        if (!intent) return { acknowledged: true };
+        const result = await inspect(id, intent);
         if (result.state === "unknown") throw new ReadError("OUTCOME_UNKNOWN");
         await unlink(requestPath(id));
         await unlink(resultPath(id)).catch((error) => {
           if (error.code !== "ENOENT") throw error;
         });
-        await syncDirectory();
+        await syncDirectory(directory);
         return { acknowledged: true };
       });
     },

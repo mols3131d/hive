@@ -6,7 +6,12 @@ const areaSchema = z.object({
   slug: z.string(),
   parentId: z.string().nullable(),
 });
-const projectSchema = z.object({ id: z.string(), name: z.string() });
+const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.enum(["active", "completed", "archived"]).optional(),
+  slug: z.string().nullable().optional(),
+});
 const boardSchema = z.object({
   areas: z.array(areaSchema),
   projects: z.array(projectSchema),
@@ -16,6 +21,13 @@ const boardSchema = z.object({
 export type Board = z.infer<typeof boardSchema>;
 export type Area = z.infer<typeof areaSchema>;
 export type Project = z.infer<typeof projectSchema>;
+export function projectLabel(projects: Project[], project: Project) {
+  return projects.some(
+    (entry) => entry.id !== project.id && entry.name === project.name,
+  )
+    ? `${project.name} · ${project.slug ?? project.id}`
+    : project.name;
+}
 export const statuses = {
   backlog: "대기",
   todo: "할 일",
@@ -32,6 +44,8 @@ export type Issue = {
   status: Status;
   body?: string;
   recordId?: string;
+  type?: string;
+  priority?: number | null;
 };
 export type Artifact = {
   id: string;

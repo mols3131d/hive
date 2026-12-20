@@ -23,6 +23,8 @@ jobs:
       - run: mise exec -- npm ci --ignore-scripts
       - run: mise exec -- npm ls --workspace hive-web --depth=0
       - run: mise exec -- npm run typecheck:scripts
+      - run: mise exec -- npm test -w hive-web
+      - run: mise exec -- npm run build -w hive-web
       - run: mise exec -- node --test tools/hive-qa/tests/hive-qa-boundaries.test.ts tools/hive-qa/src/reporting/report.test.ts
       - run: mise exec -- rulesync doctor --strict
       - run: bash tests/scripts/hive-reader.test.bash

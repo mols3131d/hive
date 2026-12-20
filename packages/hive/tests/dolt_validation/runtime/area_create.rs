@@ -351,6 +351,54 @@ fn area_create_guards_root_and_child_and_recovers() {
             committed
         );
 
+        let direct_request = id(71);
+        let direct = [
+            "area",
+            "create",
+            "--direct",
+            "--slug",
+            "direct-area",
+            "--name",
+            NAME,
+            "--actor",
+            ACTOR,
+            "--request-id",
+            &direct_request,
+        ];
+        let written = run(&direct, 0);
+        let fingerprint = hash(
+            &json!([
+                1,
+                "area.create",
+                workspace_id,
+                null,
+                ACTOR,
+                null,
+                "direct-area",
+                NAME,
+            ])
+            .to_string(),
+        );
+        let inspect = [
+            "operation",
+            "show",
+            &direct_request,
+            "--planning",
+            "area-create",
+            "--actor",
+            ACTOR,
+            "--fingerprint",
+            fingerprint.as_str(),
+        ];
+        assert_eq!(
+            run(&inspect, 0)["data"]["result"],
+            written["data"]["result"]
+        );
+        let mut mismatch = inspect;
+        let other = "0".repeat(64);
+        mismatch[8] = &other;
+        assert_eq!(run(&mismatch, 5)["error"]["code"], "REQUEST_CONFLICT");
+
         // Seed two independently invalid introductions with matching current decisions.
         // The synthetic writer connection can stage exactly the rows under test.
         for (request, area, revision, slug, wrong_evidence) in [

@@ -979,6 +979,7 @@ pub(super) struct PlanningInspection<'a> {
     pub(super) area: Option<&'a str>,
     pub(super) project: Option<&'a str>,
     pub(super) issue: Option<&'a str>,
+    pub(super) fingerprint: Option<&'a str>,
 }
 
 impl PlanningInspection<'_> {
@@ -1001,6 +1002,9 @@ impl PlanningInspection<'_> {
         };
         if receipt.kind != self.kind.name() || receipt.actor_ref != self.actor {
             return Err(workflow::unverified());
+        }
+        if let Some(expected) = self.fingerprint {
+            check_fingerprint(&receipt.fingerprint, expected, self.kind)?;
         }
         let scoped = ScopedReceipt::read(
             snapshot,

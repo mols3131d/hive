@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   additionalScope,
   commitId,
+  maxAdditionalScopes,
   planningInput,
   recordId,
   requestId,
@@ -27,7 +28,7 @@ const mime = {
   ".svg": "image/svg+xml",
 };
 const index = new URL("index.html", dist);
-const additionalScopes = z.array(additionalScope).max(8);
+const additionalScopes = z.array(additionalScope).max(maxAdditionalScopes);
 const contentPolicy = [
   "default-src 'self'",
   "font-src 'self' data:",
@@ -242,6 +243,8 @@ async function main() {
         result = await hive.issue(record.data, commit.data);
       else if (action === "reports" && !second)
         result = await hive.reports(record.data, commit.data);
+      else if (action === "label" && !second)
+        result = await hive.labeledIssues(record.data, commit.data);
       else if (action === "report" && artifact.success) {
         const scopes = additionalScopes.safeParse(parameters.getAll("scope"));
         if (!scopes.success) {
@@ -280,6 +283,7 @@ async function main() {
       `Could not start the Hive Web listener (${error.code ?? "unknown"}).`,
     );
     process.exitCode = 1;
+    void journal?.close();
   });
   server.listen(port, bind, () =>
     console.log(

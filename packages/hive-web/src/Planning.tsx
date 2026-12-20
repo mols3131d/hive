@@ -59,6 +59,9 @@ export function usePlanning(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lock = useRef(false);
+  const original = useRef<{ id: string; input: PlanningInput } | undefined>(
+    undefined,
+  );
   const token = info?.writable ? info.token : undefined;
 
   async function call(
@@ -86,14 +89,13 @@ export function usePlanning(
         pendingSchema,
       );
       if (!result.id) return;
-      const current = await readJson(
-        await fetchData(
-          `/api/write/${result.id}`,
-          token ?? "",
-          controller.signal,
-        ),
-        writeStatus,
+      const response = await fetchData(
+        `/api/write/${result.id}`,
+        token ?? "",
+        controller.signal,
       );
+      if (response.status === 404) return;
+      const current = await readJson(response, writeStatus);
       if (!controller.signal.aborted) setStatus(current);
     }
     checkPending()
@@ -126,11 +128,13 @@ export function usePlanning(
       ackSchema,
     );
     setStatus(undefined);
+    original.current = undefined;
   }
 
   async function submit(input: PlanningInput) {
     return run(async () => {
       const id = crypto.randomUUID();
+      original.current = { id, input };
       let result: WriteStatus;
       try {
         result = await readJson(
@@ -151,7 +155,8 @@ export function usePlanning(
         result = { id, kind: input.kind, state: "unknown", canRetry: false };
       }
       setStatus(result);
-      if (result.state === "unknown") return result;
+      if (result.state === "unknown" || result.state === "historical")
+        return result;
       if (
         result.state === "refused" &&
         ["STALE_REVISION", "ALREADY_EXISTS"].includes(result.code)
@@ -176,9 +181,16 @@ export function usePlanning(
     if (!status) return;
     try {
       await run(async () => {
-        const path = `/api/write/${status.id}${retry ? "/retry" : ""}`;
+        const replayInput =
+          retry &&
+          status.state === "unknown" &&
+          status.code === "JOURNAL_MISSING" &&
+          original.current?.id === status.id
+            ? original.current.input
+            : undefined;
+        const path = `/api/write/${status.id}${retry && !replayInput ? "/retry" : ""}`;
         const result = await readJson(
-          await call(path, undefined, retry),
+          await call(path, undefined, retry, replayInput),
           writeStatus,
         );
         setStatus(result);
@@ -186,6 +198,25 @@ export function usePlanning(
           await refresh();
       });
     } catch (failure) {
+      if (
+        !retry &&
+        errorCode(failure) === "NOT_FOUND" &&
+        original.current?.id === status.id
+      ) {
+        setStatus({
+          id: status.id,
+          kind: status.kind,
+          state: "unknown",
+          canRetry: true,
+          code: "JOURNAL_MISSING",
+        });
+        return;
+      }
+      if (!retry && errorCode(failure) === "NOT_FOUND") {
+        setStatus(undefined);
+        await refresh();
+        return;
+      }
       setError(writeMessage(errorCode(failure)));
     }
   }
@@ -217,8 +248,10 @@ export function usePlanning(
 
 export function PlanningNotice({
   controller,
+  issueNumber,
 }: {
   controller: ReturnType<typeof usePlanning>;
+  issueNumber?: number;
 }) {
   const { status, busy, error, check, dismiss } = controller;
   if (!status && !error) return null;
@@ -228,15 +261,32 @@ export function PlanningNotice({
         <>
           <p role="status">
             {status.state === "unknown"
-              ? "Hive가 작업을 완료했는지 아직 확인할 수 없습니다."
+              ? status.code === "JOURNAL_MISSING"
+                ? "실행기가 원래 요청을 기록하기 전에 연결이 끊겼습니다. 같은 요청으로 다시 제출할 수 있습니다."
+                : "Hive가 작업을 완료했는지 아직 확인할 수 없습니다."
               : status.state === "refused"
                 ? writeMessage(status.code)
-                : status.runtimePending
-                  ? `${planningMessage(status)} 현재 워크스페이스 조회는 복구 후 가능합니다.`
-                  : planningMessage(status)}
+                : status.state === "historical"
+                  ? "이 요청의 이전 확정 결과는 기록되어 있습니다. 현재 Hive에서 결과를 다시 검증할 수 없습니다."
+                  : status.runtimePending
+                    ? `${planningMessage(status)} 현재 워크스페이스 조회는 복구 후 가능합니다.`
+                    : planningMessage(status)}
           </p>
           <p className="muted">요청 ID {status.id}</p>
           <div className="planning-actions">
+            {status.state === "confirmed" &&
+              !status.runtimePending &&
+              issueNumber && (
+                <a
+                  className="button secondary"
+                  href={link(`issues/${issueNumber}`, {
+                    project: status.record,
+                    from: planningLink(status),
+                  })}
+                >
+                  추가된 Issue 열기
+                </a>
+              )}
             {status.state === "unknown" ? (
               <>
                 <button
@@ -259,14 +309,26 @@ export function PlanningNotice({
                 )}
               </>
             ) : (
-              <button
-                className="button secondary"
-                type="button"
-                disabled={busy}
-                onClick={() => void dismiss()}
-              >
-                확인
-              </button>
+              <>
+                {status.state === "historical" && (
+                  <button
+                    className="button secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void check(false)}
+                  >
+                    결과 다시 확인
+                  </button>
+                )}
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void dismiss()}
+                >
+                  확인
+                </button>
+              </>
             )}
           </div>
         </>

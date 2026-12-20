@@ -242,6 +242,9 @@ pub(crate) struct OperationShowArgs {
     /// Exact destination of an inspected Project membership request.
     #[arg(long, requires = "planning")]
     pub(crate) target_project: Option<String>,
+    /// Require the original request fingerprint in the planning receipt.
+    #[arg(long, requires = "planning")]
+    pub(crate) fingerprint: Option<String>,
     #[arg(long)]
     pub(crate) area: Option<String>,
     #[arg(long)]

@@ -125,9 +125,9 @@ ten pages of 100 records per list and reports when that limit is reached.
   executes `area create --direct`, `project create`, or `project add-issue`.
   The launcher sends the original parent revision or both membership revisions
   when applicable. The synthetic demo preserves local writes for UI testing.
-- The launcher stores the exact request in private local state before dispatch.
+- The launcher stores the exact request and Hive's preview fingerprint in private local state before dispatch.
   It inspects the original receipt with `operation show REQUEST --planning KIND`
-  and the original actor and scope. The inspection reads committed history
+  and the original actor, scope and fingerprint. The inspection reads committed history
   without clearing a pending marker. The UI offers explicit replay of the same
   inputs only after Hive verifies absence in the current snapshot and finds no
   pending operation or earlier receipt. The launcher removes the local record

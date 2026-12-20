@@ -164,6 +164,13 @@ fn inspect_planning(
     let area = args.area.as_deref();
     let project = args.target_project.as_deref();
     let issue = args.issue.as_deref();
+    let fingerprint = args.fingerprint.as_deref();
+    if fingerprint.is_some_and(|value| !receipt_history::valid_sha256(value)) {
+        return Err(DoltFailure::without_context(HiveError::new(
+            ErrorCode::InvalidArgument,
+            "Supply the original lowercase request fingerprint.",
+        )));
+    }
     let kind = match (planning, area, project, issue) {
         (PlanningOperation::AreaCreate, area, None, None) if area.is_none_or(is_uuid_v7) => {
             Kind::AreaCreate
@@ -202,6 +209,7 @@ fn inspect_planning(
         area,
         project,
         issue,
+        fingerprint,
     };
     crate::workspace_runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
         inspection.inspect(snapshot, pending)

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const recordId = z.uuidv7();
 export const requestId = z.uuidv4();
+export const fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
 export const revision = z
   .string()
   .min(1)
@@ -14,10 +15,11 @@ export const issueNumber = z
   .max(Number.MAX_SAFE_INTEGER);
 export const commitId = z.string().regex(/^[0-9a-v]{32}$/);
 export const additionalScope = z.templateLiteral([
-  z.enum(["area", "project", "resource"]),
+  z.enum(["area", "project", "issue", "resource"]),
   ":",
   recordId,
 ]);
+export const maxAdditionalScopes = 99;
 export const issueStatus = z.enum([
   "backlog",
   "todo",
@@ -34,13 +36,22 @@ const area = z.object({
   parentId: recordId.nullable(),
   revision,
 });
-const project = z.object({ id: recordId, name: z.string(), revision });
+export const projectStatuses = z.enum(["active", "completed", "archived"]);
+export const issueTypes = z.enum(["epic", "feature", "task", "bug"]);
+const named = z.object({ id: recordId, name: z.string() });
+const project = named.extend({
+  revision,
+  status: projectStatuses,
+  slug: z.string().nullable().optional(),
+});
 const issue = z.object({
   id: issueNumber,
   recordId,
   areaId: recordId,
   title: z.string(),
   status: issueStatus,
+  type: issueTypes,
+  priority: z.number().int().min(0).max(3).nullable(),
   revision,
 });
 const report = z.object({ id: recordId, title: z.string() });
@@ -55,7 +66,8 @@ export const snapshotSchema = z.object({
   areas: z.array(area),
   projects: z.array(project),
   issues: z.array(issue),
-  resources: z.array(z.object({ id: recordId, name: z.string() })),
+  resources: z.array(named),
+  labels: z.array(named),
 });
 export const sessionSchema = sessionInfoSchema.extend(snapshotSchema.shape);
 export const membersSchema = z.object({
@@ -64,6 +76,7 @@ export const membersSchema = z.object({
 });
 export const issueDetailSchema = z.object({
   body: z.string().nullable(),
+  acceptanceCriteria: z.string().nullable(),
   projects: z.array(recordId),
   projectsTruncated: z.boolean(),
 });
@@ -112,9 +125,11 @@ export const writeStatus = z.discriminatedUnion("state", [
     code: z.string().optional(),
   }),
   submission.extend({ state: z.literal("refused"), code: z.string() }),
+  submission.extend({ state: z.literal("historical"), code: z.string() }),
   submission.extend({
     state: z.literal("confirmed"),
     record: recordId,
+    issue: recordId.optional(),
     runtimePending: z.boolean(),
   }),
 ]);
