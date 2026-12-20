@@ -43,8 +43,10 @@ IDEs and ADEs. Both are primary targets. Keep tasks usable in narrow panels
 and support Chinese, Japanese and Korean input and Markdown throughout.
 Native plugins are optional future integrations. See the
 [Hive Web technology stack](../../docs/architecture/hive-web-stack.md).
-The [MVP design](../../docs/architecture/hive-web-mvp.md) proposes navigation
-and leaves Issue creation and the placement of the dashboard open.
+The [MVP design](../../docs/architecture/hive-web-mvp.md) gives Home a compact
+work status overview and entry points for everyday actions. A developer can
+create an Area or Project, add an existing Issue to a Project, find work and
+resume it from Home. Creating new Issues in the browser is deferred.
 
 ## Product Principles
 

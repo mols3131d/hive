@@ -10,10 +10,10 @@ browser or an embedded IDE or ADE browser without copying identifiers or
 opening a terminal. See the [product brief](../../packages/hive-web/PRODUCT.md)
 and [#181](https://github.com/mols3131d/hive-system/issues/181).
 
-**Design proposal.** Start with synthetic records. The first MVP excludes a
-dedicated screen for reviewing and approving agent proposals. Two product
-choices remain open. The owner can decide whether to include Issue creation
-and whether to combine Home and Dashboard independently of this workflow.
+Start with synthetic records. The first MVP uses Home for work status and
+resuming work. Developers can add existing Issues to Projects and read
+linked records. A dedicated agent proposal review screen and new Issue
+creation are outside the first release.
 
 ## Tasks and current CLI coverage
 
@@ -31,20 +31,12 @@ actions and Artifact authoring. Defer these and Project slug assignment.
 Removing a membership or moving an Issue between Areas would require new
 Hive operations. Keep workspace setup and runtime administration separate.
 
-### Open choice 1 — Create Issues in the first release?
+### Find an existing Issue
 
-**Recommend starting with existing Issues.** A developer can organize work
-already in Hive. The picker must look outside the target Project to find
-candidates. In a newly created, empty Area, offer to browse another Area.
-Creating the Area does not move existing Issues into it.
-
-**Include creation if starting from an empty workspace is essential.** Let the
-developer choose an owning Area, type, title and optional Markdown body.
-`issue create` creates a backlog Issue without a Project. Use its returned
-identity and revision for a separate membership request. If only creation
-succeeds, offer **Open Issue** and **Add to Project**. If creation is uncertain,
-resolve that request before continuing. Test input preservation, IME composition
-and recovery between the two writes.
+The picker must look outside the target Project to find candidates. In a
+newly created, empty Area, offer to browse another Area. Creating the Area
+leaves existing Issues in their owning Areas. If the entire workspace is
+empty, explain that the first Issue can be created through the CLI.
 
 ## Navigation
 
@@ -86,63 +78,64 @@ transient focus and scroll positions in navigation state. On reload, recheck
 access and refetch. If a row disappeared, explain the change and focus the
 list. Never restore a body from an earlier access context.
 
-### Open choice 2 — Combine Home and Dashboard?
+### Home
 
-| Visit | Combined Home | Separate Dashboard |
-| --- | --- | --- |
-| First visit | Show the workspace, Area and Project choices and creation actions. | Home guides setup. Dashboard needs a useful empty state. |
-| Return visit | Resume a still-authorized selection and show scoped Issue links. | Keep Home for resuming work and open Dashboard for cross-Project comparisons. |
-| Narrow panel | Put the primary action first and collapse secondary summaries. | Add a navigation destination and preserve the return path between views. |
+Home answers two questions in the first viewport. What is happening in the
+selected scope, and where can the developer start a task?
 
-**Recommend a combined Home** while the main task is resuming work. Split
-the views if cross-Project analysis becomes a separate recurring task with
-reliable aggregates. Never infer totals from a page of results.
+- **Work status.** Show the current workspace and selected scope above
+  a compact Issue status summary. Link each displayed status to the
+  correspondingly filtered Issue list. Count only a complete result for
+  that scope from one snapshot. With a partial result, show a labelled list
+  of visible Issues and a link to continue browsing. Keep loading, empty
+  and unavailable states distinct.
+- **Everyday actions.** Provide direct entry points for creating an Area,
+  creating a Project, and adding an existing Issue to a Project. When there
+  is no selected Project, choose the destination before choosing the Issue.
+  Keep Issue and Artifact browsing available from the main navigation.
+- **Resume work.** Show a still-authorized previous selection when it is
+  available. When there is no previous selection, offer Issue browsing.
+- **Narrow panels.** Keep the scope and essential status visible near the
+  top, followed by the everyday actions. Stack sections and let action
+  labels wrap. Leave detailed lists further down the page.
 
 ## Connecting to Hive
 
-Use a synthetic adapter first. For the first integration experiment, prefer
-a user-started local launcher that serves the app and maps named operations
-to fixed CLI arguments and validated JSON responses. This reuses the
-independent Rust CLI and its checks. Sharing Rust logic could reduce process
-startup costs but would require a supported library boundary. Measure the
-CLI path before choosing that alternative.
+The local web launcher serves the built app and maps named operations to fixed
+Hive CLI arguments. It binds to loopback, checks the HTTP host, origin and
+session, and verifies CLI responses against the registered workspace identity.
+Hive manages the runtime and checks the selected workspace, revisions, records
+and durable writes. See [Hive Web launch instructions](../DEVELOPMENT.md#hive-web).
 
-Restrict the launcher to loopback, validate the host, origin and session,
-and reject arbitrary commands and filesystem paths. Hive resolves workspace
-and authority. Bind requests to that context on the launcher. A browser
-selection grants no permissions. Stop accepting requests when the launcher
-exits and leave the Hive runtime under its own lifecycle controls.
+### Reading and writing
 
-### Contracts needed before integration
+Home and the lists use a committed snapshot. Detail requests and subsequent
+pages must match it. Reload after an external change. The launcher accepts up to
+ten pages of 100 records per list and reports when that limit is reached.
 
-- **Capabilities and authority.** Coordinate with [#183](https://github.com/mols3131d/hive-system/issues/183)
-  on how Hive reports available actions, rejected operations and exceptional
-  decisions for a person acting directly. Hive must recheck every write.
-  Honor current review requirements without fabricating a decision or
-  impersonating an agent.
-- **Independent scopes.** A separate core change must let the configured
-  reader page through a Project without inheriting a saved Area. Today a
-  [configured Issue list](dolt-workspace-contract.md#configured-record-commands)
-  can intersect both selections. Also verify that the candidate picker
-  can list an Area without silently filtering by the destination Project.
-  If Hive cannot provide the requested scope, report that limitation and
-  never widen the read automatically. [Project details](../../packages/hive/src/dolt/project.rs)
-  and [Issue relations](../../packages/hive/src/dolt/issue.rs) cap references
-  at 25. A truncated list cannot prove absence. Require the effective scope,
-  snapshot and next cursor. Restart a stale page without mixing snapshots.
-- **Original request lookup.** Agree with core on a read-only way to check
-  `area create`, `project create` and `project add-issue` by original request.
-  Current [operation show](../../packages/hive/src/dolt/operation.rs) checks
-  supported Issue operations and requires exact Area and Issue inputs.
-  It cannot verify these three writes. If Issue creation is included, also
-  handle a lost response before the new Issue ID is known.
-
-The CLI option names, lookup response format and retention period for
-unresolved requests remain open.
+- Project views page through `issue list --project PROJECT --project-only`.
+  The launcher verifies the effective Project scope on every page. The Issue
+  picker filters the operator's workspace Issue list by owning Area and omits
+  members of the selected Project. Changing a Project never moves an Issue.
+- Issue bodies and their directly linked Artifact metadata load on demand. The
+  Artifact read starts with the selected Issue. When Hive denies a read, the
+  user can choose additional Areas, Projects, or Resources independently listed
+  by Hive. The denial does not reveal the missing scopes or document body.
+- Setting an operator reference at launch enables three guarded writes. Hive
+  executes `area create --direct`, `project create`, or `project add-issue`.
+  The launcher sends the original parent revision or both membership revisions
+  when applicable. The synthetic demo preserves local writes for UI testing.
+- The launcher stores the exact request in private local state before dispatch.
+  It inspects the original receipt with `operation show REQUEST --planning KIND`
+  and the original actor and scope. The inspection reads committed history
+  without clearing a pending marker. The UI offers explicit replay of the same
+  inputs only after Hive verifies absence in the current snapshot and finds no
+  pending operation or earlier receipt. The launcher removes the local record
+  after confirmation or definitive refusal is acknowledged.
 
 ### Synthetic examples
 
-The table uses pseudocode for proposed adapter messages in one synthetic
+The table uses pseudocode for adapter messages in one synthetic
 session. Letters stand for fictional record IDs, snapshots and revisions.
 The adapter resolves Issue number 42 to its exact ID before the write.
 
@@ -177,7 +170,7 @@ A confirmed write and a blocked workspace can coexist. If the writer stops
 after commit but before removing its pending marker, Hive can still
 [inspect supported receipts](dolt-workspace-contract.md#configured-record-commands)
 while [ordinary reads](../../packages/hive/src/workspace_runtime.rs) remain
-blocked. The proposed lookup must also leave the marker intact. Keep the
+blocked. Planning receipt lookup leaves the marker intact. Keep the
 write confirmed and show that current data is unavailable. If Hive reports
 that recovery is required, wait for authorized Hive recovery and recheck
 access before refreshing. Never resubmit a confirmed write to refresh a view.
@@ -187,8 +180,10 @@ access before refreshing. Never resubmit a confirmed write to refresh a view.
 1. **Synthetic design.** Seed two Areas, a Project with members from both
    Areas, and a separate Issue 42 in A with a directly linked CJK report.
    Exercise the example above. Test independent root and child Area creation,
-   a new Project, an empty Area and a Project with over 25 members. Compare
-   both Home options and exercise partial success if creation is selected.
+   a new Project, an empty Area and a Project with over 25 members. Check
+   Home on first visit and when returning to a still-accessible selection.
+   Verify that a status opens the right scoped list, the Issue picker asks
+   for a destination if needed, and a partial result never shows a total.
 2. **Browser checks.** Follow the [host and CJK checks](hive-web-stack.md#what-to-verify)
    with the same fixtures. Verify Back twice, reload, keyboard focus and
    access changes. Link a second report to both Issue 42 and a Resource.
@@ -208,14 +203,3 @@ access before refreshing. Never resubmit a confirmed write to refresh a view.
    Repeat with the writer interrupted before marker removal. Verify that
    lookup confirms the receipt without clearing the marker, ordinary reads
    stay blocked and the view refreshes after authorized recovery.
-
-## Next design step
-
-Once task scope and navigation are settled, use the
-[native Impeccable workflow](../DEVELOPMENT.md#hive-web-design) in
-`packages/hive-web/`. Confirm the product context and establish the visual
-direction with the user. Run `$impeccable shape` with synthetic scenarios for
-wide and narrow layouts, keyboard paths, loading, empty and error states.
-This design step can proceed while core contracts are pending. Derive
-typography, spacing, focus, themes and CJK wrapping rules from the chosen
-direction in a future `DESIGN.md`.

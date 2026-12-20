@@ -43,6 +43,7 @@ surfaces until a specific integration needs them.
 | Markdown source editing with a separate preview | CodeMirror 6 |
 | Syntax highlighting in Markdown | Shiki via [`@streamdown/code`](https://streamdown.ai/docs/plugins/code) |
 | Diagrams in Markdown | Mermaid via [`@streamdown/mermaid`](https://streamdown.ai/docs/plugins/mermaid) |
+| Equations in Markdown | KaTeX via [`@streamdown/math`](https://streamdown.ai/docs/plugins/math) |
 | Transitions that help users follow changes in the UI | Motion, with reduced-motion support |
 
 ## Where Hive operations run
@@ -72,11 +73,12 @@ react-markdown. Streamdown offers a common component for saved and incremental
 content at a higher bundle cost. Load the viewer when a document is opened
 and measure the production build before adding optional renderers.
 
-Register both optional plugins through Streamdown's `plugins` prop alongside
-`cjk`. Let the code plugin load Shiki languages on demand. Load the diagram
-plugin only for `mermaid` blocks, keep `securityLevel: "strict"` and show the
-source if a diagram fails to render. The plugins supply their rendering engines,
-so the viewer needs no separate Shiki or Mermaid dependencies.
+Use the official Streamdown plugins for code highlighting, diagrams, equations
+and CJK parsing. Let the code plugin load Shiki languages on demand. Load the
+diagram plugin only for documents with a `mermaid` fence. Render diagrams with
+`securityLevel: "strict"` and HTML labels disabled. Show the source if a diagram
+fails to render. Use KaTeX styles with the math plugin and keep the default
+double-dollar delimiters so amounts written with a single dollar stay literal.
 
 - Configure `createCjkPlugin({ singleTilde: false })` so ranges such as
   `1~3일, 5~7일` remain literal and `~~취소~~` still renders as a deletion.
