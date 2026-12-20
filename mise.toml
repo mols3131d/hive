@@ -3,7 +3,7 @@
 [tools]
 node = "26"
 rumdl = "0"
-"npm:@biomejs/biome" = "2"
+"npm:@biomejs/biome" = "2.6.9"
 lefthook = "2"
 "npm:rulesync" = "43.18.0"
 
