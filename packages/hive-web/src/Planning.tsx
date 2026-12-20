@@ -8,7 +8,7 @@ import {
   type WriteStatus,
   writeStatus,
 } from "./live-contract";
-import { link } from "./routes";
+import { link, readRoute } from "./routes";
 
 export function writeMessage(code: string) {
   switch (code) {
@@ -34,7 +34,15 @@ export function writeMessage(code: string) {
 
 export function planningLink(
   result: Extract<WriteStatus, { state: "confirmed" }>,
+  current = "",
 ) {
+  const route = readRoute(current);
+  if (
+    result.kind === "membership" &&
+    route.view === "projects" &&
+    route.id === result.record
+  )
+    return current;
   return result.kind === "area"
     ? link(`areas/${result.record}`)
     : link(`projects/${result.record}`);
@@ -235,7 +243,15 @@ export function usePlanning(
         !status.runtimePending &&
         location.hash === originalRoute
       ) {
-        const destination = planningLink(status);
+        const route = readRoute(originalRoute);
+        const viewingAddedIssue =
+          status.kind === "membership" &&
+          route.view === "issues" &&
+          route.id &&
+          route.query.get("project") === status.record;
+        const destination = viewingAddedIssue
+          ? originalRoute
+          : planningLink(status, originalRoute);
         if (destination !== originalRoute) location.hash = destination;
       }
     } catch (failure) {
@@ -281,7 +297,7 @@ export function PlanningNotice({
                   className="button secondary"
                   href={link(`issues/${issueNumber}`, {
                     project: status.record,
-                    from: planningLink(status),
+                    from: planningLink(status, location.hash),
                   })}
                 >
                   추가된 Issue 열기

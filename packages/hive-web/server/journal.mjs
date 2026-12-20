@@ -141,10 +141,10 @@ export async function openJournal(hive, actor) {
     const { input } = intent;
     const saved = await readJson(resultPath(id), writeStatus);
     if (saved?.state === "refused") return saved;
+    let expected = intent.fingerprint;
     let checked;
     try {
-      const expected =
-        intent.fingerprint ?? (await hive.fingerprint(id, input));
+      expected ??= await hive.fingerprint(id, input);
       checked = await hive.inspect(id, input, expected);
     } catch (error) {
       const code = error instanceof ReadError ? error.code : "OUTCOME_UNKNOWN";
@@ -155,8 +155,7 @@ export async function openJournal(hive, actor) {
         id,
         kind: input.kind,
         state: "unknown",
-        canRetry:
-          !active && error instanceof ReadError && error.code === "NOT_FOUND",
+        canRetry: Boolean(expected) && code === "NOT_FOUND",
         code,
       };
     }
@@ -211,10 +210,16 @@ export async function openJournal(hive, actor) {
             throw new ReadError("REQUEST_CONFLICT");
           return inspect(id, original);
         }
-        const intent = {
-          input,
-          fingerprint: await hive.fingerprint(id, input),
-        };
+        let fingerprint;
+        try {
+          fingerprint = await hive.fingerprint(id, input);
+        } catch (error) {
+          // Preview never dispatches a write, so a failure here is definitive.
+          const code =
+            error instanceof ReadError ? error.code : "CLI_UNAVAILABLE";
+          return { id, kind: input.kind, state: "refused", code };
+        }
+        const intent = { input, fingerprint };
         if (!(await createJson(requestPath(id), intent)))
           throw new ReadError("PENDING_REQUEST");
         await syncDirectory(directory);
@@ -222,14 +227,14 @@ export async function openJournal(hive, actor) {
       });
     },
     async status(id) {
-      return inspect(id, await load(id));
+      return exclusively(async () => inspect(id, await load(id)));
     },
     async retry(id) {
       return exclusively(async () => {
         const original = await load(id);
         const result = await inspect(id, original);
         // Only the exact absence result permits explicitly retrying this request.
-        return result.state === "unknown" && result.code === "NOT_FOUND"
+        return result.state === "unknown" && result.canRetry
           ? apply(id, original)
           : result;
       });

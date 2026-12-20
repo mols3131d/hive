@@ -102,8 +102,14 @@ async function main() {
       "Set absolute --workspace and --hive-bin paths, and use a port from 1024 to 65535.",
     );
   }
-  if (actor !== undefined && !/^[^\p{Cc}]{1,128}$/u.test(actor.trim()))
-    throw new Error("Set a nonempty operator reference with --actor.");
+  if (
+    actor !== undefined &&
+    (!/^[^\p{Cc}]+$/u.test(actor.trim()) ||
+      Buffer.byteLength(actor.trim(), "utf8") > 255)
+  )
+    throw new Error(
+      "Set a nonempty operator reference of up to 255 UTF-8 bytes with --actor.",
+    );
   const html = (await readFile(index, "utf8")).replace(
     "</head>",
     '<meta name="hive-web-mode" content="connected"></head>',

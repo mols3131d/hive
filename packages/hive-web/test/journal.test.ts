@@ -26,10 +26,13 @@ test("a lost planning response survives reopening the launcher and reads the ori
     let executions = 0;
     let receipt = false;
     let runtime = true;
+    let previewRefused = false;
+    let holdInspection: Promise<void> | undefined;
     const fingerprint = "a".repeat(64);
     const hive = {
       workspaceId: randomUUID(),
       async fingerprint() {
+        if (previewRefused) throw new ReadError("INVALID_ARGUMENT");
         return fingerprint;
       },
       async apply() {
@@ -40,12 +43,24 @@ test("a lost planning response survives reopening the launcher and reads the ori
       },
       async inspect(_id: string, _input: PlanningInput, expected: string) {
         assert.equal(expected, fingerprint);
+        await holdInspection;
         if (!runtime) throw new ReadError("RUNTIME_UNAVAILABLE");
         if (!receipt) throw new ReadError("NOT_FOUND");
         return committed;
       },
     };
     const journal = await openJournal(hive, "fixture-operator");
+    previewRefused = true;
+    const refused = await journal.submit(id, input);
+    assert.deepEqual(refused, {
+      id,
+      kind: "project",
+      state: "refused",
+      code: "INVALID_ARGUMENT",
+    });
+    assert.equal(await journal.pending(), null);
+    assert.equal(executions, 0);
+    previewRefused = false;
     const unknown = await journal.submit(id, input);
     assert.equal(unknown.state, "unknown");
     assert.equal(unknown.canRetry, false);
@@ -59,7 +74,13 @@ test("a lost planning response survives reopening the launcher and reads the ori
       code: "REQUEST_CONFLICT",
     });
     runtime = true;
-    assert.deepEqual(await resumed.status(id), committed);
+    const inspection = Promise.withResolvers<void>();
+    holdInspection = inspection.promise;
+    const status = resumed.status(id);
+    await assert.rejects(resumed.acknowledge(id), { code: "BUSY" });
+    inspection.resolve();
+    holdInspection = undefined;
+    assert.deepEqual(await status, committed);
     assert.deepEqual(await resumed.retry(id), committed);
     assert.equal(executions, 1);
     await resumed.close();
