@@ -9,38 +9,51 @@ web
 ## Users
 
 An individual developer manages work across projects and AI agent sessions.
-They return after a break, read what changed and decide whether to act on an
-agent's proposal. Agents continue to use the Hive CLI.
+They can use the browser or the CLI for the same authorized tasks and switch
+between them as they work.
 
 ## Product Purpose
 
-Help the developer understand the state of their work and make decisions
-without assembling several CLI responses or copying identifiers between commands.
-Measure the first flow against the CLI by counting steps, repeated inputs and
-command lookups.
+Prioritize functional parity with the Hive CLI. Plan web coverage by the tasks
+the CLI supports. Leave the division of work between people and agents to the
+user. A developer should be able to finish a supported task in the browser
+without copying identifiers between commands or opening a terminal.
 
 ## Operating Context
 
-The [web prototype proposal](https://github.com/mols3131d/hive-system/issues/181)
-starts with a local browser and one Issue. The developer needs to read its
-Markdown, authorized reports and handoffs alongside the current Claim,
-latest progress and next action. They can then review one proposed change,
-approve or decline it and check the outcome.
+In the [first workflow](https://github.com/mols3131d/hive-system/issues/181),
+a developer checks the current workspace, creates or selects an Area and a
+Project, and adds an existing Issue to the Project. They can read the Issue
+and its directly linked Markdown Artifacts, then return to the same list.
+The Issue keeps its owning Area even when it belongs to several Projects.
+
+The MVP excludes a dedicated screen for reviewing and approving changes
+prepared by agents. Hive still checks each operation the developer requests.
 
 ## Capabilities and Constraints
 
-The prototype is planned. The frontend stack, navigation and visual system
-remain open. Preserve Hive's behavior across a standalone browser and possible
-future VS Code and Paseo integrations. Host placement remains open.
+Web support is planned. Use the current CLI commands as the coverage baseline.
+Track missing operations separately from requests to extend Hive itself.
+For each supported operation, verify that the browser and CLI agree on the
+selected scope, permissions, required approvals, resulting state and failures.
+Measure usability by counting steps, repeated inputs and command lookups.
+
+Design the same web app for standalone browsers and browsers embedded in
+IDEs and ADEs. Both are primary targets. Keep tasks usable in narrow panels
+and support Chinese, Japanese and Korean input and Markdown throughout.
+Native plugins are optional future integrations. See the
+[Hive Web technology stack](../../docs/architecture/hive-web-stack.md).
+The [MVP design](../../docs/architecture/hive-web-mvp.md) proposes navigation
+and leaves Issue creation and the placement of the dashboard open.
 
 ## Product Principles
 
-- Keep the selected workspace, Area, Project and Issue clear as the reader moves
-  between a document and a decision.
-- Show the exact target, revision, before-and-after content and expected effect
-  before approval. A stale proposal needs fresh review.
-- Distinguish a proposed action from a confirmed change. Show the resulting
-  revision and receipt. Decline, stale proposals and scope mismatches cause no writes.
+- Organize screens around tasks. Combine related CLI operations when useful.
+  Keep the selected workspace, Area, Project and Issue visible where relevant.
+- Show the target and effect before a write. If Hive requires a decision,
+  show the revision and changes. Recheck stale targets with the developer.
+- Show the resulting revision and receipt for a confirmed change. Distinguish
+  rejection from an unknown outcome. Check the original request before retrying.
 
 ## Evidence on Hand
 
