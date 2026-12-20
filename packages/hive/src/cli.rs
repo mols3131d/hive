@@ -25,6 +25,8 @@ pub(crate) use project::{ProjectRead, ProjectWrite};
 pub(crate) use review::Decision as ReviewDecision;
 pub(crate) use review::WriteReview;
 pub(crate) use role::AgentRole;
+#[cfg(target_os = "linux")]
+pub(crate) use role::ProjectCaller;
 
 pub(crate) struct Invocation {
     pub(crate) role: Option<AgentRole>,

@@ -19,7 +19,7 @@ pub(in crate::dolt) const GRANTS: &[(&str, &str)] = &[
 ];
 const ARCHIVED_AREA: &str = "Project membership requires active ancestry for the Issue's Area.";
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Membership {
     project_id: String,
@@ -69,7 +69,7 @@ struct AddIssue<'a> {
     request: &'a str,
     fingerprint: String,
     scope: Membership,
-    decision: Decision<Evidence<Membership>>,
+    proof: Proof<Membership>,
 }
 
 pub(super) fn write(
@@ -106,7 +106,7 @@ pub(super) fn write(
     }
     let request = &args.request;
     let workspace_id = workspace.workspace_id();
-    writes::review::Request {
+    let review = writes::review::Request {
         kind: Kind::ProjectAddIssue,
         actor: &request.actor,
         request_id: &request.request_id,
@@ -114,18 +114,26 @@ pub(super) fn write(
         scope: json!({"membership": scope}),
         content: json!({}),
         effect: "Add one direct membership and advance both Project and Issue revisions.",
-    }
-    .run(workspace, target, &args.review, |fingerprint, decision| {
-        let mutation = AddIssue {
-            workspace: workspace_id,
-            actor: &request.actor,
-            request: &request.request_id,
-            fingerprint,
-            scope,
-            decision,
-        };
-        writes::execute(workspace, target, &mutation)
-    })
+    };
+    plan(
+        workspace,
+        target,
+        request.caller,
+        &args.review,
+        review,
+        scope.clone(),
+        |fingerprint, proof| {
+            let mutation = AddIssue {
+                workspace: workspace_id,
+                actor: &request.actor,
+                request: &request.request_id,
+                fingerprint,
+                scope,
+                proof,
+            };
+            writes::execute(workspace, target, &mutation)
+        },
+    )
 }
 
 impl Mutation for AddIssue<'_> {
@@ -139,17 +147,15 @@ impl Mutation for AddIssue<'_> {
             record_id: Some(&self.scope.project_id),
             actor: self.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.proof.authorization_ref(),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        let evidence = &self.decision.evidence;
-        if self.decision.decision == "allow"
-            && evidence.operation == KIND
-            && evidence.membership == self.scope
-            && evidence.slug_assignment.is_none()
-            && evidence.verifies(
+        if self.proof.membership() == &self.scope
+            && self.proof.slug_assignment().is_none()
+            && self.proof.verifies(
+                Kind::ProjectAddIssue,
                 self.workspace,
                 self.actor,
                 self.request,
@@ -164,7 +170,7 @@ impl Mutation for AddIssue<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::ProjectAddIssue)
+        writes::encode(&self.proof, Kind::ProjectAddIssue)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -320,18 +326,17 @@ pub(in crate::dolt) fn check_receipt(
     actor: &str,
     receipt: &HistoricalReceipt,
 ) -> Result<ScopedMembership, HiveError> {
-    let (result, evidence): (ResultRow<MemberResult>, Evidence<Membership>) =
-        history::read_receipt(
-            snapshot,
-            Kind::ProjectAddIssue,
-            request,
-            project,
-            actor,
-            receipt,
-        )?;
-    let scope = evidence.membership;
+    let (result, evidence): (ResultRow<MemberResult>, Proof<Membership>) = history::read_receipt(
+        snapshot,
+        Kind::ProjectAddIssue,
+        request,
+        project,
+        actor,
+        receipt,
+    )?;
+    let scope = evidence.membership();
     let member = &result.membership;
-    if evidence.slug_assignment.is_some()
+    if evidence.slug_assignment().is_some()
         || result.slug.is_some()
         || !scope.valid()
         || area != Some(scope.area_id.as_str())
@@ -346,7 +351,7 @@ pub(in crate::dolt) fn check_receipt(
     }
     Ok(ScopedMembership {
         result,
-        membership: scope,
+        membership: scope.clone(),
     })
 }
 

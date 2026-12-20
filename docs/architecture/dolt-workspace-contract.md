@@ -195,7 +195,7 @@ Configured calls select the output format from the CLI, the user settings, or th
 | `context resolve` | Workspace and its registered runtime. | Policy root, asset commit, actor, role or Bot, and Area, Project or Issue scope. Body selection, invocation and evidence remain explicit where required. |
 | `operation show` | Workspace and its registered runtime. | Exact request, Area and Issue IDs, actor, invocation and evidence. |
 | `validate --all` | Workspace. | `--all` confirms whole-workspace validation. |
-| `project create`, `add-issue` | Workspace. | Project name for creation. For membership, exact Project and Issue IDs, the Issue's owning Area and each record's expected revision. Actor, request ID and evidence remain explicit. |
+| `project create`, `add-issue` | Workspace. | Project name for creation. For membership, exact Project and Issue IDs, the Issue's owning Area and each record's expected revision. Actor and request ID remain explicit. Operators and Queens can omit review inputs. |
 | `area create` | Workspace. | Slug, name, actor, request ID and evidence. With neither parent nor revision selector, create a root. For a child, supply `--parent` and the matching parent revision. |
 | `issue add-dependency`, `remove-dependency`, `set-parent` | Workspace. | Explicit Issue IDs, owning Areas and expected revisions for every affected endpoint. Parent edits identify the current and proposed endpoints as applicable. Actor, request ID and evidence remain explicit. |
 

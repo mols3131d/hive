@@ -58,6 +58,29 @@ impl<'a> Request<'a> {
 #[test]
 #[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
 fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
+    check_planning(Mode::Reviewed);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
+fn queen_project_planning_recovers_without_review_evidence() {
+    check_planning(Mode::Queen);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
+fn operator_project_planning_recovers_without_review_evidence() {
+    check_planning(Mode::Operator);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Reviewed,
+    Operator,
+    Queen,
+}
+
+fn check_planning(mode: Mode) {
     let listener = TcpListener::bind((HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     let workspace_id = id(1);
@@ -119,23 +142,25 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
                     "withdrawn": false,
             })
         };
-        let submit = |request: &Request<'_>, exit| {
-            fs::write(
-                &evidence,
-                json!({"decision": "allow", "evidence": declaration(request)}).to_string(),
-            )
-            .unwrap();
-            let mut args = vec!["project"];
+        let submit_as = |request: &Request<'_>, mode: Mode, exit| {
+            let mut args = vec![];
+            if mode == Mode::Queen {
+                args.extend(["--agent", "--agent-role", "queen"]);
+            }
+            args.push("project");
             args.extend_from_slice(&request.args);
-            args.extend(target);
-            args.extend([
-                "--request-id",
-                request.id.as_str(),
-                "--actor",
-                ACTOR,
-                "--evidence-file",
-                evidence.to_str().unwrap(),
-            ]);
+            if mode == Mode::Reviewed {
+                fs::write(
+                    &evidence,
+                    json!({"decision": "allow", "evidence": declaration(request)}).to_string(),
+                )
+                .unwrap();
+                args.extend(["--evidence-file", evidence.to_str().unwrap()]);
+            }
+            if mode != Mode::Queen {
+                args.extend(target);
+            }
+            args.extend(["--request-id", request.id.as_str(), "--actor", ACTOR]);
             let project_match;
             let issue_match;
             if !request.membership.is_null() {
@@ -152,6 +177,7 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             run(&args, exit)
         };
 
+        let submit = |request: &Request<'_>, exit| submit_as(request, mode, exit);
         let mut reader = connect_owned(&state, &port, "reader");
         let baseline = storage_state(&mut reader);
         let full_issue_rows = |db: &mut Conn| {
@@ -172,6 +198,70 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             created["context"]["scope"],
             json!({"project_id": project, "area_id": null, "issue_id": null})
         );
+        // Simulate interruption after durable creation but before clearing the marker.
+        let marker = state.join("pending-request.json");
+        let original = stored_receipt(&mut reader, &create.id);
+        let committed = storage_state(&mut reader);
+        let mut prior = connect_owned(&state, &port, "reader");
+        let session = prior
+            .query_first::<u64, _>("SELECT CONNECTION_ID()")
+            .unwrap()
+            .unwrap();
+        drop(prior);
+        wait_for_session_exit(&mut reader, session);
+        let record = |intent: &Value| {
+            assert!(!marker.exists());
+            record_intent(&state, intent);
+        };
+        record(&json!({
+            "version": 4, "kind": "project.create", "workspace_id": workspace_id,
+            "launch_nonce": launch_nonce(&state), "session_id": session, "request_id": create.id,
+            "base_commit": original.4, "fingerprint": original.2, "project_id": project,
+            "receipt_digest": hash(json!(original).to_string().as_bytes()),
+        }));
+        let pending = fs::read(&marker).unwrap();
+        let mut expired = declaration(&create);
+        expired["expires_at"] = json!(fixture_timestamp(
+            fixture_now() - time::Duration::minutes(5)
+        ));
+        for (decision, proof) in [("deny", declaration(&create)), ("allow", expired)] {
+            fs::write(
+                &evidence,
+                json!({"decision": decision, "evidence": proof}).to_string(),
+            )
+            .unwrap();
+            let refused = run(
+                &[
+                    "project",
+                    "create",
+                    "--name",
+                    NAME,
+                    "--actor",
+                    ACTOR,
+                    "--request-id",
+                    &create.id,
+                    "--evidence-file",
+                    evidence.to_str().unwrap(),
+                ],
+                7,
+            );
+            assert_eq!(refused["error"]["code"], "AUTHORITY_UNVERIFIED");
+            assert_eq!(fs::read(&marker).unwrap(), pending);
+            assert_eq!(storage_state(&mut reader), committed);
+        }
+        let other = match mode {
+            Mode::Reviewed => Mode::Queen,
+            Mode::Queen | Mode::Operator => Mode::Reviewed,
+        };
+        let recovered = submit_as(&create, other, 0);
+        assert_eq!(recovered["data"]["outcome"], "replayed");
+        for field in ["base_commit", "confirmed_commit", "result"] {
+            assert_eq!(recovered["data"][field], created["data"][field]);
+        }
+        assert!(!marker.exists());
+        assert_eq!(stored_receipt(&mut reader, &create.id), original);
+        assert_eq!(storage_state(&mut reader), committed);
+
         let project_r1 = created["data"]["result"]["project_revision"]
             .as_str()
             .unwrap();
@@ -222,8 +312,12 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
         };
         let mut unauthorized = make_second(52, &area, project_r2, &revision);
         unauthorized.evidence_actor = "fixture-other-actor";
+        assert_eq!(
+            submit_as(&unauthorized, Mode::Reviewed, 7)["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
+        );
+        assert_eq!(storage_state(&mut reader), committed_first);
         for (request, exit, code) in [
-            (unauthorized, 7, "AUTHORITY_UNVERIFIED"),
             (
                 make_second(52, &subarea, project_r2, &revision),
                 7,
@@ -332,6 +426,28 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             (&first, &added_first),
             (&second, &added_second),
         ] {
+            let stored = stored_receipt(&mut reader, &request.id);
+            let proof: Value = serde_json::from_str(&stored.6).unwrap();
+            if mode != Mode::Reviewed {
+                let role = if mode == Mode::Operator {
+                    "operator"
+                } else {
+                    "queen"
+                };
+                assert_eq!(stored.3, format!("routine:{role}"));
+                assert_eq!(
+                    proof,
+                    json!({
+                        "version": 2, "role": role, "operation": request.payload[1],
+                        "workspace_id": workspace_id, "request_id": request.id,
+                        "actor_ref": ACTOR, "fingerprint": hash(request.payload.to_string().as_bytes()),
+                        "membership": request.membership,
+                    })
+                );
+            } else {
+                assert_eq!(proof["version"], 1);
+                assert_eq!(stored.3, "fixture-project-authorization");
+            }
             let replayed = submit(request, 0);
             assert_eq!(replayed["data"]["outcome"], "replayed");
             for field in ["base_commit", "confirmed_commit", "result"] {
@@ -339,6 +455,9 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             }
             assert_eq!(replayed["context"]["scope"], original["context"]["scope"]);
             assert_eq!(replayed["context"]["db_commit"], head.0);
+            // Changing invocation mode never overwrites the historical proof.
+            assert_eq!(submit_as(request, other, 0), replayed);
+            assert_eq!(stored_receipt(&mut reader, &request.id), stored);
         }
         assert_eq!(storage_state(&mut reader), head);
 
@@ -359,12 +478,6 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             "base_commit": receipt.4, "fingerprint": receipt.2, "project_id": project,
             "area_id": area, "receipt_digest": hash(json!(receipt).to_string().as_bytes()),
         });
-        let marker = state.join("pending-request.json");
-        let record = |intent: &Value| {
-            assert!(!marker.exists());
-            fs::write(&marker, intent.to_string()).unwrap();
-            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
-        };
         let recover = |outcome| {
             let report = run(&["workspace", "stop"], 0);
             assert_eq!(report["data"]["process_exit"], "pidfd_verified");
