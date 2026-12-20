@@ -545,7 +545,7 @@ pub(super) fn fixture(extra: &str, exercise: impl FnOnce(&Device, &Path, &Path, 
                     "fetch",
                     "--no-tags",
                     "--depth=1",
-                    env!("CARGO_MANIFEST_DIR"),
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
                     pin,
                 ],
                 &["checkout", "-q", "--detach", pin],
@@ -554,7 +554,7 @@ pub(super) fn fixture(extra: &str, exercise: impl FnOnce(&Device, &Path, &Path, 
             }
             policy
         });
-    let seed = include_str!("../fixtures/workspace-scope.sql")
+    let seed = WORKSPACE_SCOPE_SQL
         .replace("{area}", AREA)
         .replace("{project}", PROJECT)
         .replace("{revision}", REV);

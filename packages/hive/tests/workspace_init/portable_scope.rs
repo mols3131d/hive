@@ -2,6 +2,7 @@ use super::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+const WORKSPACE_SCOPE_SQL: &str = include_str!("../../../../tests/fixtures/workspace-scope.sql");
 const AREA: &str = "01900000-0000-7000-8000-000000000002";
 const OTHER_AREA: &str = "01900000-0000-7000-8000-000000000003";
 const PARENT: &str = "01900000-0000-7000-8000-000000000004";
@@ -234,7 +235,7 @@ fn portable_scope_concurrent_setup_and_override() {
             0,
         );
         let id = init["data"]["workspace_id"].as_str().unwrap().to_owned();
-        let seed = include_str!("../fixtures/workspace-scope.sql")
+        let seed = WORKSPACE_SCOPE_SQL
             .replace("{area}", AREA)
             .replace("{project}", PROJECT)
             .replace("{revision}", REV);

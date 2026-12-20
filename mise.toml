@@ -1,4 +1,4 @@
-# Shared CLI tools and tasks; derived projects choose their application stack.
+# Shared development tools and tasks for the Hive monorepo.
 # Version requests can drift between installs; see docs/DEVELOPMENT.md#tool-versions.
 [tools]
 node = "26"
@@ -37,6 +37,7 @@ run = [
   "cargo fmt --all -- --check",
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo deny --locked check",
+  "npm ls --workspace hive-web --depth=0",
   "npm run typecheck:scripts",
   "npm run docs:index:check",
   "rumdl check .",

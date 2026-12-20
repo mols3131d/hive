@@ -61,12 +61,12 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Build
         run: cargo build --locked
-      - name: Verify Cargo upgrade lock lifetime
+      - name: Verify Cargo upgrade locking and migration to the workspace
         run: python3 tests/scripts/hive-upgrade-lock.py target/debug/hive "$(rustup which cargo)"
       - name: Install and exercise Hive
         run: |
           install_root=$(mktemp -d "$RUNNER_TEMP/hive-install.XXXXXX")
-          cargo install --locked --path . --root "$install_root"
+          cargo install --locked --path packages/hive --root "$install_root"
           hive="$install_root/bin/hive"
           cd "$install_root"
           "$hive" --help

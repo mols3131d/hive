@@ -1,4 +1,4 @@
-"""Real Cargo regression for the lifetime of Hive's per-installation lock."""
+"""Check upgrade locking and the transition from a root crate to a workspace."""
 
 import hashlib
 import json
@@ -180,8 +180,14 @@ def main(hive_binary, cargo):
         # Tracking is real Cargo output. Use the Hive CLI under test at the
         # tracked location so the fixture itself needs no Hive dependencies.
         shutil.copy2(hive_binary, hive)
-        source.write_text('fn main() { println!("next"); }\n')
-        git("commit", "-am", "next")
+        package = repo / "packages/hive"
+        package.mkdir(parents=True)
+        (repo / "Cargo.toml").rename(package / "Cargo.toml")
+        (repo / "src").rename(package / "src")
+        (repo / "Cargo.toml").write_text('[workspace]\nmembers = ["packages/hive"]\nresolver = "3"\n')
+        (package / "src/main.rs").write_text('fn main() { println!("next"); }\n')
+        git("add", ".")
+        git("commit", "-m", "move hive into the workspace")
         wrapper = fixture / "wrapper"
         wrapper.write_text(WRAPPER)
         wrapper.chmod(0o755)
@@ -190,6 +196,11 @@ def main(hive_binary, cargo):
         poison.chmod(0o755)
         exercise("normal failure", hive, env, fixture, kill_parent=False)
         exercise("killed parent", hive, env, fixture, kill_parent=True)
+        report = json.loads(subprocess.check_output([hive, *ARGS], env=env, timeout=30))
+        assert report["data"]["status"] == "updated", report
+        assert subprocess.check_output([hive], env=env, text=True) == "next\n"
+        assert not (root / MARKER).exists()
+        print("PASS upgrade from root crate to workspace member")
 
 
 if __name__ == "__main__":
