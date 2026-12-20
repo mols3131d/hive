@@ -62,6 +62,22 @@ when the developer selects both filters.
 4. Back returns to the Issue at the document link. Back again returns to the
    originating list with its filters, selected row, scroll and keyboard focus.
 
+### Reading a report with multiple links
+
+An Issue can list a report that also links to a Resource. The
+[Artifact reader](../../packages/hive/src/dolt/artifact.rs) checks every
+direct link before returning the body. Neither the list nor a denial
+identifies missing scopes. Start with the selected Issue. If Hive denies the body,
+keep only permitted metadata and let the developer explicitly select
+additional Areas, Projects, Issues or Resources from records they can
+independently browse. For example, let them choose a Resource from
+`resource list` in an explicitly selected Area. Retry the read only on
+their request. Never infer links or automatically add scopes.
+If the required selections are unavailable
+or Hive still denies access, keep the body hidden and preserve Back.
+
+### Layout and return path
+
 On wide screens, keep the list beside the detail and show the document
 alongside the Issue when space permits. In a narrow panel, give each step
 the full width and keep Back and the current scope visible. No step requires
@@ -154,8 +170,17 @@ revisions. Fetch current state separately.
 | Reused request ID with different inputs (`REQUEST_CONFLICT`) | Stop and check the original request. Never overwrite it with the new inputs. |
 | Denied or mismatched scope | Show the reason and leave records unchanged. |
 | Reply lost or `COMMIT_UNCERTAIN` | Show **Outcome unknown** and offer **Check result** for R. Block automatic resubmission. |
-| Lookup confirms R at S2 | Show its receipt once and refresh current state, even if the workspace has advanced beyond S2. |
+| Lookup confirms R at S2 | Show the authorized receipt. Refresh current state separately when ordinary reads are available. |
 | Lookup unavailable, pending or `NOT_FOUND` | Keep R unresolved. A missing receipt in one snapshot cannot establish rollback. Offer an exact retry only when Hive establishes it is safe. |
+
+A confirmed write and a blocked workspace can coexist. If the writer stops
+after commit but before removing its pending marker, Hive can still
+[inspect supported receipts](dolt-workspace-contract.md#configured-record-commands)
+while [ordinary reads](../../packages/hive/src/workspace_runtime.rs) remain
+blocked. The proposed lookup must also leave the marker intact. Keep the
+write confirmed and show that current data is unavailable. If Hive reports
+that recovery is required, wait for authorized Hive recovery and recheck
+access before refreshing. Never resubmit a confirmed write to refresh a view.
 
 ## Verification plan
 
@@ -166,7 +191,11 @@ revisions. Fetch current state separately.
    both Home options and exercise partial success if creation is selected.
 2. **Browser checks.** Follow the [host and CJK checks](hive-web-stack.md#what-to-verify)
    with the same fixtures. Verify Back twice, reload, keyboard focus and
-   access changes. Check that an inaccessible report reveals no body.
+   access changes. Link a second report to both Issue 42 and a Resource.
+   With only the Issue selected, verify that the denial reveals neither
+   the body nor the missing Resource ID. Explicitly select the independently
+   accessible Resource and confirm that Hive returns the same report's body
+   with both scopes. Repeat without Resource access and verify metadata only.
    Count actions, repeated inputs and command lookups against the CLI flow.
 3. **Integration after the contracts land.** Use equivalent disposable
    workspaces for CLI and browser runs. Compare scope, authority, both
@@ -176,6 +205,9 @@ revisions. Fetch current state separately.
    submission. Verify stale, duplicate and denied attempts add no record or
    receipt. For each of the three required writes, drop a response after
    commit and recover the original result without a second mutation.
+   Repeat with the writer interrupted before marker removal. Verify that
+   lookup confirms the receipt without clearing the marker, ordinary reads
+   stay blocked and the view refreshes after authorized recovery.
 
 ## Next design step
 

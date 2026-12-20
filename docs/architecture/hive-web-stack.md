@@ -98,7 +98,9 @@ A narrow Playwright viewport covers layout only.
 
 1. Reload and navigate back. Check selection, keyboard focus and access to
    actions at both full and narrow widths, including when pop-ups are blocked.
-2. Enter Korean, Japanese and Chinese text. Pressing Enter to confirm an IME
-   composition must leave the form open. Check the rendered examples above.
+2. Enter Korean, Japanese and Chinese Area names. Pressing Enter to confirm
+   an IME composition must leave the form open. Save each name with a distinct
+   lowercase ASCII slug, then reopen the Area and compare the name with the
+   original input. Check the rendered Markdown examples above.
 3. Switch workspaces or change access while a read is pending. Verify that
    late responses and cached records from the old context stay hidden.
