@@ -198,6 +198,70 @@ fn check_planning(mode: Mode) {
             created["context"]["scope"],
             json!({"project_id": project, "area_id": null, "issue_id": null})
         );
+        // Simulate interruption after durable creation but before clearing the marker.
+        let marker = state.join("pending-request.json");
+        let original = stored_receipt(&mut reader, &create.id);
+        let committed = storage_state(&mut reader);
+        let mut prior = connect_owned(&state, &port, "reader");
+        let session = prior
+            .query_first::<u64, _>("SELECT CONNECTION_ID()")
+            .unwrap()
+            .unwrap();
+        drop(prior);
+        wait_for_session_exit(&mut reader, session);
+        let record = |intent: &Value| {
+            assert!(!marker.exists());
+            record_intent(&state, intent);
+        };
+        record(&json!({
+            "version": 4, "kind": "project.create", "workspace_id": workspace_id,
+            "launch_nonce": launch_nonce(&state), "session_id": session, "request_id": create.id,
+            "base_commit": original.4, "fingerprint": original.2, "project_id": project,
+            "receipt_digest": hash(json!(original).to_string().as_bytes()),
+        }));
+        let pending = fs::read(&marker).unwrap();
+        let mut expired = declaration(&create);
+        expired["expires_at"] = json!(fixture_timestamp(
+            fixture_now() - time::Duration::minutes(5)
+        ));
+        for (decision, proof) in [("deny", declaration(&create)), ("allow", expired)] {
+            fs::write(
+                &evidence,
+                json!({"decision": decision, "evidence": proof}).to_string(),
+            )
+            .unwrap();
+            let refused = run(
+                &[
+                    "project",
+                    "create",
+                    "--name",
+                    NAME,
+                    "--actor",
+                    ACTOR,
+                    "--request-id",
+                    &create.id,
+                    "--evidence-file",
+                    evidence.to_str().unwrap(),
+                ],
+                7,
+            );
+            assert_eq!(refused["error"]["code"], "AUTHORITY_UNVERIFIED");
+            assert_eq!(fs::read(&marker).unwrap(), pending);
+            assert_eq!(storage_state(&mut reader), committed);
+        }
+        let other = match mode {
+            Mode::Reviewed => Mode::Queen,
+            Mode::Queen | Mode::Operator => Mode::Reviewed,
+        };
+        let recovered = submit_as(&create, other, 0);
+        assert_eq!(recovered["data"]["outcome"], "replayed");
+        for field in ["base_commit", "confirmed_commit", "result"] {
+            assert_eq!(recovered["data"][field], created["data"][field]);
+        }
+        assert!(!marker.exists());
+        assert_eq!(stored_receipt(&mut reader, &create.id), original);
+        assert_eq!(storage_state(&mut reader), committed);
+
         let project_r1 = created["data"]["result"]["project_revision"]
             .as_str()
             .unwrap();
@@ -392,10 +456,6 @@ fn check_planning(mode: Mode) {
             assert_eq!(replayed["context"]["scope"], original["context"]["scope"]);
             assert_eq!(replayed["context"]["db_commit"], head.0);
             // Changing invocation mode never overwrites the historical proof.
-            let other = match mode {
-                Mode::Reviewed => Mode::Queen,
-                Mode::Queen | Mode::Operator => Mode::Reviewed,
-            };
             assert_eq!(submit_as(request, other, 0), replayed);
             assert_eq!(stored_receipt(&mut reader, &request.id), stored);
         }
@@ -418,12 +478,6 @@ fn check_planning(mode: Mode) {
             "base_commit": receipt.4, "fingerprint": receipt.2, "project_id": project,
             "area_id": area, "receipt_digest": hash(json!(receipt).to_string().as_bytes()),
         });
-        let marker = state.join("pending-request.json");
-        let record = |intent: &Value| {
-            assert!(!marker.exists());
-            fs::write(&marker, intent.to_string()).unwrap();
-            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
-        };
         let recover = |outcome| {
             let report = run(&["workspace", "stop"], 0);
             assert_eq!(report["data"]["process_exit"], "pidfd_verified");

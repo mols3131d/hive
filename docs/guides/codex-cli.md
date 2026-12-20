@@ -30,7 +30,7 @@ Include the following rules in the assignment. Supply the approved invocation pa
 
 - Keep `--agent` on every agent call. Only the user can assign Queen. Only the user or a Queen can assign Overlord. Add `--agent-role queen` or `--agent-role overlord` only for that explicit assignment. Delegation alone conveys no role. An unassigned child uses Drone, with `--agent` alone.
 - Stay within the brief. Never remove the marker, promote yourself, switch scope or use operator tools to bypass a refusal. Pause and report missing, stale or conflicting inputs. Leave Context requests to the assigned coordinator.
-- Report through [scoped Artifacts](getting-started.md#record-and-review-an-artifact) for Overlord review. Each write needs its own decision. Only a human-authorized Queen may publish externally under applicable Directives. Restrict host tools and accounts accordingly.
+- Report through [scoped Artifacts](getting-started.md#record-and-review-an-artifact) for Overlord review. Each Artifact write needs its own decision. Only a human-authorized Queen may publish externally under applicable Directives. Restrict host tools and accounts accordingly.
 
 For a Drone, use the following reads through the approved host binding inside the work root. Configured calls use the registered launch. Use the second command only for an assigned Area brief.
 
@@ -65,4 +65,4 @@ hive_read context resolve --policy-root "$policy_root" --asset-commit "$asset_co
 hive_read issue ready --area "$area"
 ```
 
-The binding lives in the operator's current shell. Each supported read supplies credentials to the selected Hive process and keeps its operation scope and evidence explicit. Rebind with fresh reader credentials after a runtime restart or target change. Use the [role guide](getting-started.md#inspect-or-resume-work) for writes, including the explicit target, current operator decision, expected revision, request ID and Claim checks.
+The binding lives in the operator's current shell. Each supported read supplies credentials to the selected Hive process and keeps its operation scope and evidence explicit. Rebind with fresh reader credentials after a runtime restart or target change. Use the [role guide](getting-started.md#inspect-or-resume-work) for writes, including the target, request ID and any required decision, revision or Claim checks.
