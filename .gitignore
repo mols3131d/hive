@@ -21,8 +21,6 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 .rumdl_cache/
-.rulesync/skills/.curated/
-.rulesync/rules/.curated/
 coverage/
 *.tsbuildinfo
 

@@ -29,13 +29,11 @@ The root owns `package-lock.json`, documentation scripts, QA tools and
 
 ### Hive Web design
 
-Use [Impeccable](https://impeccable.style/) for Hive Web design and review.
-After `npm ci --ignore-scripts`, run these commands from the repository root.
+For Hive Web UI work, follow the [native Impeccable workflow](https://impeccable.style/docs/).
+After `npm ci --ignore-scripts`, install the skill once per checkout from the repository root.
 
 ```sh
 npm run design:setup -w hive-web
-npm run design:context -w hive-web
-npm run design:check -w hive-web
 ```
 
 Setup downloads the Codex skill into the checkout's ignored
@@ -45,13 +43,14 @@ Reload Codex after setup.
 
 Run design tasks in `packages/hive-web/` so the skill reads
 [`PRODUCT.md`](../packages/hive-web/PRODUCT.md). Keep future `DESIGN.md`
-beside it. To resolve the same context from the repository root, run
-`npm exec -- impeccable context --target packages/hive-web/package.json`.
+beside it. In Codex, use `$impeccable` with the task and target. The skill
+selects the relevant workflow. Use `$impeccable shape` for a design brief
+without implementation. From the repository root, include the target path
+under `packages/hive-web/` in the request.
 
-In Codex, start with `$impeccable shape` and the workflow to plan.
-Once a screen exists, use `$impeccable critique` for UX feedback and
-`$impeccable audit` for technical review. Run `design:check` after UI edits.
-An empty scan can also mean that no UI files exist.
+To inspect the resolved context or scan web source files manually, run
+`npm run design:context -w hive-web` or `npm run design:check -w hive-web`.
+An empty scan alone does not verify a screen.
 
 ## Getting started
 
@@ -181,9 +180,10 @@ sources. Use `install --update` to explicitly re-resolve source revisions.
 If installation fails, retry the same install command before relying on the
 lockfile.
 
-Codex, Antigravity IDE and CLI, and GitHub Copilot receive rules, subagents,
-skills, and hooks. Antigravity and GitHub Copilot receive command projections.
-Use skills for reusable project commands in Codex.
+Codex, Antigravity IDE and CLI, and GitHub Copilot receive rules, subagents
+and skills. Antigravity and GitHub Copilot receive command projections.
+Leave hooks to their installers. With no hook source, Rulesync 43.18.0 can
+delete hook files during cleanup even with `preserveUnownedHooks` enabled.
 
 After reviewing the plan, generate the files and update vendor-specific Git
 excludes. Standard and vendor-specific skill projections share
@@ -196,7 +196,13 @@ mise exec -- rulesync generate &&
 
 CI validates the configuration with `mise exec -- rulesync doctor --strict`.
 
-Normal generation keeps stale outputs. When disabling a target or feature, supply explicit
+Generation removes stale managed outputs. `preserveUnownedSkills` keeps
+skills without a current source, including Impeccable and previously
+generated skills whose sources were removed. If an earlier checkout
+generated `prj-ui-workflow`, verify its contents before moving its stale
+copies out of `.agents/skills/` and `.github/skills/`.
+
+When disabling a target or feature, supply explicit
 comma-separated target and feature lists to `generate --retire-targets <targets> --features <features> --dry-run --json`.
 Review the deletion plan, rerun the command without the preview flags when
 removal is approved, and run `gitignore` with the active target and feature
@@ -217,8 +223,7 @@ locally edited cached files outside the checkout as well.
 
 Then run `mise exec -- rulesync install` from the repository root to clear
 curated copies recorded in the old lockfile. Git removes the tracked
-`mols-test-design` files. Generation with `delete: false` leaves ignored
-projections in place, and the skill targets remain configured.
+`mols-test-design` files. `preserveUnownedSkills` leaves their projections in place.
 
 Inspect the directories for `mols-coding-context`, `mols-test-design`, and
 `review-changes` under the following project-relative roots.

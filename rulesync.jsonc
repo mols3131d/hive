@@ -1,49 +1,19 @@
 {
   "$schema": "https://github.com/dyoshikawa/rulesync/releases/latest/download/config-schema.json",
+  "gitignoreDestination": "gitexclude",
+  "delete": true,
+  "preserveUnownedHooks": true,
+  "preserveUnownedSkills": true,
+  "preserveUnownedMcpServers": true,
+  "preserveUnmanagedRuleContent": true,
   "targets": {
-    "agentsmd": {
-      "rules": true,
-      "gitignoreDestination": "gitexclude"
-    },
-    "agentsskills": {
-      "skills": true,
-      "gitignoreDestination": "gitexclude"
-    },
-    "antigravity-ide": {
-      "rules": true,
-      "commands": true,
-      "subagents": true,
-      "skills": true,
-      "hooks": true,
-      "gitignoreDestination": "gitexclude"
-    },
-    "antigravity-cli": {
-      "rules": true,
-      "commands": true,
-      "subagents": true,
-      "skills": true,
-      "hooks": true,
-      "gitignoreDestination": "gitexclude"
-    },
-    "codexcli": {
-      "rules": true,
-      "subagents": true,
-      "skills": true,
-      "hooks": true,
-      "gitignoreDestination": "gitexclude"
-    },
-    "copilot": {
-      "rules": true,
-      "commands": true,
-      "subagents": true,
-      "skills": true,
-      "hooks": true,
-      "gitignoreDestination": "gitexclude"
-    }
+    "agentsmd": ["rules"],
+    "agentsskills": ["skills"],
+    "antigravity-ide": ["rules", "commands", "subagents", "skills"],
+    "antigravity-cli": ["rules", "commands", "subagents", "skills"],
+    "codexcli": ["rules", "subagents", "skills"],
+    "copilot": ["rules", "commands", "subagents", "skills"]
   },
   "outputRoots": ["."],
-  "delete": false,
-  "preserveUnownedHooks": true,
-  "preserveUnmanagedRuleContent": true,
   "sources": []
 }
