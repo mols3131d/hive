@@ -8,7 +8,7 @@ use super::{
     safe_parse_message,
 };
 
-use super::recover_unknown_long;
+use super::{recover_unknown_long, role::ProjectCaller};
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectRead {
@@ -20,9 +20,9 @@ pub(crate) enum ProjectRead {
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectWrite {
-    /// Create an active Project.
+    /// Create an active Project. Operators and Queens can write directly or request review.
     Create(ProjectCreateArgs),
-    /// Add an Issue directly to an active Project.
+    /// Add an Issue to an active Project. Operators and Queens can write directly or request review.
     AddIssue(ProjectAddIssueArgs),
     /// Assign a shared slug to an existing Project without a slug.
     SetSlug(ProjectSetSlugArgs),
@@ -76,6 +76,9 @@ pub(crate) struct ProjectSetSlugArgs {
 
 #[derive(Args)]
 pub(crate) struct ProjectRequestArgs {
+    // Derived only from the root invocation, never from actor or review input.
+    #[arg(skip)]
+    pub(crate) caller: Option<ProjectCaller>,
     #[arg(long)]
     pub(crate) actor: String,
     #[arg(long)]
@@ -175,15 +178,22 @@ pub(super) fn parse(
         let common = root.resolve(options)?;
         let (_, project) = matches.subcommand().expect("matched project command");
         if writes {
-            let command = ProjectWrite::from_arg_matches(project)
+            let mut command = ProjectWrite::from_arg_matches(project)
                 .map_err(|error| safe_parse_message(error.kind()))?;
             if common.project.is_some() {
                 return Err(
                     "Project mutations require an explicit current workspace and positional record IDs.",
                 );
             }
+            let role = super::role::resolve(&matches)?;
+            let caller = ProjectCaller::resolve(role);
+            match &mut command {
+                ProjectWrite::Create(args) => args.request.caller = caller,
+                ProjectWrite::AddIssue(args) => args.request.caller = caller,
+                ProjectWrite::SetSlug(_) => {}
+            }
             return Ok(Invocation {
-                role: super::role::resolve(&matches)?,
+                role,
                 common,
                 command: Command::ProjectWrite(command),
                 command_name: name.clone(),

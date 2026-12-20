@@ -1,4 +1,4 @@
-//! Exercise the operator path with a real CLI. No external decision files.
+//! Exercise the operator path with a real CLI and synthetic inputs.
 use super::*;
 use serde_json::json;
 
@@ -328,6 +328,7 @@ fn installed_write_review_binds_one_request_and_leaves_recovery_to_writes() {
             .is_none()
     );
     let project_id = preview["review_id"].as_str().unwrap();
+    check_project_refusals(&trial, &project, &preview);
     let write = [
         &project[..],
         &["--decision", "allow", "--review-id", project_id],
@@ -352,6 +353,38 @@ fn installed_write_review_binds_one_request_and_leaves_recovery_to_writes() {
         .unwrap()
         .unwrap();
     assert_eq!(counts, (1, 1, 0, 2));
+}
+
+fn check_project_refusals(trial: &Trial, args: &[&str], preview: &Value) {
+    let mut reader = trial.reader();
+    let before = storage_state(&mut reader);
+    let review_id = preview["review_id"].as_str().unwrap();
+    for (decision, exit, code) in [
+        ("deny", 7, "AUTHORITY_UNVERIFIED"),
+        ("withdrawn", 7, "AUTHORITY_UNVERIFIED"),
+        ("allow", 2, "INVALID_ARGUMENT"), // Missing provenance.
+    ] {
+        let args = [args, &["--decision", decision, "--review-id", review_id]].concat();
+        assert_eq!(trial.run(&args, exit)["error"]["code"], code);
+        assert_eq!(storage_state(&mut reader), before);
+        assert!(!trial.state.join("pending-request.json").exists());
+    }
+    let file = trial.fixture.root.join("invalid-proof.json");
+    let mut forged = preview["request"]["binding"].clone();
+    forged["version"] = json!(2);
+    forged["role"] = json!("operator");
+    fs::write(
+        &file,
+        json!({"decision":"allow","evidence":forged}).to_string(),
+    )
+    .unwrap();
+    let supplied = [args, &["--evidence-file", file.to_str().unwrap()]].concat();
+    assert_eq!(
+        trial.run(&supplied, 7)["error"]["code"],
+        "AUTHORITY_UNVERIFIED"
+    );
+    assert_eq!(storage_state(&mut reader), before);
+    assert!(!trial.state.join("pending-request.json").exists());
 }
 
 fn observed_now() -> String {
@@ -569,6 +602,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     let current = expected(issue_id, &selected);
     let valid = [&membership[..], &[current.as_str()]].concat();
     let preview = trial.preview(&valid);
+    check_project_refusals(&trial, &valid, &preview);
     let mut changed = valid.clone();
     let other = id(199);
     changed[5] = &other;

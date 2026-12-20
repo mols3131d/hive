@@ -19,9 +19,9 @@ pub(in crate::dolt) fn check_scope(
     actor: &str,
     receipt: &HistoricalReceipt,
 ) -> Result<ScopedProject, HiveError> {
-    let (result, evidence): (ResultRow<Option<()>>, Evidence<Option<()>>) =
+    let (result, evidence): (ResultRow<Option<()>>, Proof<Option<()>>) =
         read_receipt(snapshot, kind, request, project, actor, receipt)?;
-    match (kind, &evidence.slug_assignment, &result.slug) {
+    match (kind, evidence.slug_assignment(), &result.slug) {
         (Kind::ProjectCreate, None, None) if area.is_none() => {}
         (Kind::ProjectSetSlug, Some(assignment), Some(slug))
             if area.is_none()
@@ -33,7 +33,7 @@ pub(in crate::dolt) fn check_scope(
     }
     Ok(ScopedProject {
         result,
-        slug_assignment: evidence.slug_assignment,
+        slug_assignment: evidence.slug_assignment().cloned(),
     })
 }
 
@@ -44,21 +44,21 @@ pub(super) fn read_receipt<M: serde::de::DeserializeOwned, R: serde::de::Deseria
     project: Option<&str>,
     actor: &str,
     receipt: &HistoricalReceipt,
-) -> Result<(ResultRow<R>, Evidence<M>), HiveError> {
+) -> Result<(ResultRow<R>, Proof<M>), HiveError> {
     let result: ResultRow<R> =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
-    let evidence: Evidence<M> =
+    let evidence: Proof<M> =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
     if result.version != 1
         || !is_uuid_v7(&result.project_id)
         || !is_uuid_v7(&result.project_revision)
         || project.is_some_and(|id| id != result.project_id)
         || receipt.kind != kind.name()
-        || evidence.operation != receipt.kind
         || receipt.actor_ref != actor
-        || evidence.authorization_ref != receipt.authorization_ref
+        || evidence.authorization_ref() != receipt.authorization_ref
         || !workflow::parse_time(&receipt.created_at).is_some_and(|created| {
             evidence.verifies(
+                kind,
                 &snapshot.workspace_id,
                 actor,
                 request,
