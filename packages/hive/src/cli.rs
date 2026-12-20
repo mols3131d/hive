@@ -236,6 +236,12 @@ pub(crate) enum OperationCommand {
 pub(crate) struct OperationShowArgs {
     #[arg(value_name = "REQUEST_ID")]
     pub(crate) request_id: Option<String>,
+    /// Inspect a planning receipt as the workspace operator.
+    #[arg(long, value_enum, conflicts_with_all = ["invocation_id", "evidence_file"])]
+    pub(crate) planning: Option<PlanningOperation>,
+    /// Exact destination of an inspected Project membership request.
+    #[arg(long, requires = "planning")]
+    pub(crate) target_project: Option<String>,
     #[arg(long)]
     pub(crate) area: Option<String>,
     #[arg(long)]
@@ -248,6 +254,13 @@ pub(crate) struct OperationShowArgs {
     pub(crate) evidence_file: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PlanningOperation {
+    AreaCreate,
+    ProjectCreate,
+    ProjectAddIssue,
 }
 
 #[derive(Subcommand)]
@@ -752,6 +765,9 @@ pub(crate) struct AreaCreateArgs {
     pub(crate) actor: String,
     #[arg(long)]
     pub(crate) request_id: String,
+    /// Create directly as the local workspace operator.
+    #[arg(long, conflicts_with_all = ["evidence_file", "preview", "inline_decision"])]
+    pub(crate) direct: bool,
     #[command(flatten)]
     pub(crate) review: Box<WriteReview>,
     #[command(flatten)]
@@ -1157,6 +1173,9 @@ pub(crate) struct IssueListArgs {
     /// Select Issues across the workspace.
     #[arg(long)]
     pub(crate) all: bool,
+    /// Use an explicit Project without inheriting an Area from the work root.
+    #[arg(long, conflicts_with_all = ["all", "area"])]
+    pub(crate) project_only: bool,
     /// Select one exact Area UUIDv7.
     #[arg(long, value_name = "ID", allow_negative_numbers = true)]
     pub(crate) area: Option<String>,

@@ -169,6 +169,10 @@ The files carry selection and presentation preferences. Roles, actors, credentia
 
 On Linux, the commands below use registered resolution when explicitly given `--work-root`, when a required selector is omitted, or when a read selects a workspace explicitly. Without those conditions the complete legacy invocation retains its endpoint and scoped reader behavior. A configured call uses the current launch under the workspace lifecycle lock. A supplied UUID, database or port must match that launch. For diagnostics, inspect the selection with `config show --scope work-root` and add `--verify-runtime` to verify the endpoint. A stopped, unverified or mismatched run returns an error. Start a runtime only through the explicit lifecycle workflow.
 
+Operators may use `area create --direct` without current review evidence.
+The receipt records the operator provenance. Revisions, parent ancestry,
+sibling slug uniqueness, replay and recovery are still verified.
+
 Configured calls select the output format from the CLI, the user settings, or the default before validating endpoint values. When an Issue Area or Project fails committed scope verification, the error identifies that input and its source. The diagnostic records the selected workspace and its source. The suggested work-root inspection uses the exact root and preserves explicit overrides. When the workspace was selected from saved settings, the command reads that selection from the same work root. Registered resolution returns `NOT_IMPLEMENTED` on other platforms.
 
 | Command | Configured selection | Explicit operation inputs |
@@ -177,7 +181,7 @@ Configured calls select the output format from the CLI, the user settings, or th
 | `artifact show` | Workspace. | Artifact ID and existing explicit scope coverage for each direct link. |
 | `artifact create` | Workspace and the Area selected by `--area` or the saved Area when `--if-match AREA=REV` indicates a link. | Kind, title, file, actor, request ID and evidence. For a linked create, supply the Area revision. Omitting the link selectors creates a standalone Artifact. |
 | `artifact update` | Workspace. | Artifact ID, selected Area for a linked record, revision, file, actor, request ID and evidence. |
-| `issue list`, `ready`, `blocked` | Workspace and the intersection of Area and Project. A supplied Area or Project replaces its matching field for the call. | Optional filters, page and cursor. Explicit `--all` selects the workspace without Area or Project flags. |
+| `issue list`, `ready`, `blocked` | Workspace and the intersection of Area and Project. A supplied Area or Project replaces its matching field for the call. | Optional filters, page and cursor. Explicit `--all` selects the workspace without Area or Project flags. `--project-only --project ID` selects a Project without applying a saved Area. |
 | `issue show` | Workspace. | Exact Issue ID or number. |
 | `issue create`, `update`, `note` | Workspace and selected Area. | Existing contents, actor, request ID, evidence, and each command's record, revision and Claim requirements. |
 | `issue select`, `claim`, `cancel`, `reopen`, `release`, `recover`, `submit`, `submit-epic`, `request-changes`, `accept` | Workspace and its saved Area, with a per-call `--area` override. A different workspace requires its own `--area`. | Exact Issue ID and the [transition's actor, revision, request, and decision inputs](dolt-mvp-contract.md#3-cli-skill-and-hooks). |
@@ -193,10 +197,10 @@ Configured calls select the output format from the CLI, the user settings, or th
 | `conversation show`, `export` | Workspace and its registered runtime. | Queen and conversation UUIDv7s. Export requires a new `--destination`. |
 | `conversation import` | Workspace and its registered runtime. | Active Queen UUIDv7 and exactly one of `--file` or `--stdin`. |
 | `context resolve` | Workspace and its registered runtime. | Policy root, asset commit, actor, role or Bot, and Area, Project or Issue scope. Body selection, invocation and evidence remain explicit where required. |
-| `operation show` | Workspace and its registered runtime. | Exact request, Area and Issue IDs, actor, invocation and evidence. |
+| `operation show` | Workspace and its registered runtime. | Issue receipts require exact request, Area and Issue IDs, actor, invocation and evidence. Planning receipts require `--planning`, an explicit workspace, request and original actor. A child Area requires the original parent as `--area`. Membership requires the original Area, Issue and destination `--target-project`. |
 | `validate --all` | Workspace. | `--all` confirms whole-workspace validation. |
 | `project create`, `add-issue` | Workspace. | Project name for creation. For membership, exact Project and Issue IDs, the Issue's owning Area and each record's expected revision. Actor and request ID remain explicit. Operators and Queens can omit review inputs. |
-| `area create` | Workspace. | Slug, name, actor, request ID and evidence. With neither parent nor revision selector, create a root. For a child, supply `--parent` and the matching parent revision. |
+| `area create` | Workspace. | Slug, name, actor, request ID and evidence. Operators may use `--direct`. With neither parent nor revision selector, create a root. For a child, supply `--parent` and the matching parent revision. |
 | `issue add-dependency`, `remove-dependency`, `set-parent` | Workspace. | Explicit Issue IDs, owning Areas and expected revisions for every affected endpoint. Parent edits identify the current and proposed endpoints as applicable. Actor, request ID and evidence remain explicit. |
 
 For Project, Area, Resource, Label, Directive, Bot metadata and validation, a complete endpoint without a workspace or work-root override uses the existing explicit path and its required selectors. Configured Label cursors use the verified launch endpoint, so a cursor issued before a port change must be restarted.

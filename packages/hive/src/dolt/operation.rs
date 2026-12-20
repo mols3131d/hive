@@ -40,6 +40,18 @@ fn show_inner(
         is_uuid,
         "Select a canonical request UUID.",
     )?;
+    if let Some(planning) = args.planning {
+        #[cfg(target_os = "linux")]
+        return inspect_planning(common, args, request, planning, registered);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = planning;
+            return Err(DoltFailure::without_context(HiveError::new(
+                ErrorCode::NotImplemented,
+                "Planning receipt inspection requires a verified Linux workspace runtime.",
+            )));
+        }
+    }
     let area = exact_id(
         args.area.as_deref(),
         is_uuid_v7,
@@ -122,6 +134,79 @@ fn show_inner(
             "Operation inspection requires a verified Linux workspace runtime.",
         )))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_planning(
+    common: &CommonOptions,
+    args: &OperationShowArgs,
+    request: &str,
+    planning: crate::cli::PlanningOperation,
+    registered: Option<(
+        &crate::workspace_config::Candidate,
+        crate::workspace_runtime::RuntimeTarget<'_>,
+    )>,
+) -> Result<DoltSuccess, Box<DoltFailure>> {
+    use super::writes::{Kind, PlanningInspection};
+    use crate::cli::PlanningOperation;
+
+    let workspace_path = common.workspace.as_deref().ok_or_else(|| {
+        DoltFailure::without_context(HiveError::new(
+            ErrorCode::InvalidArgument,
+            "Planning receipt inspection requires --workspace.",
+        ))
+    })?;
+    let actor = exact_id(
+        args.actor.as_deref(),
+        workflow::valid_ref,
+        "Supply the original actor reference.",
+    )?;
+    let area = args.area.as_deref();
+    let project = args.target_project.as_deref();
+    let issue = args.issue.as_deref();
+    let kind = match (planning, area, project, issue) {
+        (PlanningOperation::AreaCreate, area, None, None) if area.is_none_or(is_uuid_v7) => {
+            Kind::AreaCreate
+        }
+        (PlanningOperation::ProjectCreate, None, None, None) => Kind::ProjectCreate,
+        (PlanningOperation::ProjectAddIssue, Some(area), Some(project), Some(issue))
+            if [area, project, issue].into_iter().all(is_uuid_v7) =>
+        {
+            Kind::ProjectAddIssue
+        }
+        _ => {
+            return Err(DoltFailure::without_context(HiveError::new(
+                ErrorCode::InvalidArgument,
+                "Supply the original Area, Project and Issue scope for this planning operation.",
+            )));
+        }
+    };
+    let explicit;
+    let (workspace, target) = match registered {
+        Some(context) => context,
+        None => {
+            explicit = crate::workspace_config::read_explicit(workspace_path)
+                .map_err(DoltFailure::without_context)?;
+            (
+                &explicit,
+                DoltTarget::parse(&args.target)
+                    .map_err(DoltFailure::without_context)?
+                    .into(),
+            )
+        }
+    };
+    let inspection = PlanningInspection {
+        kind,
+        request,
+        actor,
+        area,
+        project,
+        issue,
+    };
+    crate::workspace_runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
+        inspection.inspect(snapshot, pending)
+    })
+    .map_err(DoltFailure::without_context)
 }
 
 fn exact_id<'a>(
