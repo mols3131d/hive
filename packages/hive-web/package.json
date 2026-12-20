@@ -3,5 +3,13 @@
   "version": "0.0.1-dev",
   "private": true,
   "description": "Local web interface for Hive",
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "design:setup": "impeccable install --yes --scope=project --providers=codex --no-hooks",
+    "design:context": "impeccable context",
+    "design:check": "impeccable detect ."
+  },
+  "devDependencies": {
+    "impeccable": "4.13.16"
+  }
 }

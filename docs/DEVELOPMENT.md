@@ -27,6 +27,32 @@ to check the local link. Add web dependencies with `npm install -w hive-web PACK
 The root owns `package-lock.json`, documentation scripts, QA tools and
 [shared test fixtures](../tests/fixtures/).
 
+### Hive Web design
+
+Use [Impeccable](https://impeccable.style/) for Hive Web design and review.
+After `npm ci --ignore-scripts`, run these commands from the repository root.
+
+```sh
+npm run design:setup -w hive-web
+npm run design:context -w hive-web
+npm run design:check -w hive-web
+```
+
+Setup downloads the Codex skill into the checkout's ignored
+`.agents/skills/impeccable/` without installing hooks. The npm lockfile pins
+the CLI. The upstream installer manages the skill separately from Rulesync.
+Reload Codex after setup.
+
+Run design tasks in `packages/hive-web/` so the skill reads
+[`PRODUCT.md`](../packages/hive-web/PRODUCT.md). Keep future `DESIGN.md`
+beside it. To resolve the same context from the repository root, run
+`npm exec -- impeccable context --target packages/hive-web/package.json`.
+
+In Codex, start with `$impeccable shape` and the workflow to plan.
+Once a screen exists, use `$impeccable critique` for UX feedback and
+`$impeccable audit` for technical review. Run `design:check` after UI edits.
+An empty scan can also mean that no UI files exist.
+
 ## Getting started
 
 Use existing tools where possible; provision only missing prerequisites for the task, with authorization. Git, Rustup and mise are installed separately.
