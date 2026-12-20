@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { errorCode, fetchData, readJson, readMessage } from "./live";
 import {
@@ -87,35 +87,39 @@ export function usePlanning(
     );
   }
 
+  const probePending = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!token) return;
+      setBusy(true);
+      setError("");
+      try {
+        const pending = await readJson(
+          await fetchData("/api/pending", token, signal),
+          pendingSchema,
+        );
+        if (!pending.id || signal?.aborted) return;
+        const response = await fetchData(
+          `/api/write/${pending.id}`,
+          token,
+          signal,
+        );
+        if (response.status === 404) return;
+        const current = await readJson(response, writeStatus);
+        if (!signal?.aborted) setStatus(current);
+      } catch (failure) {
+        if (!signal?.aborted) setError(writeMessage(errorCode(failure)));
+      } finally {
+        if (!signal?.aborted) setBusy(false);
+      }
+    },
+    [token],
+  );
+
   useEffect(() => {
-    if (!token) return;
     const controller = new AbortController();
-    setBusy(true);
-    async function checkPending() {
-      const result = await readJson(
-        await fetchData("/api/pending", token ?? "", controller.signal),
-        pendingSchema,
-      );
-      if (!result.id) return;
-      const response = await fetchData(
-        `/api/write/${result.id}`,
-        token ?? "",
-        controller.signal,
-      );
-      if (response.status === 404) return;
-      const current = await readJson(response, writeStatus);
-      if (!controller.signal.aborted) setStatus(current);
-    }
-    checkPending()
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted)
-          setError(writeMessage(errorCode(failure)));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
-      });
+    void probePending(controller.signal);
     return () => controller.abort();
-  }, [token]);
+  }, [probePending]);
 
   async function run<T>(task: () => Promise<T>) {
     if (lock.current) throw new Error("BUSY");
@@ -259,7 +263,11 @@ export function usePlanning(
     }
   }
 
-  return { status, busy, error, submit, check, dismiss };
+  function recheckPending() {
+    void probePending();
+  }
+
+  return { status, busy, error, submit, check, dismiss, recheckPending };
 }
 
 export function PlanningNotice({
@@ -269,7 +277,7 @@ export function PlanningNotice({
   controller: ReturnType<typeof usePlanning>;
   issueNumber?: number;
 }) {
-  const { status, busy, error, check, dismiss } = controller;
+  const { status, busy, error, check, dismiss, recheckPending } = controller;
   if (!status && !error) return null;
   return (
     <section className="panel document planning-notice" aria-label="요청 결과">
@@ -350,6 +358,16 @@ export function PlanningNotice({
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {!status && error && (
+        <button
+          className="button secondary"
+          type="button"
+          disabled={busy}
+          onClick={recheckPending}
+        >
+          요청 다시 확인
+        </button>
+      )}
     </section>
   );
 }
