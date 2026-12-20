@@ -1,4 +1,4 @@
-//! Three exclusive ways to invoke a reviewable writer.
+//! Review inputs and per-command requirements for reviewable writers.
 
 use std::path::PathBuf;
 
@@ -86,7 +86,11 @@ pub(crate) struct InlineDecision {
 pub(super) fn configure(domain: clap::Command) -> clap::Command {
     let name = domain.get_name().to_owned();
     domain.mut_subcommands(|command| {
-        if supports_inline(&name, command.get_name()) {
+        if name == "project" && matches!(command.get_name(), "create" | "add-issue") {
+            command.mut_arg("evidence_file", |arg| {
+                arg.required_unless_present(clap::builder::Resettable::Reset)
+            })
+        } else if supports_inline(&name, command.get_name()) {
             command
         } else {
             file_only(command)

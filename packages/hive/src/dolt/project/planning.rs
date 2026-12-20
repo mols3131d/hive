@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{CommonOptions, ProjectWrite};
+use crate::cli::{CommonOptions, ProjectCaller, ProjectWrite, WriteReview};
 use crate::dolt::{
     DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, context_workflow as workflow,
     is_uuid, is_uuid_v7, read_error, valid_project_slug,
@@ -23,7 +23,7 @@ pub(in crate::dolt) use history::{ScopedProject, check_scope, verify_effect};
 
 pub(in crate::dolt) const CREATE: &str = "project.create";
 pub(in crate::dolt) const SET_SLUG: &str = "project.set-slug";
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct SlugAssignment {
     project_id: String,
@@ -92,6 +92,119 @@ impl<M> Evidence<M> {
     }
 }
 
+// Only stored receipts accept both formats. A caller-supplied decision must
+// always decode as reviewed evidence and pass the existing validity checks.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Proof<M> {
+    Reviewed(Box<Evidence<M>>),
+    Routine(Routine<M>),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Routine<M> {
+    version: u8,
+    role: ProjectCaller,
+    workspace_id: String,
+    operation: String,
+    actor_ref: String,
+    request_id: String,
+    fingerprint: String,
+    #[serde(
+        bound(deserialize = "M: Deserialize<'de>"),
+        deserialize_with = "Deserialize::deserialize"
+    )]
+    membership: M,
+}
+
+impl<M> Proof<M> {
+    fn reviewed(decision: Decision<Evidence<M>>) -> Result<Self, HiveError> {
+        if decision.decision != "allow" {
+            return Err(workflow::unverified());
+        }
+        Ok(Self::Reviewed(Box::new(decision.evidence)))
+    }
+
+    fn authorization_ref(&self) -> &str {
+        match self {
+            Self::Reviewed(evidence) => &evidence.authorization_ref,
+            Self::Routine(routine) => match routine.role {
+                ProjectCaller::Operator => "routine:operator",
+                ProjectCaller::Queen => "routine:queen",
+            },
+        }
+    }
+
+    fn verifies(
+        &self,
+        kind: Kind,
+        workspace: &str,
+        actor: &str,
+        request: &str,
+        fingerprint: &str,
+        now: OffsetDateTime,
+    ) -> bool {
+        match self {
+            Self::Reviewed(evidence) => {
+                evidence.operation == kind.name()
+                    && evidence.verifies(workspace, actor, request, fingerprint, now)
+            }
+            Self::Routine(routine) => {
+                matches!(kind, Kind::ProjectCreate | Kind::ProjectAddIssue)
+                    && routine.version == 2
+                    && routine.workspace_id == workspace
+                    && routine.operation == kind.name()
+                    && routine.actor_ref == actor
+                    && routine.request_id == request
+                    && routine.fingerprint == fingerprint
+            }
+        }
+    }
+
+    fn membership(&self) -> &M {
+        match self {
+            Self::Reviewed(evidence) => &evidence.membership,
+            Self::Routine(routine) => &routine.membership,
+        }
+    }
+
+    fn slug_assignment(&self) -> Option<&SlugAssignment> {
+        match self {
+            Self::Reviewed(evidence) => evidence.slug_assignment.as_ref(),
+            Self::Routine(_) => None,
+        }
+    }
+}
+
+fn plan<M: serde::de::DeserializeOwned>(
+    workspace: &crate::workspace_config::Candidate,
+    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    caller: Option<ProjectCaller>,
+    review: &WriteReview,
+    request: writes::review::Request<'_>,
+    membership: M,
+    execute: impl FnOnce(String, Proof<M>) -> Result<DoltSuccess, HiveError>,
+) -> Result<DoltSuccess, HiveError> {
+    let role = caller.ok_or_else(workflow::unverified)?;
+    if review.preview || review.evidence_file.is_some() || review.inline.decision.is_some() {
+        return request.run(workspace, target, review, |fingerprint, decision| {
+            execute(fingerprint, Proof::reviewed(decision)?)
+        });
+    }
+    let routine = Routine {
+        version: 2,
+        role,
+        workspace_id: workspace.workspace_id().to_owned(),
+        operation: request.kind.name().to_owned(),
+        actor_ref: request.actor.to_owned(),
+        request_id: request.request_id.to_owned(),
+        fingerprint: request.fingerprint.clone(),
+        membership,
+    };
+    execute(request.fingerprint, Proof::Routine(routine))
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ResultRow<M> {
@@ -146,7 +259,7 @@ struct Planning<'a> {
     request: &'a str,
     fingerprint: String,
     intent: Intent<'a>,
-    decision: Decision<Evidence<Option<()>>>,
+    proof: Proof<Option<()>>,
 }
 
 pub(super) fn write(
@@ -171,14 +284,14 @@ pub(in crate::dolt) fn write_resolved(
         return Err(invalid("Supply a request UUID and an actor reference."));
     }
     let workspace_id = workspace.workspace_id();
-    let execute = |intent, fingerprint, decision| {
+    let execute = |intent, fingerprint, proof| {
         let mutation = Planning {
             workspace: workspace_id,
             actor: &args.actor,
             request: &args.request_id,
             fingerprint,
             intent,
-            decision,
+            proof,
         };
         writes::execute(workspace, target, &mutation)
     };
@@ -190,7 +303,7 @@ pub(in crate::dolt) fn write_resolved(
                 ));
             }
             let intent = Intent::Create(&create.name);
-            writes::review::Request {
+            let request = writes::review::Request {
                 kind: intent.kind(),
                 actor: &args.actor,
                 request_id: &args.request_id,
@@ -198,12 +311,15 @@ pub(in crate::dolt) fn write_resolved(
                 scope: json!({"membership": null}),
                 content: json!({"name": create.name}),
                 effect: "Create one active Project without a slug or Issue membership.",
-            }
-            .run(
+            };
+            plan(
                 workspace,
                 target,
+                args.caller,
                 &create.review,
-                |fingerprint, decision| execute(intent, fingerprint, decision),
+                request,
+                None,
+                |fingerprint, proof| execute(intent, fingerprint, proof),
             )
         }
         ProjectWrite::AddIssue(args) => add_issue::write(workspace, target, args),
@@ -223,7 +339,7 @@ pub(in crate::dolt) fn write_resolved(
             execute(
                 intent,
                 fingerprint,
-                writes::read_decision(&args.evidence_file)?,
+                Proof::reviewed(writes::read_decision(&args.evidence_file)?)?,
             )
         }
     }
@@ -243,17 +359,15 @@ impl Mutation for Planning<'_> {
                 .map(|assignment| assignment.project_id.as_str()),
             actor: self.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.proof.authorization_ref(),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        let evidence = &self.decision.evidence;
-        if self.decision.decision == "allow"
-            && evidence.operation == self.intent.kind().name()
-            && evidence.membership.is_none()
-            && evidence.slug_assignment.as_ref() == self.intent.slug_assignment()
-            && evidence.verifies(
+        if self.proof.membership().is_none()
+            && self.proof.slug_assignment() == self.intent.slug_assignment()
+            && self.proof.verifies(
+                self.intent.kind(),
                 self.workspace,
                 self.actor,
                 self.request,
@@ -268,7 +382,7 @@ impl Mutation for Planning<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, self.intent.kind())
+        writes::encode(&self.proof, self.intent.kind())
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {

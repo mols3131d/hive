@@ -4043,6 +4043,72 @@ fn agent_role_arguments_survive_dedicated_parsers_and_error_recovery() {
 }
 
 #[test]
+fn direct_project_writes_keep_role_and_review_boundaries() {
+    let sandbox = Sandbox::new();
+    let request = ["--actor", "fixture", "--request-id", "request", "--json"];
+    for action in [
+        &["create", "--name", "Fixture"][..],
+        &[
+            "add-issue",
+            "project-id",
+            "issue-id",
+            "--area",
+            "area-id",
+            "--if-match",
+            "project-id=p",
+            "--if-match",
+            "issue-id=i",
+        ],
+    ] {
+        let name = format!("project {}", action[0]);
+        let command = [&["project"][..], action, &request].concat();
+        for role in [&["--agent"][..], &["--agent", "--agent-role", "overlord"]] {
+            let args = [role, &command].concat();
+            assert_json_failure(&sandbox.run(&args), &args, &name, "UNAUTHORIZED", 6);
+        }
+        let queen = ["--agent", "--agent-role", "queen"];
+        let args = [
+            &queen[..],
+            &command,
+            &["--decision", "allow", "--review-id", "id"],
+        ]
+        .concat();
+        assert_json_failure(&sandbox.run(&args), &args, &name, "UNAUTHORIZED", 6);
+        for invalid in [
+            &["--review-id", "orphan"][..],
+            &["--issuer-ref", "orphan"],
+            &["--decision", "allow"],
+            &["--preview", "--evidence-file", "file"],
+        ] {
+            let args = [command.as_slice(), invalid].concat();
+            assert_json_failure(&sandbox.run(&args), &args, &name, "INVALID_ARGUMENT", 2);
+        }
+    }
+    for action in [
+        &[
+            "project",
+            "set-slug",
+            "id",
+            "--slug",
+            "slug",
+            "--if-match",
+            "rev",
+        ][..],
+        &["area", "create", "--slug", "slug", "--name", "Fixture"],
+    ] {
+        let args = [action, &request].concat();
+        assert_json_failure(
+            &sandbox.run(&args),
+            &args,
+            &action[..2].join(" "),
+            "INVALID_ARGUMENT",
+            2,
+        );
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
 fn agent_operation_denials_precede_target_or_data_access() {
     let sandbox = Sandbox::new();
     for (tail, command) in [

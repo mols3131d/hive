@@ -9,6 +9,23 @@ pub(crate) enum AgentRole {
     Drone,
 }
 
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ProjectCaller {
+    Operator,
+    Queen,
+}
+
+impl ProjectCaller {
+    pub(super) fn resolve(role: Option<AgentRole>) -> Option<Self> {
+        match role {
+            None => Some(Self::Operator),
+            Some(AgentRole::Queen) => Some(Self::Queen),
+            Some(AgentRole::Overlord | AgentRole::Drone) => None,
+        }
+    }
+}
+
 pub(super) fn root_options(command: clap::Command) -> clap::Command {
     command
         .arg(
@@ -116,7 +133,7 @@ impl AgentRole {
     }
 
     fn project_write(self) -> bool {
-        self == Self::Queen
+        ProjectCaller::resolve(Some(self)).is_some()
     }
 
     pub(crate) fn issue_write(self) -> bool {

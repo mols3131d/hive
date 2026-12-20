@@ -58,6 +58,29 @@ impl<'a> Request<'a> {
 #[test]
 #[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
 fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
+    check_planning(Mode::Reviewed);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
+fn queen_project_planning_recovers_without_review_evidence() {
+    check_planning(Mode::Queen);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
+fn operator_project_planning_recovers_without_review_evidence() {
+    check_planning(Mode::Operator);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Reviewed,
+    Operator,
+    Queen,
+}
+
+fn check_planning(mode: Mode) {
     let listener = TcpListener::bind((HOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     let workspace_id = id(1);
@@ -119,23 +142,25 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
                     "withdrawn": false,
             })
         };
-        let submit = |request: &Request<'_>, exit| {
-            fs::write(
-                &evidence,
-                json!({"decision": "allow", "evidence": declaration(request)}).to_string(),
-            )
-            .unwrap();
-            let mut args = vec!["project"];
+        let submit_as = |request: &Request<'_>, mode: Mode, exit| {
+            let mut args = vec![];
+            if mode == Mode::Queen {
+                args.extend(["--agent", "--agent-role", "queen"]);
+            }
+            args.push("project");
             args.extend_from_slice(&request.args);
-            args.extend(target);
-            args.extend([
-                "--request-id",
-                request.id.as_str(),
-                "--actor",
-                ACTOR,
-                "--evidence-file",
-                evidence.to_str().unwrap(),
-            ]);
+            if mode == Mode::Reviewed {
+                fs::write(
+                    &evidence,
+                    json!({"decision": "allow", "evidence": declaration(request)}).to_string(),
+                )
+                .unwrap();
+                args.extend(["--evidence-file", evidence.to_str().unwrap()]);
+            }
+            if mode != Mode::Queen {
+                args.extend(target);
+            }
+            args.extend(["--request-id", request.id.as_str(), "--actor", ACTOR]);
             let project_match;
             let issue_match;
             if !request.membership.is_null() {
@@ -152,6 +177,7 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             run(&args, exit)
         };
 
+        let submit = |request: &Request<'_>, exit| submit_as(request, mode, exit);
         let mut reader = connect_owned(&state, &port, "reader");
         let baseline = storage_state(&mut reader);
         let full_issue_rows = |db: &mut Conn| {
@@ -222,8 +248,12 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
         };
         let mut unauthorized = make_second(52, &area, project_r2, &revision);
         unauthorized.evidence_actor = "fixture-other-actor";
+        assert_eq!(
+            submit_as(&unauthorized, Mode::Reviewed, 7)["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
+        );
+        assert_eq!(storage_state(&mut reader), committed_first);
         for (request, exit, code) in [
-            (unauthorized, 7, "AUTHORITY_UNVERIFIED"),
             (
                 make_second(52, &subarea, project_r2, &revision),
                 7,
@@ -332,6 +362,28 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             (&first, &added_first),
             (&second, &added_second),
         ] {
+            let stored = stored_receipt(&mut reader, &request.id);
+            let proof: Value = serde_json::from_str(&stored.6).unwrap();
+            if mode != Mode::Reviewed {
+                let role = if mode == Mode::Operator {
+                    "operator"
+                } else {
+                    "queen"
+                };
+                assert_eq!(stored.3, format!("routine:{role}"));
+                assert_eq!(
+                    proof,
+                    json!({
+                        "version": 2, "role": role, "operation": request.payload[1],
+                        "workspace_id": workspace_id, "request_id": request.id,
+                        "actor_ref": ACTOR, "fingerprint": hash(request.payload.to_string().as_bytes()),
+                        "membership": request.membership,
+                    })
+                );
+            } else {
+                assert_eq!(proof["version"], 1);
+                assert_eq!(stored.3, "fixture-project-authorization");
+            }
             let replayed = submit(request, 0);
             assert_eq!(replayed["data"]["outcome"], "replayed");
             for field in ["base_commit", "confirmed_commit", "result"] {
@@ -339,6 +391,13 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
             }
             assert_eq!(replayed["context"]["scope"], original["context"]["scope"]);
             assert_eq!(replayed["context"]["db_commit"], head.0);
+            // Changing invocation mode never overwrites the historical proof.
+            let other = match mode {
+                Mode::Reviewed => Mode::Queen,
+                Mode::Queen | Mode::Operator => Mode::Reviewed,
+            };
+            assert_eq!(submit_as(request, other, 0), replayed);
+            assert_eq!(stored_receipt(&mut reader, &request.id), stored);
         }
         assert_eq!(storage_state(&mut reader), head);
 
