@@ -6,6 +6,27 @@ description: "Read before changing Hive code, tests, development tools, agent as
 
 Keep executable contracts in code, tests and configuration, and authoring conventions in templates. This document provides the shared context needed to develop Hive.
 
+## Packages
+
+Run commands from the repository root. The [Cargo workspace](../Cargo.toml)
+builds [`hive`](../packages/hive/Cargo.toml) without Node.js. The Rust source,
+schema migrations, integration tests and benchmarks live in `packages/hive/`.
+Cargo uses the root `Cargo.lock` and writes builds to `target/`.
+
+```sh
+cargo run --locked -p hive -- --help
+cargo install --locked --path packages/hive --root /absolute/path/to/install
+```
+
+For local installs, replace the old `--path .` with `--path packages/hive`.
+[Git installs](guides/install-cli.md) still select the package by name.
+
+The [npm workspace](../package.json) registers [`hive-web`](../packages/hive-web/package.json).
+Use `npm ci --ignore-scripts` at the root and `npm ls --workspace hive-web --depth=0`
+to check the local link. Add web dependencies with `npm install -w hive-web PACKAGE`.
+The root owns `package-lock.json`, documentation scripts, QA tools and
+[shared test fixtures](../tests/fixtures/).
+
 ## Getting started
 
 Use existing tools where possible; provision only missing prerequisites for the task, with authorization. Git, Rustup and mise are installed separately.

@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: jdx/mise-action@v5
       - run: mise exec -- npm ci --ignore-scripts
+      - run: mise exec -- npm ls --workspace hive-web --depth=0
       - run: mise exec -- npm run typecheck:scripts
       - run: mise exec -- node --test tools/hive-qa/tests/hive-qa-boundaries.test.ts tools/hive-qa/src/reporting/report.test.ts
       - run: mise exec -- rulesync doctor --strict

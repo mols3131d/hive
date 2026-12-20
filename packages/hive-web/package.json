@@ -1,0 +1,7 @@
+{
+  "name": "hive-web",
+  "version": "0.0.1-dev",
+  "private": true,
+  "description": "Local web interface for Hive",
+  "type": "module"
+}

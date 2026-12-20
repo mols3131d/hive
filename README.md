@@ -15,6 +15,13 @@ This repository owns the system and reusable assets. Actual records belong in a 
 
 **Status** The Rust CLI provides configuration and context inspection, scoped reads, guarded Issue workflows, private Queen conversation operations and local backup and restore. Operators and agents use the installed CLI directly. Verification in a live Codex session is tracked in [#134](https://github.com/mols3131d/hive-system/issues/134). See [development setup](docs/DEVELOPMENT.md#getting-started) to build and test the CLI.
 
+## Packages
+
+- [`hive`](packages/hive/) contains the Rust core, CLI and embedded Dolt schema. The executable is `hive`.
+- [`hive-web`](packages/hive-web/) reserves the npm workspace for the [proposed local web app](https://github.com/mols3131d/hive-system/issues/181). It has no runnable UI yet.
+
+See [development setup](docs/DEVELOPMENT.md#packages) for workspace commands and local installation.
+
 ## Developer dogfooding
 
 Use an authorized workspace and a reviewed system policy revision. Follow the [workspace contracts](docs/architecture/dolt-workspace-contract.md) and [getting-started guide](docs/guides/getting-started.md).

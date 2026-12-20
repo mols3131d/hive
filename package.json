@@ -1,6 +1,9 @@
 {
-  "name": "new-repository-template",
+  "name": "hive-monorepo",
   "private": true,
+  "workspaces": [
+    "packages/hive-web"
+  ],
   "type": "module",
   "engines": {
     "node": ">=26"

@@ -77,7 +77,7 @@ git rev-parse HEAD
 git --version
 rustc --version
 cargo --version
-cargo install --locked --path . --root "$root/install"
+cargo install --locked --path packages/hive --root "$root/install"
 hive="$root/install/bin/hive"
 test -x "$hive"
 test "$("$hive" --version)" = "hive 0.0.1-dev"
