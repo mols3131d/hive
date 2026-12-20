@@ -272,6 +272,26 @@ fn area_create_guards_root_and_child_and_recovers() {
             &committed.0,
         );
         assert_replay(
+            run(
+                &[
+                    "area",
+                    "create",
+                    "--direct",
+                    "--slug",
+                    "shared",
+                    "--name",
+                    NAME,
+                    "--actor",
+                    ACTOR,
+                    "--request-id",
+                    &root_request,
+                ],
+                0,
+            ),
+            &root,
+            &committed.0,
+        );
+        assert_replay(
             create(&child_request, scope, "shared", true, 0),
             &child,
             &committed.0,
@@ -300,6 +320,24 @@ fn area_create_guards_root_and_child_and_recovers() {
         });
         fs::write(&marker, intent.to_string()).unwrap();
         fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+        let marked = fs::read(&marker).unwrap();
+        let inspected = run(
+            &[
+                "operation",
+                "show",
+                &child_request,
+                "--planning",
+                "area-create",
+                "--actor",
+                ACTOR,
+                "--area",
+                root_id,
+            ],
+            0,
+        );
+        assert_eq!(inspected["data"]["runtime_pending"], true);
+        assert_eq!(inspected["data"]["result"], child["data"]["result"]);
+        assert_eq!(fs::read(&marker).unwrap(), marked);
         let stopped = run(&["workspace", "stop"], 0);
         assert_eq!(stopped["data"]["process_exit"], "pidfd_verified");
         assert_eq!(stopped["data"]["pending_request"], "recorded");
@@ -312,6 +350,54 @@ fn area_create_guards_root_and_child_and_recovers() {
             storage_state(&mut connect_owned(&state, &port, "reader")),
             committed
         );
+
+        let direct_request = id(71);
+        let direct = [
+            "area",
+            "create",
+            "--direct",
+            "--slug",
+            "direct-area",
+            "--name",
+            NAME,
+            "--actor",
+            ACTOR,
+            "--request-id",
+            &direct_request,
+        ];
+        let written = run(&direct, 0);
+        let fingerprint = hash(
+            &json!([
+                1,
+                "area.create",
+                workspace_id,
+                null,
+                ACTOR,
+                null,
+                "direct-area",
+                NAME,
+            ])
+            .to_string(),
+        );
+        let inspect = [
+            "operation",
+            "show",
+            &direct_request,
+            "--planning",
+            "area-create",
+            "--actor",
+            ACTOR,
+            "--fingerprint",
+            fingerprint.as_str(),
+        ];
+        assert_eq!(
+            run(&inspect, 0)["data"]["result"],
+            written["data"]["result"]
+        );
+        let mut mismatch = inspect;
+        let other = "0".repeat(64);
+        mismatch[8] = &other;
+        assert_eq!(run(&mismatch, 5)["error"]["code"], "REQUEST_CONFLICT");
 
         // Seed two independently invalid introductions with matching current decisions.
         // The synthetic writer connection can stage exactly the rows under test.

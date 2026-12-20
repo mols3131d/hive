@@ -62,7 +62,7 @@ fn selection<'a>(
             &args.target,
             args.area.as_deref(),
             ScopeNeeds {
-                area: (!args.all).then_some("--area"),
+                area: (!args.all && !args.project_only).then_some("--area"),
                 project: (!args.all).then_some("--project"),
             },
             read && (args.all || args.area.is_some() || common.project.is_some()),
@@ -291,21 +291,21 @@ pub(crate) fn dispatch(
                 common.project.as_ref(),
                 IssueView::List,
                 source,
-                intersection,
+                intersection.filter(|_| !args.project_only),
             ),
             Command::Issue(IssueCommand::Ready(args)) => issue_list::list_selected(
                 args,
                 common.project.as_ref(),
                 IssueView::Ready,
                 source,
-                intersection,
+                intersection.filter(|_| !args.project_only),
             ),
             Command::Issue(IssueCommand::Blocked(args)) => issue_list::list_selected(
                 args,
                 common.project.as_ref(),
                 IssueView::Blocked,
                 source,
-                intersection,
+                intersection.filter(|_| !args.project_only),
             ),
             Command::IssueCreate(args) => super::issue_create::write_resolved(
                 workspace,

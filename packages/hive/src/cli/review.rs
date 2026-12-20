@@ -90,6 +90,8 @@ pub(super) fn configure(domain: clap::Command) -> clap::Command {
             command.mut_arg("evidence_file", |arg| {
                 arg.required_unless_present(clap::builder::Resettable::Reset)
             })
+        } else if name == "area" && command.get_name() == "create" {
+            command.mut_arg("evidence_file", |arg| arg.required_unless_present("direct"))
         } else if supports_inline(&name, command.get_name()) {
             command
         } else {

@@ -220,6 +220,30 @@ fn check_planning(mode: Mode) {
             "receipt_digest": hash(json!(original).to_string().as_bytes()),
         }));
         let pending = fs::read(&marker).unwrap();
+        let inspect = [
+            "operation",
+            "show",
+            &create.id,
+            "--planning",
+            "project-create",
+            "--actor",
+            ACTOR,
+        ];
+        let observed = run(&inspect, 0);
+        assert_eq!(observed["data"]["runtime_pending"], true);
+        assert_eq!(observed["data"]["result"], created["data"]["result"]);
+        assert_eq!(
+            observed["data"]["confirmed_commit"],
+            created["data"]["confirmed_commit"]
+        );
+        let mut unrelated_actor = inspect;
+        unrelated_actor[6] = "another-operator";
+        assert_eq!(
+            run(&unrelated_actor, 7)["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
+        );
+        assert_eq!(fs::read(&marker).unwrap(), pending);
+        assert_eq!(storage_state(&mut reader), committed);
         let mut expired = declaration(&create);
         expired["expires_at"] = json!(fixture_timestamp(
             fixture_now() - time::Duration::minutes(5)
@@ -280,6 +304,25 @@ fn check_planning(mode: Mode) {
             &revision,
         );
         let added_first = submit(&first, 0);
+        let receipt = run(
+            &[
+                "operation",
+                "show",
+                &first.id,
+                "--planning",
+                "project-add-issue",
+                "--actor",
+                ACTOR,
+                "--target-project",
+                project,
+                "--area",
+                &subarea,
+                "--issue",
+                &executing,
+            ],
+            0,
+        );
+        assert_eq!(receipt["data"]["result"], added_first["data"]["result"]);
         assert_eq!(
             added_first["context"]["scope"],
             json!({"project_id": project, "area_id": subarea, "issue_id": executing})

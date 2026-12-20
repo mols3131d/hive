@@ -10,8 +10,8 @@ use crate::dolt::{
     receipt_history::{HistoricalReceipt, verify_delta},
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
-        invalid, new_uuid_v7, valid_revision, valid_title,
+        self, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest, invalid,
+        new_uuid_v7, valid_revision, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError};
@@ -43,6 +43,67 @@ struct CreateEvidence {
     valid_from: String,
     expires_at: String,
     withdrawn: bool,
+}
+
+const DIRECT_AUTHORIZATION: &str = "routine:operator";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DirectCreate {
+    version: u8,
+    operation: String,
+    workspace_id: String,
+    request_id: String,
+    fingerprint: String,
+    actor_ref: String,
+    parent_id: Option<String>,
+    expected_parent_revision: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum CreateProof {
+    Reviewed(Box<CreateEvidence>),
+    Direct(DirectCreate),
+}
+
+impl CreateProof {
+    fn authorization_ref(&self) -> &str {
+        match self {
+            Self::Reviewed(evidence) => &evidence.authorization_ref,
+            Self::Direct(_) => DIRECT_AUTHORIZATION,
+        }
+    }
+
+    fn expected_parent_revision(&self) -> Option<&str> {
+        match self {
+            Self::Reviewed(evidence) => evidence.expected_parent_revision.as_deref(),
+            Self::Direct(evidence) => evidence.expected_parent_revision.as_deref(),
+        }
+    }
+
+    fn verifies(
+        &self,
+        scope: Scope<'_>,
+        request: &str,
+        fingerprint: &str,
+        now: OffsetDateTime,
+    ) -> bool {
+        match self {
+            Self::Reviewed(evidence) => scope.verifies(evidence, request, fingerprint, now),
+            Self::Direct(evidence) => {
+                let (parent, revision) = scope.parent.unzip();
+                evidence.version == 2
+                    && evidence.operation == KIND
+                    && evidence.workspace_id == scope.workspace
+                    && evidence.actor_ref == scope.actor
+                    && evidence.request_id == request
+                    && evidence.fingerprint == fingerprint
+                    && evidence.parent_id.as_deref() == parent
+                    && evidence.expected_parent_revision.as_deref() == revision
+            }
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -119,7 +180,7 @@ struct Create<'a> {
     args: &'a AreaCreateArgs,
     scope: Scope<'a>,
     fingerprint: String,
-    decision: Decision<CreateEvidence>,
+    proof: CreateProof,
 }
 
 pub(super) fn write(
@@ -166,11 +227,34 @@ pub(in crate::dolt) fn write_resolved(
         parent,
     };
     let (parent_id, expected_parent_revision) = parent.unzip();
+    let fingerprint = scope.fingerprint(&args.slug, &args.name);
+    if args.direct {
+        let proof = CreateProof::Direct(DirectCreate {
+            version: 2,
+            operation: KIND.to_owned(),
+            workspace_id: scope.workspace.to_owned(),
+            actor_ref: scope.actor.to_owned(),
+            request_id: args.request_id.clone(),
+            fingerprint: fingerprint.clone(),
+            parent_id: parent_id.map(str::to_owned),
+            expected_parent_revision: expected_parent_revision.map(str::to_owned),
+        });
+        return writes::execute(
+            workspace,
+            target,
+            &Create {
+                args,
+                scope,
+                fingerprint,
+                proof,
+            },
+        );
+    }
     writes::review::Request {
         kind: Kind::AreaCreate,
         actor: scope.actor,
         request_id: &args.request_id,
-        fingerprint: scope.fingerprint(&args.slug, &args.name),
+        fingerprint,
         scope: json!({"parent_id": parent_id, "expected_parent_revision": expected_parent_revision}),
         content: json!({"slug": args.slug, "name": args.name}),
         effect: if parent.is_some() {
@@ -180,7 +264,11 @@ pub(in crate::dolt) fn write_resolved(
         },
     }
     .run(workspace, target, &args.review, |fingerprint, decision| {
-        writes::execute(workspace, target, &Create { args, scope, fingerprint, decision })
+        if decision.decision != "allow" {
+            return Err(workflow::unverified());
+        }
+        let proof = CreateProof::Reviewed(Box::new(decision.evidence));
+        writes::execute(workspace, target, &Create { args, scope, fingerprint, proof })
     })
 }
 
@@ -195,18 +283,14 @@ impl Mutation for Create<'_> {
             record_id: None,
             actor: self.scope.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.proof.authorization_ref(),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision == "allow"
-            && self.scope.verifies(
-                &self.decision.evidence,
-                &self.args.request_id,
-                &self.fingerprint,
-                now,
-            )
+        if self
+            .proof
+            .verifies(self.scope, &self.args.request_id, &self.fingerprint, now)
         {
             Ok(())
         } else {
@@ -215,7 +299,7 @@ impl Mutation for Create<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::AreaCreate)
+        writes::encode(&self.proof, Kind::AreaCreate)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -331,9 +415,9 @@ pub(in crate::dolt) fn check_scope(
 ) -> Result<ScopedCreate, HiveError> {
     let result: CreateResult =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
-    let evidence: CreateEvidence =
+    let evidence: CreateProof =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
-    let expected = evidence.expected_parent_revision.as_deref();
+    let expected = evidence.expected_parent_revision();
     let valid_parent = match (parent, expected, result.parent_revision.as_deref()) {
         (None, None, None) => true,
         (Some(id), Some(before), Some(after)) => {
@@ -359,16 +443,15 @@ pub(in crate::dolt) fn check_scope(
         || !is_uuid_v7(&result.area_id)
         || !is_uuid_v7(&result.area_revision)
         || !valid_parent
-        || evidence.authorization_ref != receipt.authorization_ref
-        || !workflow::parse_time(&receipt.created_at).is_some_and(|created| {
-            scope.verifies(&evidence, request, &receipt.fingerprint, created)
-        })
+        || evidence.authorization_ref() != receipt.authorization_ref
+        || !workflow::parse_time(&receipt.created_at)
+            .is_some_and(|created| evidence.verifies(scope, request, &receipt.fingerprint, created))
     {
         return Err(workflow::unverified());
     }
     Ok(ScopedCreate {
         result,
-        expected: evidence.expected_parent_revision,
+        expected: expected.map(str::to_owned),
     })
 }
 

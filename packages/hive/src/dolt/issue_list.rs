@@ -114,6 +114,9 @@ impl<'a> Query<'a> {
         intersection: Option<Scope<'a>>,
     ) -> Result<Self, HiveError> {
         let invalid = |message| HiveError::new(ErrorCode::InvalidArgument, message);
+        if args.project_only && project.is_none() {
+            return Err(invalid("--project-only requires an explicit --project."));
+        }
         let scope = if let Some(scope) = intersection {
             scope
         } else {

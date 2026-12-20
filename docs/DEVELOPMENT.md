@@ -27,6 +27,72 @@ to check the local link. Add web dependencies with `npm install -w hive-web PACK
 The root owns `package-lock.json`, documentation scripts, QA tools and
 [shared test fixtures](../tests/fixtures/).
 
+### Hive Web
+
+Run these commands from the repository root after installing the locked
+workspace dependencies.
+
+```sh
+npm run dev -w hive-web
+npm test -w hive-web
+npm run build -w hive-web
+npm run preview -w hive-web -- --port 4173 --strictPort
+```
+
+Open the loopback URL printed by Vite in a browser. The demo uses synthetic
+records and keeps changes in that browser's storage. It can create Areas and
+Projects, add an existing Issue to a Project and open linked Markdown.
+
+Start a registered Hive workspace as in the
+[WSL2 runbook](guides/wsl2.md#start-inspect-and-stop). Build Hive from this
+checkout and run the web launcher in the same local operator environment.
+Give the launcher the workspace's path and the compatible Hive executable.
+
+```sh
+cargo build --locked -p hive
+npm run build -w hive-web
+npm run start -w hive-web -- \
+  --workspace /path/to/workspace --hive-bin /absolute/path/to/hive
+```
+
+Open `http://127.0.0.1:4174` in a browser, including an IDE or ADE integrated
+browser. The launcher starts in read-only mode. Add `--actor YOUR-OPERATOR-REF`
+with Linux `flock` available to enable direct Area creation, Project creation, and adding an existing
+Issue to a Project. Use a trusted single-user environment because local
+processes can reach the loopback port. Use a disposable workspace to try
+the workflow. `--port` selects another loopback port.
+
+The launcher also accepts `HIVE_WEB_WORKSPACE`, `HIVE_WEB_BIN`, and
+`HIVE_WEB_ACTOR` in the launch environment. It keeps unresolved requests
+under `${XDG_STATE_HOME:-$HOME/.local/state}/hive-web/`. Start the launcher
+with the same workspace and actor to resume an unresolved request. Hive
+manages the workspace runtime independently. [MVP design](architecture/hive-web-mvp.md#connecting-to-hive)
+
+### Hive Web design
+
+For Hive Web UI work, follow the [native Impeccable workflow](https://impeccable.style/docs/).
+After `npm ci --ignore-scripts`, install the skill once per checkout from the repository root.
+
+```sh
+npm run design:setup -w hive-web
+```
+
+Setup downloads the Codex skill into the checkout's ignored
+`.agents/skills/impeccable/` without installing hooks. The npm lockfile pins
+the CLI. The upstream installer manages the skill separately from Rulesync.
+Reload Codex after setup.
+
+Run design tasks in `packages/hive-web/` so the skill reads
+[`PRODUCT.md`](../packages/hive-web/PRODUCT.md). Keep future `DESIGN.md`
+beside it. In Codex, use `$impeccable` with the task and target. The skill
+selects the relevant workflow. Use `$impeccable shape` for a design brief
+without implementation. From the repository root, include the target path
+under `packages/hive-web/` in the request.
+
+To inspect the resolved context or scan web source files manually, run
+`npm run design:context -w hive-web` or `npm run design:check -w hive-web`.
+An empty scan alone does not verify a screen.
+
 ## Getting started
 
 Use existing tools where possible; provision only missing prerequisites for the task, with authorization. Git, Rustup and mise are installed separately.
@@ -155,9 +221,10 @@ sources. Use `install --update` to explicitly re-resolve source revisions.
 If installation fails, retry the same install command before relying on the
 lockfile.
 
-Codex, Antigravity IDE and CLI, and GitHub Copilot receive rules, subagents,
-skills, and hooks. Antigravity and GitHub Copilot receive command projections.
-Use skills for reusable project commands in Codex.
+Codex, Antigravity IDE and CLI, and GitHub Copilot receive rules, subagents
+and skills. Antigravity and GitHub Copilot receive command projections.
+Leave hooks to their installers. With no hook source, Rulesync 43.18.0 can
+delete hook files during cleanup even with `preserveUnownedHooks` enabled.
 
 After reviewing the plan, generate the files and update vendor-specific Git
 excludes. Standard and vendor-specific skill projections share
@@ -170,7 +237,13 @@ mise exec -- rulesync generate &&
 
 CI validates the configuration with `mise exec -- rulesync doctor --strict`.
 
-Normal generation keeps stale outputs. When disabling a target or feature, supply explicit
+Generation removes stale managed outputs. `preserveUnownedSkills` keeps
+skills without a current source, including Impeccable and previously
+generated skills whose sources were removed. If an earlier checkout
+generated `prj-ui-workflow`, verify its contents before moving its stale
+copies out of `.agents/skills/` and `.github/skills/`.
+
+When disabling a target or feature, supply explicit
 comma-separated target and feature lists to `generate --retire-targets <targets> --features <features> --dry-run --json`.
 Review the deletion plan, rerun the command without the preview flags when
 removal is approved, and run `gitignore` with the active target and feature
@@ -191,8 +264,7 @@ locally edited cached files outside the checkout as well.
 
 Then run `mise exec -- rulesync install` from the repository root to clear
 curated copies recorded in the old lockfile. Git removes the tracked
-`mols-test-design` files. Generation with `delete: false` leaves ignored
-projections in place, and the skill targets remain configured.
+`mols-test-design` files. `preserveUnownedSkills` leaves their projections in place.
 
 Inspect the directories for `mols-coding-context`, `mols-test-design`, and
 `review-changes` under the following project-relative roots.

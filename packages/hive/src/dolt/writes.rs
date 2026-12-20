@@ -972,6 +972,79 @@ pub(super) struct VerifiedReceipt {
     pub(super) scope: Value,
 }
 
+pub(super) struct PlanningInspection<'a> {
+    pub(super) kind: Kind,
+    pub(super) request: &'a str,
+    pub(super) actor: &'a str,
+    pub(super) area: Option<&'a str>,
+    pub(super) project: Option<&'a str>,
+    pub(super) issue: Option<&'a str>,
+    pub(super) fingerprint: Option<&'a str>,
+}
+
+impl PlanningInspection<'_> {
+    pub(super) fn inspect(
+        &self,
+        snapshot: &mut Snapshot,
+        pending: bool,
+    ) -> Result<DoltSuccess, HiveError> {
+        let commit = snapshot.commit.clone();
+        let Some(receipt) =
+            receipt_at(snapshot, self.request, &commit, None).map_err(|_| uncertain())?
+        else {
+            if pending || has_receipt_history(snapshot, self.request).map_err(|_| uncertain())? {
+                return Err(uncertain());
+            }
+            return Err(HiveError::new(
+                ErrorCode::NotFound,
+                "The request is absent from the verified committed snapshot.",
+            ));
+        };
+        if receipt.kind != self.kind.name() || receipt.actor_ref != self.actor {
+            return Err(workflow::unverified());
+        }
+        if let Some(expected) = self.fingerprint {
+            check_fingerprint(&receipt.fingerprint, expected, self.kind)?;
+        }
+        let scoped = ScopedReceipt::read(
+            snapshot,
+            self.kind,
+            self.request,
+            self.area,
+            self.project,
+            self.actor,
+            &receipt,
+        )?;
+        if let ScopedReceipt::AreaCreate(area) = &scoped {
+            area_create::check_current_scope(snapshot, area)?;
+        }
+        let introduced =
+            receipt_introduction(snapshot, self.request, &receipt).map_err(|_| uncertain())?;
+        let verified = scoped
+            .verify(snapshot, &introduced, &receipt)
+            .map_err(|_| uncertain())?;
+        if self.issue.is_some() && verified.scope["issue_id"].as_str() != self.issue {
+            return Err(workflow::unverified());
+        }
+        Ok(DoltSuccess {
+            context: json!({
+                "workspace_id": snapshot.workspace_id,
+                "db_commit": commit,
+                "scope": verified.scope,
+            }),
+            data: json!({
+                "request_id": self.request,
+                "kind": receipt.kind,
+                "outcome": "confirmed",
+                "base_commit": receipt.base_commit,
+                "confirmed_commit": introduced,
+                "runtime_pending": pending,
+                "result": verified.result,
+            }),
+        })
+    }
+}
+
 enum ScopedReceipt {
     Note(Box<issue_note_receipt::ScopedNote>),
     Create(issue_create::CreateResult),
