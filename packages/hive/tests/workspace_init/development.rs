@@ -449,6 +449,7 @@ fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment()
             0,
         );
         check_explicit();
+        check_endpoint_output(&dev, &endpoint);
         for scope in [
             &[][..],
             &["--work-root", path(&dev.repo), "--area", AREA],
@@ -483,6 +484,50 @@ fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment()
             "AUTHORITY_UNVERIFIED",
         );
     });
+}
+
+fn check_endpoint_output(dev: &Device, endpoint: &[&str]) {
+    let config = dev.fixture.0.join("config/hive-dev");
+    fs::create_dir_all(config.join("v2")).unwrap();
+    fs::write(
+        config.join("v2/config.yml"),
+        "version: 2\noutput: {format: json}\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        dev.command(&dev.binary, &dev.repo)
+            .args(args)
+            .args(endpoint)
+            .output()
+            .unwrap()
+    };
+    for view in ["list", "ready", "blocked"] {
+        let report = response(run(&["issue", view, "--all"]), 0);
+        assert_eq!(report["command"], format!("issue {view}"));
+        assert_eq!(report["context"]["scope"]["kind"], "all");
+    }
+    assert_eq!(
+        response(run(&["issue", "list", "--all", "--area", AREA]), 2)["error"]["code"],
+        "AMBIGUOUS_SCOPE"
+    );
+    assert_eq!(
+        response(run(&["--agent", "area", "list"]), 6)["error"]["code"],
+        "UNAUTHORIZED"
+    );
+    let text = run(&["issue", "list", "--all", "--format", "text"]);
+    assert!(text.status.success() && text.stdout.starts_with(b"issue list\n"));
+    fs::write(
+        config.join("config.yml"),
+        "version: 1\noutput: {format: text}\n",
+    )
+    .unwrap();
+    assert_eq!(run(&["issue", "list", "--all"]).stdout, text.stdout);
+    for flag in ["--json", "--format=json"] {
+        assert_eq!(
+            response(run(&[flag, "issue", "list", "--all"]), 0)["command"],
+            "issue list"
+        );
+    }
 }
 
 #[test]
