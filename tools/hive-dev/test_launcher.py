@@ -16,6 +16,7 @@ from pathlib import Path
 
 args = sys.argv[1:]
 event = dict(args=args, cwd=os.getcwd(), dev=os.getenv("HIVE_DEV"),
+             path=os.getenv("PATH"),
              xdg={k: v for k, v in os.environ.items() if k.startswith("XDG_")},
              reader="HIVE_DOLT_USER" in os.environ or "HIVE_DOLT_PASSWORD" in os.environ)
 with open(os.environ["TRACE"], "a") as trace:
@@ -25,6 +26,13 @@ if args == ["dev", "capability"]:
         Path(os.environ["REPLACE"]).replace(os.environ["BUILD"])
     sys.stdout.write(os.getenv("CAPABILITY", "hive-dev/1\n"))
     sys.exit(int(os.getenv("PROBE_STATUS", "0")))
+if args[:5] == ["--json", "config", "show", "--scope", "work-root"]:
+    root = os.environ["WORK_ROOT"]
+    if any(arg.split("=", 1)[0] == "--work-root" for arg in args[5:]):
+        root = os.getenv("EXPLICIT_ROOT", root)
+    report = json.dumps({"ok": True, "data": {"work_root": root}})
+    print(os.getenv("REPORT", report))
+    sys.exit(int(os.getenv("REPORT_STATUS", "0")))
 print("workflow", sys.stdin.read(), flush=True)
 print("diagnostic", file=sys.stderr)
 if "SIGNAL" in os.environ:
@@ -66,6 +74,7 @@ class LauncherTest(unittest.TestCase):
             "HIVE_DOLT_PASSWORD": "synthetic",
             "BUILD": str(self.build),
             "TRACE": str(self.trace),
+            "WORK_ROOT": str(self.project),
         }
         checkout = root / "source"
         checkout.mkdir()
@@ -248,6 +257,69 @@ class LauncherTest(unittest.TestCase):
         self.invoke(shim, "issue", "ready", status=1)
         self.assertEqual(len(self.events()), count)
         self.assertEqual(self.invoke("hive").stdout, "regular\n")
+
+    def test_alias_rejects_nested_attachments_with_or_without_git(self):
+        nested = self.project / "nested"
+        sub = nested / "src"
+        sub.mkdir(parents=True)
+        session = ("hive-dev", "--project-exec", "sh", "-c", 'cd nested/src && hive "$@"', "sh")
+        for git in (True, False):
+            if not git:
+                (self.project / ".git").rmdir()
+            with self.subTest(git=git):
+                self.invoke(*session, "issue", "ready")
+                self.assertEqual(self.events()[-1]["cwd"], str(sub))
+                for flags in ([], ["--work-root", "../.."]):
+                    result = self.invoke(
+                        *session, *flags, "issue", "create", WORK_ROOT=str(nested),
+                        EXPLICIT_ROOT=str(self.project), status=1,
+                    )
+                    self.assertIn("outside the selected project", result.stderr)
+        self.assertFalse(any("create" in e["args"] for e in self.events()))
+
+    def test_alias_checks_explicit_work_root_and_forwards_original_arguments(self):
+        session = ("hive-dev", "--project-exec", "hive")
+        project = "01900000-0000-7000-8000-000000000001"
+        args = ["--json", "--work-root=./", "issue", "ready", "--project", project]
+        result = self.invoke(*session, *args)
+        self.assertEqual(self.events()[-1]["args"], args)
+        self.assertEqual(result.stdout, "workflow payload\n")
+        for flags in (["--work-root", ".."], ["--work-root=.."]):
+            self.invoke(
+                *session, "issue", "create", *flags,
+                EXPLICIT_ROOT=str(self.project.parent), status=1,
+            )
+        self.assertFalse(any("create" in e["args"] for e in self.events()))
+
+    def test_alias_requires_a_verified_work_root_before_running_workflow(self):
+        session = ("hive-dev", "--project-exec", "hive", "issue", "create")
+        for override in (dict(REPORT_STATUS="2"), dict(REPORT="bad"), dict(REPORT='{"ok":false}')):
+            self.invoke(*session, status=1, **override)
+        self.invoke(*session, CAPABILITY="unsupported", status=1)
+        self.assertEqual(self.events()[-1]["args"], ["dev", "capability"])
+        self.assertFalse(any("create" in e["args"] for e in self.events()))
+
+    def test_guide_exposes_dolt_and_uses_created_ids(self):
+        guide = SOURCE.with_name("README.md").read_text()
+        blocks = [s.split("```", 1)[0] for s in guide.split("```sh\n")[1:]]
+
+        def example(command):
+            return next(block for block in blocks if command in block)
+
+        dolt = executable(self.other / "bin/dolt", "#!/bin/sh\nexit 0\n")
+        area = "01900000-0000-7000-8000-000000000002"
+        project = "01900000-0000-7000-8000-000000000003"
+        for option in ("workspace doctor", "dev import"):
+            script = example("umask") + example(option)
+            self.invoke("bash", "-eu", "-c", script, dolt=str(dolt))
+        self.invoke("sh", "-eu", "-c", example("config setup"), area_id=area, project_id=project)
+        workflows = [e for e in self.events() if e["args"] != ["dev", "capability"]]
+        for command in (["workspace", "doctor"], ["workspace", "init"], ["dev", "import"]):
+            event = next(e for e in workflows if e["args"][:2] == command)
+            self.assertEqual(shutil.which("dolt", path=event["path"]), str(dolt))
+        setup = next(e["args"] for e in workflows if e["args"][:2] == ["config", "setup"])
+        self.assertEqual(setup[setup.index("--area") + 1], area)
+        self.assertEqual(setup[setup.index("--project") + 1], project)
 
 
 if __name__ == "__main__":

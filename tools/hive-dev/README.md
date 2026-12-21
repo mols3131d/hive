@@ -19,10 +19,12 @@ Repeat `hive-dev --select PATH` to switch builds. Selection and each run execute
 
 ## Initialize or import a workspace
 
-Follow the [Linux prerequisites](../../docs/guides/wsl2.md#prepare-the-linux-tools). Set `dolt` to the pinned executable's absolute path. Keep development data outside checkouts.
+Follow the [Linux prerequisites](../../docs/guides/wsl2.md#prepare-the-linux-tools) and set `dolt` to the absolute path of the pinned executable. Doctor, init and import find Dolt and Git on absolute PATH entries. Keep development data outside checkouts.
 
 ```sh
 umask 077
+: "${dolt:?Set the absolute path to Dolt}"
+export PATH="${dolt%/*}:$PATH"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 case $data in /*) ;; *) data="$HOME/.local/share" ;; esac
 mkdir -p "$data/hive-dev/v2"
@@ -58,7 +60,7 @@ hive-dev --json workspace status --workspace "$workspace"
 hive-dev --json workspace start --workspace "$workspace" --dolt-bin "$dolt" --port 33308
 ```
 
-[Create or reuse an Area and Project](../../docs/guides/getting-started.md#create-or-reuse-the-scope) with `hive-dev`.
+Set `hive="$HOME/.local/bin/hive-dev"` and `ws="$workspace"` to [create or reuse an Area and Project](../../docs/guides/getting-started.md#create-or-reuse-the-scope). Return here before binding. For fresh records, set `area_id` and `project_id` from the confirmed `data.result.area_id` and `data.result.project_id`. New Projects have no shared slug.
 
 Edit `hive-dev/scope-bindings.yml` beside `selected` under absolute `XDG_CONFIG_HOME` or `$HOME/.config`. Add your workspace UUID and canonical root, preserving existing entries.
 
@@ -70,25 +72,25 @@ workspaces:
     root: /home/example/.local/share/hive-dev/v2/trial
 ```
 
-From **each project root**, select the Area and Project by slug or ID. `--workspace-slug` saves the attachment outside the checkout. Verify the scope before writing.
+From **each project root**, use the verified IDs. `--workspace-slug` saves the attachment outside the checkout. Verify the scope before writing.
 
 ```sh
 hive-dev config setup --work-root "$PWD" --workspace-slug trial \
-  --area team/dogfooding --project data-kit
+  --area "$area_id" --project "$project_id"
 hive-dev --json config show --scope work-root --verify-runtime
 hive-dev issue ready
 ```
 
 ## Optional project alias
 
-From the project root, run a command, shell or agent with `hive-dev --project-exec COMMAND [ARGS...]`.
+From the attached project root, run a command, shell or agent with `hive-dev --project-exec COMMAND [ARGS...]`.
 
 ```sh
 hive-dev --project-exec hive issue ready
 hive-dev --project-exec bash --noprofile --norc
 ```
 
-Inside the session, check that `command -v hive` points to `~/.local/lib/hive-dev/alias/hive`. The alias rejects calls outside the project, inside nested Git checkouts or without the session marker. Exit the shell to return to regular Hive.
+Inside the session, check that `command -v hive` points to `~/.local/lib/hive-dev/alias/hive`. The alias requires the session marker and the same attached work root, including any explicit `--work-root`. Subdirectories inherit it until a nested attachment or Git checkout. Exit the shell to return to regular Hive.
 
 Keep the alias directory off your usual PATH. Use `hive-dev` directly if the host overrides command resolution.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Per-user Linux launcher for an explicitly selected development build."""
 
+import json
 import os
 import signal
 import stat
@@ -44,7 +45,7 @@ def check_project():
     here = Path.cwd()
     for root in (here, *here.parents):
         if project_id(root) == expected:
-            return
+            return root
         # A nested Git checkout (including a linked worktree) is its own project.
         try:
             (root / ".git").lstat()
@@ -65,14 +66,9 @@ def start_project(alias, command, env):
     os.execvpe(command[0], command, env)
 
 
-def checked_build(path, env):
-    # Keep the same inode across the probe and exec even during a Cargo rebuild.
-    fd = os.open(path, os.O_PATH)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or os.path.samestat(info, os.stat(__file__)):
-        fail("select a Hive executable, not a directory or the launcher")
-    probe = subprocess.run(
-        [path, "dev", "capability"],
+def probe_build(path, fd, env, *args):
+    return subprocess.run(
+        [path, *args],
         check=False,
         executable=f"/proc/self/fd/{fd}",
         pass_fds=(fd,),
@@ -82,9 +78,48 @@ def checked_build(path, env):
         env=env,
         timeout=10,
     )
+
+
+def checked_build(path, env):
+    # Keep the same inode across both probes and exec even during a Cargo rebuild.
+    fd = os.open(path, os.O_PATH)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or os.path.samestat(info, os.stat(__file__)):
+        fail("select a Hive executable, not a directory or the launcher")
+    probe = probe_build(path, fd, env, "dev", "capability")
     if probe.returncode != 0 or probe.stdout != b"hive-dev/1\n":
         fail("unsupported Hive build (expected hive-dev/1)")
     return fd
+
+
+def check_attachment(path, fd, env, root, args):
+    def check(*override):
+        probe = probe_build(
+            path, fd, env, "--json", "config", "show", "--scope", "work-root", *override
+        )
+        try:
+            report = json.loads(probe.stdout)
+            if probe.returncode or report["ok"] is not True:
+                raise ValueError
+            selected = report["data"]["work_root"]
+        except (ValueError, KeyError, TypeError):
+            fail("cannot verify project attachment. Run hive-dev config show --scope work-root")
+        if selected != str(root):
+            fail("hive alias outside the selected project session")
+
+    # Check discovery first so an explicit parent cannot hide a nested attachment.
+    check()
+    overrides = []
+    remaining = iter(args)
+    for arg in remaining:
+        if arg == "--":
+            break
+        if arg == "--work-root":
+            overrides.extend([arg, next(remaining, "")])
+        elif arg.startswith("--work-root="):
+            overrides.append(arg)
+    if overrides:
+        check(*overrides)
 
 
 def selection_file(home):
@@ -125,7 +160,7 @@ def main(args):
 
     is_alias = Path(sys.argv[0]).name == "hive"
     if is_alias:
-        check_project()
+        root = check_project()
     elif args == ["--install"]:
         return install(launcher, alias)
     elif args[:1] == ["--project-exec"]:
@@ -143,6 +178,8 @@ def main(args):
     if not path.is_absolute():
         fail("invalid build path, run hive-dev --select PATH")
     fd = checked_build(path, env)
+    if is_alias:
+        check_attachment(path, fd, env, root, args)
     try:
         os.execve(fd, [path, *args], env)
     except FileNotFoundError:
@@ -157,6 +194,6 @@ if __name__ == "__main__":
         signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
         main(sys.argv[1:])
     except subprocess.TimeoutExpired:
-        fail("Hive capability check timed out")
+        fail("Hive probe timed out")
     except OSError as error:
         fail(error)
