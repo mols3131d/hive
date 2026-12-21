@@ -129,7 +129,7 @@ mod unix {
                     "The explicit database target differs from the recorded endpoint.",
                 ));
             }
-            let (identity, evidence) = inspect_workspace_db(workspace, target, doctor)?;
+            let (identity, evidence) = inspect_workspace_db(workspace, target, doctor, pending)?;
             committed = Some(identity);
             working_set = evidence;
         }

@@ -120,6 +120,15 @@ impl ReadSource<'_> {
     ) -> Result<DoltSuccess, Box<DoltFailure>> {
         match self {
             Self::Explicit(target) => {
+                #[cfg(target_os = "linux")]
+                if crate::local_path::development() {
+                    let endpoint =
+                        DoltTarget::parse(target).map_err(DoltFailure::without_context)?;
+                    return crate::workspace_runtime::with_explicit_reader(endpoint, |snapshot| {
+                        Ok(query(snapshot, endpoint.workspace_id, Some(endpoint)))
+                    })
+                    .map_err(DoltFailure::without_context)?;
+                }
                 let (mut snapshot, workspace) =
                     Snapshot::open(target).map_err(DoltFailure::without_context)?;
                 query(&mut snapshot, &workspace, None)
@@ -448,13 +457,32 @@ pub(crate) fn inspect_workspace_db(
     workspace: &crate::workspace_config::Candidate,
     target: DoltTarget<'_>,
     doctor: bool,
+    pending: bool,
 ) -> Result<(Value, Option<Value>), HiveError> {
-    with_workspace_reader(workspace, target, |snapshot| {
+    let inspect = |snapshot: &mut Snapshot| {
         Ok((
             snapshot.runtime_identity(),
             doctor.then(|| working_set(snapshot)),
         ))
-    })
+    };
+    #[cfg(target_os = "linux")]
+    if crate::local_path::development() && pending {
+        return crate::workspace_runtime::with_operation_snapshot(
+            workspace,
+            target,
+            |snapshot, recorded| {
+                if !recorded {
+                    return Err(unverified_authority(
+                        "The pending request changed during inspection.",
+                    ));
+                }
+                inspect(snapshot)
+            },
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = pending;
+    with_workspace_reader(workspace, target, inspect)
 }
 
 #[cfg(unix)]

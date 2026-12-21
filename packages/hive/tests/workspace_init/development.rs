@@ -277,6 +277,13 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
                 "regular"
             );
             read(&dev, &areas, port, 7);
+            read(&dev, &["issue", "list", "--area", AREA], port, 7);
+            read(
+                &dev,
+                &["issue", "list", "--area", AREA, "--workspace", path(&copy)],
+                port,
+                7,
+            );
             assert_eq!(read(&dev, &areas, dev_port, 0)["data"], changed["data"]);
             for args in [
                 &["workspace", "status"][..],
@@ -351,4 +358,207 @@ fn check_work_root(regular: &Device, dev: &Device, id: &str, source: &Path, copy
         ordinary["data"]["items"][0]["path"],
         original["data"]["path"]
     );
+}
+
+fn development_workspace() -> (Device, PathBuf, String) {
+    let mut dev = Device::new("external");
+    dev.development = true;
+    let workspace = dev.fixture.0.join("data/hive-dev/v2/nondefault");
+    fs::create_dir_all(&workspace).unwrap();
+    let id = init(&dev, &workspace);
+    (dev, workspace, id)
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
+fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment() {
+    let (dev, workspace, id) = development_workspace();
+    dev.sql(&workspace, &format!(
+        "INSERT INTO areas (id, slug, name, revision) VALUES
+           ('{AREA}', 'fixture', 'Fixture', '{REV}'), ('{OTHER_AREA}', 'other', 'Other', '{REV}');
+         INSERT INTO projects (id, name, status, revision) VALUES ('{PROJECT}', 'Kit', 'active', '{REV}');
+         INSERT INTO issues (id, number, area_id, title, type, status, hold_reason, revision, created_at, updated_at) VALUES
+           ('{ISSUE}', 1, '{AREA}', 'Member', 'task', 'todo', NULL, '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)),
+           ('{ABSENT}', 2, '{AREA}', 'Outside project', 'task', 'todo', 'On hold', '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)),
+           ('{PARENT}', 3, '{OTHER_AREA}', 'Other area', 'task', 'todo', NULL, '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+         INSERT INTO project_issues VALUES ('{PROJECT}', '{ISSUE}'), ('{PROJECT}', '{PARENT}');
+         UPDATE workspace_counters SET next_value = 4 WHERE name = 'issue_number';
+         CALL DOLT_COMMIT('-am','Seed explicit scopes','--author','Synthetic <fixture@example.invalid>');"
+    ));
+    with_running(&dev, &workspace, |port| {
+        let endpoint = ["--workspace-id", &id, "--database", "db", "--port", port];
+        let query = |view, scope: &[&str], status| {
+            dev.hive(
+                &dev.repo,
+                &[&["issue", view][..], scope, &endpoint].concat(),
+                status,
+            )
+        };
+        let check_explicit = || {
+            for (view, count) in [("list", 2), ("ready", 1), ("blocked", 1)] {
+                let reply = query(view, &["--workspace", path(&workspace), "--area", AREA], 0);
+                assert_eq!(reply, query(view, &["--area", AREA], 0));
+                assert_eq!(
+                    reply["context"]["scope"],
+                    json!({"kind":"area", "id": AREA})
+                );
+                assert_eq!(reply["data"]["items"].as_array().unwrap().len(), count);
+            }
+            for scope in [
+                &["--project", PROJECT][..],
+                &["--project-only", "--project", PROJECT],
+            ] {
+                let reply = query("list", scope, 0);
+                assert_eq!(
+                    reply["context"]["scope"],
+                    json!({"kind":"project", "id":PROJECT})
+                );
+                assert_eq!(reply["data"]["items"].as_array().unwrap().len(), 2);
+            }
+            assert_eq!(
+                query("list", &["--all"], 0)["data"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+            assert_eq!(
+                query("list", &["--area", AREA, "--project", PROJECT], 2)["error"]["code"],
+                "AMBIGUOUS_SCOPE"
+            );
+        };
+        check_explicit();
+        let wrong = workspace.with_file_name("absent");
+        assert_eq!(
+            query("list", &["--workspace", path(&wrong), "--area", AREA], 3)["error"]["code"],
+            "NOT_FOUND"
+        );
+        dev.bindings(&workspace, &id, "trial", "kit");
+        dev.hive(
+            &dev.repo,
+            &[
+                "config",
+                "setup",
+                "--workspace-slug",
+                "trial",
+                "--area",
+                "fixture",
+                "--project",
+                "kit",
+            ],
+            0,
+        );
+        check_explicit();
+        for scope in [
+            &[][..],
+            &["--work-root", path(&dev.repo), "--area", AREA],
+            &[
+                "--workspace",
+                path(&workspace),
+                "--area",
+                AREA,
+                "--project",
+                PROJECT,
+            ],
+        ] {
+            let reply = query("list", scope, 0);
+            assert_eq!(reply["context"]["scope"]["kind"], "area_project");
+            assert_eq!(reply["data"]["items"].as_array().unwrap().len(), 1);
+        }
+        dev.error(
+            &dev.repo,
+            &[
+                "issue",
+                "list",
+                "--area",
+                AREA,
+                "--workspace-id",
+                &id,
+                "--database",
+                "other",
+                "--port",
+                port,
+            ],
+            7,
+            "AUTHORITY_UNVERIFIED",
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
+fn pending_diagnostics_verify_the_development_endpoint_without_resolving_the_write() {
+    let (dev, workspace, id) = development_workspace();
+    with_running(&dev, &workspace, |port| {
+        let inspect = |action, database, status| {
+            dev.hive(
+                &dev.repo,
+                &[
+                    "workspace",
+                    action,
+                    "--workspace",
+                    path(&workspace),
+                    "--workspace-id",
+                    &id,
+                    "--database",
+                    database,
+                    "--port",
+                    port,
+                ],
+                status,
+            )
+        };
+        let before = inspect("doctor", "db", 0);
+        assert_eq!(before["data"]["committed_identity"]["workspace_id"], id);
+        assert_eq!(
+            before["data"]["working_set"],
+            json!({"staged":"clean", "working":"clean"})
+        );
+        let state = dev.fixture.0.join("state/hive-dev/v2/workspaces").join(&id);
+        let marker = state.join("pending-request.json");
+        let unresolved = br#"{"request_id":"incomplete-synthetic-intent"}"#;
+        fs::write(&marker, unresolved).unwrap();
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+        for action in ["doctor", "status"] {
+            let reply = inspect(action, "db", 0);
+            assert_eq!(reply["data"]["state"], "recovery_required");
+            assert_eq!(reply["data"]["pending_request"], "recorded");
+            assert_eq!(
+                reply["data"]["committed_identity"],
+                before["data"]["committed_identity"]
+            );
+            if action == "doctor" {
+                assert_eq!(reply["data"]["working_set"], before["data"]["working_set"]);
+            }
+            assert_eq!(
+                inspect(action, "other", 7)["error"]["code"],
+                "AUTHORITY_UNVERIFIED"
+            );
+        }
+        dev.error(
+            &dev.repo,
+            &[
+                "area",
+                "create",
+                "--direct",
+                "--slug",
+                "blocked",
+                "--name",
+                "Blocked",
+                "--actor",
+                "operator",
+                "--request-id",
+                REQUEST,
+                "--workspace",
+                path(&workspace),
+            ],
+            8,
+            "COMMIT_UNCERTAIN",
+        );
+        assert_eq!(fs::read(&marker).unwrap(), unresolved);
+        assert_eq!(
+            inspect("status", "db", 0)["data"]["committed_identity"],
+            before["data"]["committed_identity"]
+        );
+    });
 }

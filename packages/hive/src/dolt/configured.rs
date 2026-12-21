@@ -58,15 +58,32 @@ fn selection<'a>(
         }
         Command::Issue(
             IssueCommand::List(args) | IssueCommand::Ready(args) | IssueCommand::Blocked(args),
-        ) => (
-            &args.target,
-            args.area.as_deref(),
-            ScopeNeeds {
-                area: (!args.all && !args.project_only).then_some("--area"),
-                project: (!args.all).then_some("--project"),
-            },
-            read && (args.all || args.area.is_some() || common.project.is_some()),
-        ),
+        ) => {
+            let scoped = args.all || args.area.is_some() || common.project.is_some();
+            if scoped && args.target.has_all() && common.work_root.is_none() {
+                if read {
+                    // The explicit reader verifies the development launch by UUID.
+                    // Keep the single-scope grammar independent of any attachment.
+                    return None;
+                }
+                if crate::local_path::development()
+                    && (args.area.is_none() || common.project.is_none())
+                {
+                    // Resolve only the named root. A complete single-scope query
+                    // must not acquire the other half of a saved intersection.
+                    return Some((&args.target, None, ScopeNeeds::default()));
+                }
+            }
+            (
+                &args.target,
+                args.area.as_deref(),
+                ScopeNeeds {
+                    area: (!args.all && !args.project_only).then_some("--area"),
+                    project: (!args.all).then_some("--project"),
+                },
+                false,
+            )
+        }
         Command::IssueCreate(args) => (
             &args.target,
             args.area.as_deref(),
