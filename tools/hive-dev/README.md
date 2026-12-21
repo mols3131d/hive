@@ -36,8 +36,8 @@ even when both commands use the same executable. Leave `HIVE_DEV` unset in
 your shell. Inherited `HIVE_DOLT_USER` and `HIVE_DOLT_PASSWORD` are removed.
 Use registered commands that resolve their own launch credentials.
 
-Keep development data outside all checkouts. Choose a fresh private path
-under your development data directory and an unused loopback port. Follow
+Keep development data outside all checkouts. Choose a fresh workspace
+under `$data/hive-dev/v2/` and an unused loopback port. Follow
 the [Linux prerequisites](../../docs/guides/wsl2.md#prepare-the-linux-tools)
 and set `dolt` to the absolute path of the pinned Dolt executable.
 
@@ -45,7 +45,7 @@ and set `dolt` to the absolute path of the pinned Dolt executable.
 umask 077
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 case $data in /*) ;; *) data="$HOME/.local/share" ;; esac
-mkdir -p "$data/hive-dev"
+mkdir -p "$data/hive-dev/v2"
 ```
 
 Choose **one** of the following procedures.
@@ -53,7 +53,7 @@ Choose **one** of the following procedures.
 ### Initialize an empty workspace
 
 ```sh
-workspace="$data/hive-dev/trial"
+workspace="$data/hive-dev/v2/trial"
 mkdir "$workspace"
 hive-dev workspace doctor --target "$workspace"
 hive-dev workspace init --target "$workspace" --register-runtime
@@ -68,7 +68,7 @@ target with an existing parent. Keep both private and separate from the source.
 
 ```sh
 backup=/absolute/path/to/verified-backup
-workspace="$data/hive-dev/imported"
+workspace="$data/hive-dev/v2/imported"
 hive-dev dev import --source "$backup" --target "$workspace"
 ```
 
@@ -92,7 +92,7 @@ version: 1
 workspaces:
   - alias: trial
     workspace_id: 01900000-0000-7000-8000-000000000001
-    root: /home/example/.local/share/hive-dev/trial
+    root: /home/example/.local/share/hive-dev/v2/trial
 ```
 
 From each project root select its own Area and Project by slug or exact ID.
