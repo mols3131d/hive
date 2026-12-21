@@ -28,6 +28,7 @@ jobs:
       - run: mise exec -- node --test tools/hive-qa/tests/hive-qa-boundaries.test.ts tools/hive-qa/src/reporting/report.test.ts
       - run: mise exec -- rulesync doctor --strict
       - run: bash tests/scripts/hive-reader.test.bash
+      - run: /usr/bin/python3 -I tools/hive-dev/test_launcher.py
       - run: |
           git ls-files -z '*.md' | xargs -0 -r mise exec -- rumdl check
           git ls-files -z '*.md' | xargs -0 -r mise exec -- rumdl fmt --check

@@ -1,0 +1,162 @@
+#!/usr/bin/python3 -I
+"""Per-user Linux launcher for an explicitly selected development build."""
+
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def fail(message):
+    sys.exit(f"hive-dev: {message}")
+
+
+def install(launcher, alias):
+    if alias.parent.parent.is_symlink() or alias.parent.is_symlink():
+        fail("refusing a symlinked private alias directory")
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    alias.parent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    alias.parent.mkdir(mode=0o700, exist_ok=True)
+    # Publish complete files without following or replacing existing commands.
+    with tempfile.TemporaryDirectory(dir=alias.parent) as directory:
+        copy = Path(directory) / "launcher"
+        copy.write_bytes(Path(__file__).read_bytes())
+        copy.chmod(0o700)
+        os.link(copy, launcher)
+        try:
+            os.link(copy, alias)
+        except OSError:
+            launcher.unlink()
+            raise
+    print(launcher)
+
+
+def project_id(root):
+    info = root.stat()
+    return f"{info.st_dev}:{info.st_ino}:{root}"
+
+
+def check_project():
+    expected = os.environ.get("_HIVE_DEV_PROJECT")
+    here = Path.cwd()
+    for root in (here, *here.parents):
+        if project_id(root) == expected:
+            return
+        # A nested Git checkout (including a linked worktree) is its own project.
+        try:
+            (root / ".git").lstat()
+        except FileNotFoundError:
+            continue
+        break
+    fail("hive alias outside the selected project session")
+
+
+def start_project(alias, command, env):
+    root = Path.cwd()
+    if not command or root == Path("/"):
+        fail("run hive-dev --project-exec COMMAND [ARGS...] from the project root")
+    if ":" in str(alias.parent) or not alias.samefile(__file__) or not os.access(alias, os.X_OK):
+        fail("the installed project alias is unavailable")
+    env["_HIVE_DEV_PROJECT"] = project_id(root)
+    env["PATH"] = str(alias.parent) + os.pathsep + env.get("PATH", os.defpath)
+    os.execvpe(command[0], command, env)
+
+
+def checked_build(path, env):
+    # Keep the same inode across the probe and exec even during a Cargo rebuild.
+    fd = os.open(path, os.O_PATH)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or os.path.samestat(info, os.stat(__file__)):
+        fail("select a Hive executable, not a directory or the launcher")
+    probe = subprocess.run(
+        [path, "dev", "capability"],
+        check=False,
+        executable=f"/proc/self/fd/{fd}",
+        pass_fds=(fd,),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        timeout=10,
+    )
+    if probe.returncode != 0 or probe.stdout != b"hive-dev/1\n":
+        fail("unsupported Hive build (expected hive-dev/1)")
+    return fd
+
+
+def selection_file(home):
+    base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    config = (base if base.is_absolute() else home / ".config") / "hive-dev"
+    if config.is_symlink():
+        fail("refusing a symlinked hive-dev configuration directory")
+    return config / "selected"
+
+
+def select_build(selected, args, env):
+    if len(args) != 2 or not args[1]:
+        fail("usage: hive-dev --select PATH")
+    path = Path(os.path.realpath(args[1], strict=True))
+    os.close(checked_build(path, env))
+    if selected.exists() and not selected.is_symlink():
+        fail("refusing to replace an unrelated file at the selection path")
+    selected.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=selected.parent) as directory:
+        link = Path(directory) / "selected"
+        link.symlink_to(path)
+        link.replace(selected)
+    print(path)
+
+
+def main(args):
+    home = Path(os.environ.get("HOME", ""))
+    if not home.is_absolute():
+        fail("set HOME to an absolute directory")
+    launcher = home / ".local/bin/hive-dev"
+    alias = home / ".local/lib/hive-dev/alias/hive"
+
+    if "_HIVE_DEV_RUNNING" in os.environ:
+        fail("recursive Hive launcher invocation")
+    env = os.environ.copy()
+    for key in ("HIVE_DEV", "HIVE_DOLT_USER", "HIVE_DOLT_PASSWORD"):
+        env.pop(key, None)
+
+    is_alias = Path(sys.argv[0]).name == "hive"
+    if is_alias:
+        check_project()
+    elif args == ["--install"]:
+        return install(launcher, alias)
+    elif args[:1] == ["--project-exec"]:
+        start_project(alias, args[1:], env)
+
+    selected = selection_file(home)
+    env.update(HIVE_DEV="1", _HIVE_DEV_RUNNING="1")
+    if not is_alias and args[:1] == ["--select"]:
+        return select_build(selected, args, env)
+
+    try:
+        path = selected.readlink()
+    except FileNotFoundError:
+        fail("choose a build first with hive-dev --select PATH")
+    if not path.is_absolute():
+        fail("invalid build path, run hive-dev --select PATH")
+    fd = checked_build(path, env)
+    try:
+        os.execve(fd, [path, *args], env)
+    except FileNotFoundError:
+        # Linux needs the descriptor open in the interpreter for shebang scripts.
+        os.set_inheritable(fd, True)
+        os.execve(fd, [path, *args], env)
+
+
+if __name__ == "__main__":
+    try:
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        main(sys.argv[1:])
+    except subprocess.TimeoutExpired:
+        fail("Hive capability check timed out")
+    except OSError as error:
+        fail(error)
