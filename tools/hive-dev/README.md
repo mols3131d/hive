@@ -7,17 +7,27 @@ of a reviewed Hive checkout.
 
 ```sh
 cargo build --locked -p hive
-tools/hive-dev/hive-dev --install
-export PATH="$HOME/.local/bin:$PATH"
-hive-dev --select "$PWD/target/debug/hive"
-hive-dev --version
+"$PWD/tools/hive-dev/hive-dev" --install
+"$HOME/.local/bin/hive-dev" --select "$PWD/target/debug/hive"
+"$HOME/.local/bin/hive-dev" --version
 ```
 
 The installer places `hive-dev` in `~/.local/bin` and a private `hive` command
 in `~/.local/lib/hive-dev/alias`. It refuses to overwrite either file. Keep
-the private directory off your usual PATH. The export above affects this
-shell and its children. No shell startup files or existing Hive commands
-change.
+the private directory off your usual PATH. The installer leaves shell
+startup files and existing Hive commands untouched.
+
+The examples below use `hive-dev` for brevity. If `~/.local/bin` is missing
+from PATH, you can append it for this shell and its children to preserve
+the current priority of your regular `hive`.
+
+```sh
+export PATH="$PATH:$HOME/.local/bin"
+command -v hive-dev
+```
+
+If the command resolves to another launcher, use `"$HOME/.local/bin/hive-dev"`
+throughout.
 
 Selection runs the executable. Use an explicit path to a build you trust
 and keep that build available. Run `hive-dev --select PATH` again to switch
