@@ -99,10 +99,12 @@ impl FreshRegistration {
             sync_directory(&state)?;
             sync_directory(&workspaces)?;
             Ok(Published {
-                state,
+                files: RegistrationFiles {
+                    state,
+                    lock,
+                    record,
+                },
                 path: self.workspaces.join(id),
-                lock,
-                record,
                 bytes,
             })
         })()
@@ -116,10 +118,8 @@ impl FreshRegistration {
 }
 
 pub(super) struct Published {
-    state: File,
+    files: RegistrationFiles,
     path: PathBuf,
-    lock: File,
-    record: File,
     bytes: Vec<u8>,
 }
 
@@ -138,12 +138,24 @@ impl Published {
 
     pub(super) fn verify(&self) -> Result<(), HiveError> {
         let current = ScopedDirectory::open_absolute(&self.path)?;
+        self.files.verify(&current, &self.bytes)
+    }
+}
+
+struct RegistrationFiles {
+    state: File,
+    lock: File,
+    record: File,
+}
+
+impl RegistrationFiles {
+    fn verify(&self, current: &ScopedDirectory, bytes: &[u8]) -> Result<(), HiveError> {
         if !same_directory(current.handle(), &self.state)? {
             return Err(refused("The fresh workspace state directory changed."));
         }
         verify_entry(&self.state, "lock", &self.lock)?;
         verify_entry(&self.state, ACTIVE_ROOT, &self.record)?;
-        if current.read(OsStr::new(ACTIVE_ROOT))?.as_deref() != Some(&self.bytes) {
+        if current.read(OsStr::new(ACTIVE_ROOT))?.as_deref() != Some(bytes) {
             return Err(refused("The fresh active-root registration changed."));
         }
         Ok(())
@@ -162,7 +174,9 @@ pub(crate) fn reserve_state(id: &str, bytes: &[u8]) -> Result<(), HiveError> {
     if !crate::dolt::is_uuid(id) || path.components().any(|part| part == Component::ParentDir) {
         return Err(refused("Invalid receiver state path or workspace ID."));
     }
-    publish_state(&path, id, bytes, |_| Ok(()))
+    let parent = open_state_parent(&path, None)?;
+    let (staging, _files) = stage_state(&parent, bytes)?;
+    publish_state(&parent, staging_name(staging.path()), id)
 }
 
 // Publish only a fully verified, locked workspace. A failure between the two
@@ -177,54 +191,69 @@ pub(crate) fn register_import(
     if registration.workspaces.starts_with(source) {
         return Err(refused("Development state must be outside the backup."));
     }
-    let mut published = false;
-    let before_publish = |parent: &File| {
-        // Serialize concurrent imports of this UUID across different targets.
-        super::lock_target(parent)?;
-        match fs::symlink_metadata(fd_path(parent).join(id)) {
-            Ok(_) => {
-                return Err(HiveError::new(
-                    ErrorCode::AlreadyExists,
-                    "This workspace already has development runtime state.",
-                ));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(state_io(error)),
-        }
-        publish_workspace()?;
-        published = true;
-        Ok(())
-    };
-    let result = publish_state(
-        &registration.workspaces,
-        id,
-        &registration.encode()?,
-        before_publish,
-    );
-    if published && result.is_err() {
-        return Err(HiveError::new(
-            ErrorCode::UnknownWriteOutcome,
-            "The development copy was published. Check workspace status before retrying.",
-        ));
-    }
-    result
+    publish_import(&registration, publish_workspace, publish_state)
 }
 
-fn publish_state(
-    path: &Path,
-    id: &str,
-    bytes: &[u8],
-    before_publish: impl FnOnce(&File) -> Result<(), HiveError>,
+fn publish_import(
+    registration: &FreshRegistration,
+    publish_workspace: impl FnOnce() -> Result<(), HiveError>,
+    publish_registration: impl FnOnce(&File, &str, &str) -> Result<(), HiveError>,
 ) -> Result<(), HiveError> {
+    let id = &registration.record.workspace_id;
+    let bytes = registration.encode()?;
+    let path = &registration.workspaces;
     let parent = open_state_parent(path, None)?;
+    let (staging, files) = stage_state(&parent, &bytes)?;
+    // Serialize concurrent imports of this UUID across different targets.
+    super::lock_target(&parent)?;
+    match fs::symlink_metadata(fd_path(&parent).join(id)) {
+        Ok(_) => {
+            return Err(HiveError::new(
+                ErrorCode::AlreadyExists,
+                "This workspace already has development runtime state.",
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(state_io(error)),
+    }
+    publish_workspace()?;
+
+    // Once the copy is visible, retain evidence on failure. A TempDir cleanup
+    // by name could remove a replacement in a changed state tree.
+    let staged = staging.keep();
+    let name = staging_name(&staged);
+    let verify = |entry: &str| {
+        let current = ScopedDirectory::open_absolute(path)?;
+        if !same_directory(current.handle(), &parent)? {
+            return Err(refused("The development state parent changed."));
+        }
+        let state = current.require_child_directory(OsStr::new(entry))?;
+        files.verify(&state, &bytes)
+    };
+    let uncertain = |_| {
+        HiveError::new(
+            ErrorCode::UnknownWriteOutcome,
+            "The development copy was published, but its registration could not be confirmed. \
+             Check hive-dev workspace status --workspace <target> before retrying.",
+        )
+    };
+    verify(name).map_err(uncertain)?;
+    publish_registration(&parent, name, id).map_err(uncertain)?;
+    verify(id).map_err(uncertain)
+}
+
+fn stage_state(
+    parent: &File,
+    bytes: &[u8],
+) -> Result<(tempfile::TempDir, RegistrationFiles), HiveError> {
     let staging = tempfile::Builder::new()
         .prefix(".hive-receiver-")
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .tempdir_in(fd_path(&parent))
+        .tempdir_in(fd_path(parent))
         .map_err(state_io)?;
     let state = open_directory(staging.path())?;
     require_private_directory(&state)?;
-    let _held = lock(&state)?;
+    let lock = lock(&state)?;
     let mut record = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -234,18 +263,26 @@ fn publish_state(
     record.write_all(bytes).map_err(state_io)?;
     record.sync_all().map_err(state_io)?;
     sync_directory(&state)?;
-    before_publish(&parent)?;
-    rename_entry(
-        &parent,
-        staging
-            .path()
-            .file_name()
-            .and_then(OsStr::to_str)
-            .expect("ASCII staging name"),
-        &parent,
-        id,
-    )?;
-    sync_directory(&parent)
+    Ok((
+        staging,
+        RegistrationFiles {
+            state,
+            lock,
+            record,
+        },
+    ))
+}
+
+fn staging_name(staged: &Path) -> &str {
+    staged
+        .file_name()
+        .and_then(OsStr::to_str)
+        .expect("ASCII staging name")
+}
+
+fn publish_state(parent: &File, name: &str, id: &str) -> Result<(), HiveError> {
+    rename_entry(parent, name, parent, id)?;
+    sync_directory(parent)
 }
 
 fn open_state_parent(path: &Path, target: Option<&File>) -> Result<File, HiveError> {
@@ -366,4 +403,64 @@ fn state_io(error: io::Error) -> HiveError {
         ErrorCode::IoError,
         format!("Workspace registration I/O failed ({:?}).", error.kind()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_refuses_a_replaced_state_parent_after_workspace_publication() {
+        check_replaced_parent(false);
+    }
+
+    #[test]
+    fn import_rechecks_the_state_parent_after_registration_publication() {
+        check_replaced_parent(true);
+    }
+
+    fn check_replaced_parent(after_rename: bool) {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("copy");
+        let id = "01900000-0000-7000-8000-000000000001";
+        let registration =
+            FreshRegistration::new(&fixture.path().join("state/hive-dev/v2"), &root, id).unwrap();
+        let parent = &registration.workspaces;
+        let moved = parent.with_file_name("moved");
+        let replace = || {
+            fs::rename(parent, &moved).unwrap();
+            DirBuilder::new().mode(0o700).create(parent).unwrap();
+            fs::write(parent.join("unrelated"), "keep").unwrap();
+        };
+        let error = publish_import(
+            &registration,
+            || {
+                fs::create_dir(&root).unwrap();
+                if !after_rename {
+                    replace();
+                }
+                Ok(())
+            },
+            |directory, name, id| {
+                assert!(after_rename, "must not publish into a displaced directory");
+                publish_state(directory, name, id)?;
+                replace();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert!(matches!(error.code, ErrorCode::UnknownWriteOutcome));
+        assert!(error.to_string().contains("workspace status"));
+        assert!(root.is_dir());
+        assert_eq!(fs::read(parent.join("unrelated")).unwrap(), b"keep");
+        assert!(!parent.join(id).exists());
+        assert_eq!(moved.join(id).exists(), after_rename);
+        let preserved = fs::read_dir(moved).unwrap().next().unwrap().unwrap().path();
+        assert!(preserved.join("lock").is_file());
+        assert_eq!(
+            fs::read(preserved.join(ACTIVE_ROOT)).unwrap(),
+            registration.encode().unwrap()
+        );
+    }
 }

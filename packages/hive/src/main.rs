@@ -112,7 +112,18 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     #[cfg(target_os = "linux")]
     if let Command::Dev(cli::DevCommand::Import { source, target }) = &invocation.command {
         return match workspace_restore::import(source, target) {
-            Ok(data) => output::success(format, name, None, &data),
+            Ok(data) => {
+                let status = output::success(format, name, None, &data);
+                if status != ExitCode::SUCCESS {
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "error: The development copy was published and registered, but its \
+                         success response could not be written. Check hive-dev workspace status \
+                         --workspace <target> before retrying."
+                    );
+                }
+                status
+            }
             Err(error) => output::failure(format, Some(name), None, error),
         };
     }
