@@ -10,7 +10,7 @@ use crate::workspace_config::xdg_root;
 use crate::workspace_state::Registration;
 
 use std::ffi::OsStr;
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -55,7 +55,7 @@ impl FreshRegistration {
         })
     }
 
-    pub(super) fn publish(&self, target: &File) -> Result<Published, HiveError> {
+    fn encode(&self) -> Result<Vec<u8>, HiveError> {
         let bytes = serde_json::to_vec(&self.record)
             .map_err(|_| refused("Could not encode the active-root registration."))?;
         if bytes.len() > MAX_FILE_BYTES {
@@ -64,6 +64,11 @@ impl FreshRegistration {
             ));
         }
 
+        Ok(bytes)
+    }
+
+    pub(super) fn publish(&self, target: &File) -> Result<Published, HiveError> {
+        let bytes = self.encode()?;
         let workspaces = open_state_parent(&self.workspaces, Some(target))?;
         let id = &self.record.workspace_id;
         // Exclusive UUID directory creation refuses any previous or partial
@@ -157,7 +162,61 @@ pub(crate) fn reserve_state(id: &str, bytes: &[u8]) -> Result<(), HiveError> {
     if !crate::dolt::is_uuid(id) || path.components().any(|part| part == Component::ParentDir) {
         return Err(refused("Invalid receiver state path or workspace ID."));
     }
-    let parent = open_state_parent(&path, None)?;
+    publish_state(&path, id, bytes, |_| Ok(()))
+}
+
+// Publish only a fully verified, locked workspace. A failure between the two
+// renames leaves an inactive copy without claiming writer authority.
+pub(crate) fn register_import(
+    source: &Path,
+    root: &Path,
+    id: &str,
+    publish_workspace: impl FnOnce() -> Result<(), HiveError>,
+) -> Result<(), HiveError> {
+    let registration = FreshRegistration::resolve(root, id)?;
+    if registration.workspaces.starts_with(source) {
+        return Err(refused("Development state must be outside the backup."));
+    }
+    let mut published = false;
+    let before_publish = |parent: &File| {
+        // Serialize concurrent imports of this UUID across different targets.
+        super::lock_target(parent)?;
+        match fs::symlink_metadata(fd_path(parent).join(id)) {
+            Ok(_) => {
+                return Err(HiveError::new(
+                    ErrorCode::AlreadyExists,
+                    "This workspace already has development runtime state.",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(state_io(error)),
+        }
+        publish_workspace()?;
+        published = true;
+        Ok(())
+    };
+    let result = publish_state(
+        &registration.workspaces,
+        id,
+        &registration.encode()?,
+        before_publish,
+    );
+    if published && result.is_err() {
+        return Err(HiveError::new(
+            ErrorCode::UnknownWriteOutcome,
+            "The development copy was published. Check workspace status before retrying.",
+        ));
+    }
+    result
+}
+
+fn publish_state(
+    path: &Path,
+    id: &str,
+    bytes: &[u8],
+    before_publish: impl FnOnce(&File) -> Result<(), HiveError>,
+) -> Result<(), HiveError> {
+    let parent = open_state_parent(path, None)?;
     let staging = tempfile::Builder::new()
         .prefix(".hive-receiver-")
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -175,6 +234,7 @@ pub(crate) fn reserve_state(id: &str, bytes: &[u8]) -> Result<(), HiveError> {
     record.write_all(bytes).map_err(state_io)?;
     record.sync_all().map_err(state_io)?;
     sync_directory(&state)?;
+    before_publish(&parent)?;
     rename_entry(
         &parent,
         staging

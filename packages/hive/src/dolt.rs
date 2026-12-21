@@ -362,7 +362,7 @@ pub(crate) struct Snapshot {
     connection: Conn,
     commit: String,
     pub(crate) storage_schema_version: u32,
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(any(test, unix))]
     workspace_id: String,
 }
 
@@ -428,14 +428,37 @@ pub(crate) fn parse_port(port: &OsStr) -> Result<NonZeroU16, HiveError> {
 }
 
 #[cfg(unix)]
-pub(crate) fn committed_identity(target: DoltTarget<'_>) -> Result<Value, HiveError> {
-    let (snapshot, workspace_id) = Snapshot::open_target(target)?;
-    Ok(identity_report(&snapshot, workspace_id))
+fn with_workspace_reader<T>(
+    workspace: &crate::workspace_config::Candidate,
+    target: DoltTarget<'_>,
+    read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
+) -> Result<T, HiveError> {
+    #[cfg(target_os = "linux")]
+    if crate::local_path::development() {
+        return crate::workspace_runtime::with_owned_snapshot(workspace, target, read);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = workspace;
+    let (mut snapshot, _) = Snapshot::open_target(target)?;
+    read(&mut snapshot)
 }
 
 #[cfg(unix)]
-pub(crate) fn inspect_workspace_db(target: DoltTarget<'_>) -> Result<(Value, Value), HiveError> {
-    let (mut snapshot, workspace_id) = Snapshot::open_target(target)?;
+pub(crate) fn inspect_workspace_db(
+    workspace: &crate::workspace_config::Candidate,
+    target: DoltTarget<'_>,
+    doctor: bool,
+) -> Result<(Value, Option<Value>), HiveError> {
+    with_workspace_reader(workspace, target, |snapshot| {
+        Ok((
+            snapshot.runtime_identity(),
+            doctor.then(|| working_set(snapshot)),
+        ))
+    })
+}
+
+#[cfg(unix)]
+fn working_set(snapshot: &mut Snapshot) -> Value {
     // Observe only whether each class of change exists. Never return table names.
     let status: Result<Option<(String, bool, bool)>, _> = first_row(
         &mut snapshot.connection,
@@ -445,25 +468,14 @@ pub(crate) fn inspect_workspace_db(target: DoltTarget<'_>) -> Result<(Value, Val
             "EXISTS(SELECT 1 FROM dolt_status WHERE staged = FALSE)"
         ),
     );
-    let working_set = match status {
+    match status {
         Ok(Some((head, staged, working))) if head == snapshot.commit => json!({
             "staged": if staged { "dirty" } else { "clean" },
             "working": if working { "dirty" } else { "clean" },
         }),
         Ok(Some(_)) => json!({"unavailable": "head_changed"}),
         _ => json!({"unavailable": "status_query_unavailable"}),
-    };
-    Ok((identity_report(&snapshot, workspace_id), working_set))
-}
-
-#[cfg(unix)]
-fn identity_report(snapshot: &Snapshot, workspace_id: String) -> Value {
-    json!({
-        "workspace_id": workspace_id,
-        "dolt_commit": snapshot.commit,
-        "dolt_version": DOLT_VERSION,
-        "storage_schema_version": snapshot.storage_schema_version,
-    })
+    }
 }
 
 impl Snapshot {
@@ -473,6 +485,12 @@ impl Snapshot {
 
     fn open_target(target: DoltTarget<'_>) -> Result<(Self, String), HiveError> {
         diagnostics::stage(Stage::Connect);
+        if crate::local_path::development() {
+            return Err(HiveError::new(
+                ErrorCode::AuthorityUnverified,
+                "Development reads require the registered development runtime.",
+            ));
+        }
         let user = reader_credential("HIVE_DOLT_USER")?;
         let password = reader_credential("HIVE_DOLT_PASSWORD")?;
         Self::open_with_reader(target, &user, &password)
@@ -487,9 +505,14 @@ impl Snapshot {
         Self::open_with_reader(target, user, password).map(|(snapshot, _)| snapshot)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub(crate) fn runtime_identity(&self) -> Value {
-        identity_report(self, self.workspace_id.clone())
+        json!({
+            "workspace_id": self.workspace_id,
+            "dolt_commit": self.commit,
+            "dolt_version": DOLT_VERSION,
+            "storage_schema_version": self.storage_schema_version,
+        })
     }
 
     fn open_with_reader(
@@ -556,7 +579,7 @@ impl Snapshot {
             connection,
             commit,
             storage_schema_version: STORAGE_SCHEMA_VERSION,
-            #[cfg(any(test, target_os = "linux"))]
+            #[cfg(any(test, unix))]
             workspace_id: workspace_id.to_owned(),
         };
         snapshot.verify_schema()?;

@@ -133,6 +133,10 @@ pub(crate) fn is_slug(value: &str) -> bool {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Check launcher compatibility or import a backup into development.
+    #[cfg(target_os = "linux")]
+    #[command(subcommand)]
+    Dev(DevCommand),
     /// Hand off an entire stopped workspace between paired installations (operator only).
     #[cfg(target_os = "linux")]
     #[command(subcommand)]
@@ -224,6 +228,22 @@ pub(crate) enum Command {
     Operation(OperationCommand),
     /// Validate workspace records.
     Validate(ValidateArgs),
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+pub(crate) enum DevCommand {
+    /// Print the supported hive-dev protocol.
+    Capability,
+    /// Register a backup copy in hive-dev without importing conversations.
+    Import {
+        /// Completed backup create directory.
+        #[arg(long)]
+        source: PathBuf,
+        /// Fresh workspace under XDG_DATA_HOME/hive-dev/v2.
+        #[arg(long)]
+        target: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2768,6 +2788,10 @@ impl Command {
             return Err("This command does not accept --work-root.");
         }
         match self {
+            #[cfg(target_os = "linux")]
+            Self::Dev(_) if common.workspace.is_some() || common.project.is_some() => {
+                Err("Development commands do not accept workspace or project overrides.")
+            }
             Self::Config(ConfigCommand::Export(_))
                 if common.workspace.is_some() || common.project.is_some() =>
             {

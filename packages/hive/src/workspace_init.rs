@@ -10,7 +10,8 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{
-    Installed, fd_path, inspect_empty_target, probe_versions, reserve_state, sync_tree,
+    Installed, fd_path, inspect_empty_target, probe_versions, register_import, reserve_state,
+    sync_tree,
 };
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{

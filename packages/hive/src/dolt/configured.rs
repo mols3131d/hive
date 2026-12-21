@@ -150,7 +150,9 @@ fn selection<'a>(
             (target, area, needs, read)
         }
     };
-    (!(explicit && args.has_all() && common.work_root.is_none())).then_some((args, area, needs))
+    (crate::local_path::development()
+        || !(explicit && args.has_all() && common.work_root.is_none()))
+    .then_some((args, area, needs))
 }
 
 #[cfg(target_os = "linux")]

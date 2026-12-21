@@ -16,6 +16,7 @@ use crate::dolt::{
     read_project_selection, resolve_area_path, resolve_project_slug, valid_project_slug,
     verify_scope_at,
 };
+use crate::local_path::{development, namespace};
 use crate::workspace_runtime::{
     RuntimeTarget, with_exclusive_owned_snapshot, with_owned_snapshot, with_owned_target,
 };
@@ -111,22 +112,24 @@ impl WorkRoot {
             };
             // Probe the full name for existence only. A candidate is always
             // opened with the descriptor-relative, no-follow checks.
-            match std::fs::symlink_metadata(ancestor.join(FILE)) {
-                Ok(_) => return Self::open(ancestor, source, store.as_ref()),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(_) => {
-                    return Err(work_root_error(
-                        HiveError::new(
-                            ErrorCode::IoError,
-                            "Could not inspect the work-root settings path.",
-                        ),
-                        ancestor,
-                        source,
-                    ));
+            if !development() {
+                match std::fs::symlink_metadata(ancestor.join(FILE)) {
+                    Ok(_) => return Self::open(ancestor, source, store.as_ref()),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) => {}
+                    Err(_) => {
+                        return Err(work_root_error(
+                            HiveError::new(
+                                ErrorCode::IoError,
+                                "Could not inspect the work-root settings path.",
+                            ),
+                            ancestor,
+                            source,
+                        ));
+                    }
                 }
             }
             if let Some(store) = &store
@@ -194,7 +197,10 @@ impl WorkRoot {
         if current.settings.is_some() || current.attachment.is_some() {
             return Err(HiveError::new(
                 ErrorCode::AlreadyExists,
-                "This work root already has settings. Inspect them with hive config show --scope work-root.",
+                format!(
+                    "This work root already has settings. Inspect them with {} config show --scope work-root.",
+                    namespace()
+                ),
             ));
         }
         Ok(())
@@ -259,6 +265,9 @@ fn reopen_work_root(root: &ScopedDirectory) -> Result<ScopedDirectory, HiveError
 }
 
 fn legacy_settings(root: &ScopedDirectory) -> Result<Option<Vec<u8>>, HiveError> {
+    if development() {
+        return Ok(None);
+    }
     root.read_bounded(
         &[
             OsStr::new(".local"),
@@ -270,6 +279,12 @@ fn legacy_settings(root: &ScopedDirectory) -> Result<Option<Vec<u8>>, HiveError>
 }
 
 fn setup_required(root: &WorkRoot) -> HiveError {
+    if development() {
+        return invalid(format!(
+            "Work-root setup is required in {}. Run hive-dev config setup with --workspace-slug or --from-file.",
+            root.directory.path.display(),
+        )).with_input("work_root", root.source);
+    }
     invalid(format!(
         "Work-root setup is required in {}. Run hive config setup --help for workspace alias, portable file and legacy path options. Use --work-root PATH to select the root explicitly.",
         root.directory.path.display(),
@@ -309,7 +324,7 @@ fn diagnostic_path(path: &Path) -> String {
 
 fn work_root_error(mut error: HiveError, path: &Path, source: &'static str) -> HiveError {
     error.add_hint(&format!(
-        "Inspect the selected work root with hive config show --scope work-root --work-root {} --json.",
+        "Inspect the selected work root with {} config show --scope work-root --work-root {} --json.", namespace(),
         diagnostic_path(path),
     ));
     if error.input.is_some() {
@@ -322,7 +337,8 @@ fn work_root_error(mut error: HiveError, path: &Path, source: &'static str) -> H
 fn workspace_inspection(workspace: &Path) -> String {
     let workspace = diagnostic_path(workspace);
     format!(
-        "Inspect the selected workspace with hive config show --scope workspace --workspace {workspace} --json. Check its registered launch with hive workspace status --workspace {workspace} --json."
+        "Inspect the selected workspace with {cli} config show --scope workspace --workspace {workspace} --json. Check its registered launch with {cli} workspace status --workspace {workspace} --json.",
+        cli = namespace()
     )
 }
 
@@ -511,7 +527,7 @@ impl Effective {
             } else {
                 String::new()
             };
-            error.add_hint(&format!("Inspect the selected inputs with hive config show --scope work-root --work-root {root}{workspace_override}{overrides} --json. Add --verify-runtime to check the registered endpoint."));
+            error.add_hint(&format!("Inspect the selected inputs with {} config show --scope work-root --work-root {root}{workspace_override}{overrides} --json. Add --verify-runtime to check the registered endpoint.", namespace()));
         } else {
             if let Some(root) = &self.work_root {
                 error.add_hint(&format!(
@@ -724,6 +740,11 @@ pub(in crate::workspace_config) fn setup(
             };
             return setup_portable(&context, args);
         }
+        if development() {
+            return Err(invalid(
+                "Use --workspace-slug or --from-file for development work roots.",
+            ));
+        }
         let project = options.project.as_ref().map(|project| project.as_str());
         let (workspace, area, project) =
             match (options.workspace.as_deref(), args.area.as_deref(), project) {
@@ -829,9 +850,9 @@ fn resolve_setup_project(
     }
     shared.or_else(|| local.map(str::to_owned)).ok_or_else(|| {
         let message = if snapshot.storage_schema_version == PROJECT_SLUG_SCHEMA_VERSION {
-            "Unknown Project slug or legacy alias. Use hive project list to find the committed slug or exact UUID."
+            format!("Unknown Project slug or legacy alias. Use {} project list to find the committed slug or exact UUID.", namespace())
         } else {
-            "Unknown Project alias. Check the selected workspace's projects in hive/scope-bindings.yml or use its exact UUID."
+            format!("Unknown Project alias. Check the selected workspace's projects in {}/scope-bindings.yml or use its exact UUID.", namespace())
         };
         HiveError::new(ErrorCode::NotFound, message)
     })
@@ -916,7 +937,7 @@ fn setup_portable(context: &SetupContext<'_>, args: &ConfigSetupArgs) -> Result<
             if current_binding != binding {
                 return Err(HiveError::new(
                     ErrorCode::ConcurrentChange,
-                    "The local scope binding changed during setup. Inspect hive/scope-bindings.yml before retrying.",
+                    format!("The local scope binding changed during setup. Inspect {}/scope-bindings.yml before retrying.", namespace()),
                 ));
             }
             // Build the response before saving so an inspection error cannot
@@ -1248,12 +1269,13 @@ pub(crate) fn resolve_drafts(
 
 pub(crate) fn publish_draft(
     root: &ScopedDirectory,
+    directories: [&str; 2],
     folder: &str,
     name: &str,
     data: &[u8],
 ) -> Result<(), HiveError> {
-    let local = ensure_directory(root, OsStr::new(".local"))?;
-    let hive = ensure_directory(&local, OsStr::new("hive"))?;
+    let local = ensure_directory(root, OsStr::new(directories[0]))?;
+    let hive = ensure_directory(&local, OsStr::new(directories[1]))?;
     let directory = ensure_directory(&hive, OsStr::new(folder))?;
     publish_file(&directory, OsStr::new(name), data)?;
     for parent in [&hive, &local, root] {

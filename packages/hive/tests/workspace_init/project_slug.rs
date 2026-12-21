@@ -682,10 +682,18 @@ fn restore(device: &Device, snapshot: &Path, target: &Path) -> Value {
 }
 
 pub(super) fn with_running<T>(device: &Device, root: &Path, test: impl FnOnce(&str) -> T) -> T {
+    with_launch(device, root, |port, _| test(port))
+}
+
+pub(super) fn with_launch<T>(
+    device: &Device,
+    root: &Path,
+    test: impl FnOnce(&str, &Value) -> T,
+) -> T {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     drop(listener);
-    device.hive(
+    let launch = device.hive(
         &device.repo,
         &[
             "workspace",
@@ -699,7 +707,9 @@ pub(super) fn with_running<T>(device: &Device, root: &Path, test: impl FnOnce(&s
         ],
         0,
     );
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&port)));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        test(&port, &launch["data"])
+    }));
     device.hive(
         &device.repo,
         &["workspace", "stop", "--workspace", path(root)],

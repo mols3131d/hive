@@ -9,7 +9,7 @@ pub(crate) struct ScopeNeeds {
 mod unix {
     use std::ffi::OsStr;
     use std::os::fd::AsRawFd;
-    use std::path::{Component, Path, PathBuf};
+    use std::path::{Path, PathBuf};
 
     use serde::Deserialize;
     use serde_json::{Value, json};
@@ -20,7 +20,9 @@ mod unix {
     };
     use crate::dolt::{DoltTarget, ScopeRef, is_uuid, is_uuid_v7, verify_scope};
     use crate::error::{ErrorCode, HiveError};
-    use crate::local_path::{absolute_env, current_dir, json_path, resolve_path, xdg_base};
+    use crate::local_path::{
+        absolute_env, current_dir, json_path, normalized_root, resolve_path, xdg_base,
+    };
 
     use super::{BOOTSTRAP_LAYOUT, INIT_PENDING, MARKER, has_init_stage_component};
 
@@ -229,6 +231,7 @@ mod unix {
                 .with_input("dolt_target", "cli"));
             }
             let verified = verify_scope(
+                candidate,
                 target,
                 ScopeRef::select(None, resource.map(|binding| binding.resource_id.as_str())),
                 effective_area,
@@ -483,22 +486,6 @@ mod unix {
         path.parent().expect("versioned config file has a parent")
     }
 
-    // Compare an untrusted target to the explicit root without inspecting a
-    // different workspace. An equal spelling still needs a no-follow traversal.
-    fn normalized_root(path: &Path) -> PathBuf {
-        let mut root = PathBuf::from("/");
-        for component in path.components() {
-            match component {
-                Component::Normal(name) => root.push(name),
-                Component::ParentDir => {
-                    root.pop();
-                }
-                _ => {}
-            }
-        }
-        root
-    }
-
     pub(crate) fn xdg_root(
         variable: &str,
         home: Option<&Path>,
@@ -509,13 +496,14 @@ mod unix {
     }
 
     fn versioned_xdg_root(variable: &str, home: Option<&Path>, fallback: &str) -> Option<PathBuf> {
-        xdg_base(variable, home, fallback).map(|path| path.join("hive/v2"))
+        xdg_base(variable, home, fallback)
+            .map(|path| path.join(crate::local_path::namespace()).join("v2"))
     }
 
     fn read_user(home: Option<&Path>) -> Result<Option<UserSource>, HiveError> {
         let base = xdg_base("XDG_CONFIG_HOME", home, ".config")
             .ok_or_else(|| invalid("The XDG fallback requires an absolute home directory."))?;
-        let global = base.join("hive");
+        let global = base.join(crate::local_path::namespace());
         match read_user_file(&global, 1, "global")? {
             Some(config) => Ok(Some(config)),
             None => read_user_file(&global.join("v2"), 2, "user"),
@@ -537,7 +525,7 @@ mod unix {
         source: &'static str,
     ) -> Result<Option<UserSource>, HiveError> {
         let path = directory.join(USER_CONFIG);
-        let contents = if source == "global" {
+        let contents = if source == "global" || crate::local_path::development() {
             read_global_file(directory, &path)
         } else {
             config_file::read_regular(&path)
@@ -596,6 +584,7 @@ mod unix {
     }
 
     fn read_candidate(path: &Path) -> Result<Candidate, HiveError> {
+        crate::local_path::check_workspace_path(path)?;
         refuse_init_stage(path)?;
         let root = ScopedDirectory::open_absolute(path)?;
         refuse_incomplete_publication(&root)?;

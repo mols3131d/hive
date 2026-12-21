@@ -34,7 +34,9 @@ use error::{ErrorCode, HiveError};
 
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
-    if let Some(status) = upgrade::cargo_supervisor() {
+    if !local_path::development()
+        && let Some(status) = upgrade::cargo_supervisor()
+    {
         return status;
     }
     diagnostics::start();
@@ -81,7 +83,39 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             ),
         );
     }
+    #[cfg(target_os = "linux")]
+    if let Command::Dev(cli::DevCommand::Capability) = &invocation.command {
+        return if writeln!(std::io::stdout().lock(), "hive-dev/1").is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    #[cfg(target_os = "linux")]
+    if local_path::development()
+        && matches!(
+            invocation.command,
+            Command::Upgrade { .. } | Command::Sync(_)
+        )
+    {
+        return output::failure(
+            format,
+            Some(name),
+            None,
+            HiveError::new(
+                ErrorCode::Unauthorized,
+                "Installation upgrades and authority transfers are unavailable in hive-dev.",
+            ),
+        );
+    }
     diagnostics::stage(Stage::Operation);
+    #[cfg(target_os = "linux")]
+    if let Command::Dev(cli::DevCommand::Import { source, target }) = &invocation.command {
+        return match workspace_restore::import(source, target) {
+            Ok(data) => output::success(format, name, None, &data),
+            Err(error) => output::failure(format, Some(name), None, error),
+        };
+    }
     #[cfg(target_os = "linux")]
     if let Command::Draft(command) = &invocation.command {
         let mut format = format;

@@ -315,10 +315,17 @@ impl Draft {
         current.handle().try_lock().map_err(|_| {
             HiveError::new(ErrorCode::LockBusy, "Work root busy. Retry draft creation.")
         })?;
-        scan_with_reservation(&current, Some((folder, text.len())))?;
-        publish_draft(&current, folder, &name, text.as_bytes())?;
+        let store = DraftStore::select(&current)?;
+        scan_with_reservation(&store, Some((folder, text.len())))?;
+        publish_draft(
+            store.base(),
+            store.directories(),
+            folder,
+            &name,
+            text.as_bytes(),
+        )?;
         Ok(
-            json!({"request_id":h.request_id,"path":format!(".local/hive/{folder}/{name}"),"record":h.record,
+            json!({"request_id":h.request_id,"path":store.path(folder, &name),"record":h.record,
             "id":h.base.as_ref().map(|base| &base.id),"base_revision":h.base.as_ref().map(|base| &base.revision)}),
         )
     }
@@ -367,20 +374,68 @@ fn read(
     Draft::parse(&bytes, record)
 }
 
+enum DraftStore<'a> {
+    Worktree(&'a ScopedDirectory),
+    Development { base: ScopedDirectory, key: String },
+}
+
+impl<'a> DraftStore<'a> {
+    fn select(root: &'a ScopedDirectory) -> Result<Self, HiveError> {
+        if !crate::local_path::development() {
+            return Ok(Self::Worktree(root));
+        }
+        let data = crate::workspace_config::xdg_root(
+            "XDG_DATA_HOME",
+            crate::local_path::absolute_env("HOME").as_deref(),
+            ".local/share",
+        )?;
+        let base = ScopedDirectory::open_absolute(data.parent().expect("versioned data root"))?;
+        crate::local_path::json_path(&base.path)?;
+        Ok(Self::Development {
+            base,
+            key: hash(crate::local_path::json_path(&root.path)?),
+        })
+    }
+
+    fn base(&self) -> &ScopedDirectory {
+        match self {
+            Self::Worktree(root) => root,
+            Self::Development { base, .. } => base,
+        }
+    }
+
+    fn directories(&self) -> [&str; 2] {
+        match self {
+            Self::Worktree(_) => [".local", "hive"],
+            Self::Development { key, .. } => ["drafts", key],
+        }
+    }
+
+    fn path(&self, folder: &str, name: &str) -> String {
+        let [first, second] = self.directories();
+        let relative = format!("{first}/{second}/{folder}/{name}");
+        match self {
+            Self::Worktree(_) => relative,
+            Self::Development { base, .. } => base.path.join(relative).display().to_string(),
+        }
+    }
+}
+
 pub(super) fn scan(root: &ScopedDirectory) -> Result<Vec<Entry>, HiveError> {
-    scan_with_reservation(root, None)
+    scan_with_reservation(&DraftStore::select(root)?, None)
 }
 
 fn scan_with_reservation(
-    root: &ScopedDirectory,
+    store: &DraftStore<'_>,
     reserved: Option<(&str, usize)>,
 ) -> Result<Vec<Entry>, HiveError> {
     let mut files = Vec::new();
     let mut total = reserved.map_or(0, |(_, size)| size);
-    let Some(local) = root.open_child_directory(OsStr::new(".local"))? else {
+    let [first, second] = store.directories();
+    let Some(local) = store.base().open_child_directory(OsStr::new(first))? else {
         return Ok(files);
     };
-    let Some(hive) = local.open_child_directory(OsStr::new("hive"))? else {
+    let Some(hive) = local.open_child_directory(OsStr::new(second))? else {
         return Ok(files);
     };
     for record in [Record::Issue, Record::Artifact] {
@@ -408,7 +463,7 @@ fn scan_with_reservation(
                 return Err(limit());
             }
             files.push(Entry {
-                path: format!(".local/hive/{folder}/{name}"),
+                path: store.path(folder, name),
                 draft,
             });
         }

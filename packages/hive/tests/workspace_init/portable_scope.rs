@@ -12,8 +12,10 @@ const REV: &str = "01900000-0000-7000-8000-000000000007";
 const REQUEST: &str = "01900000-0000-4000-8000-000000000008";
 const ABSENT: &str = "01900000-0000-7000-8000-000000000009";
 
+#[derive(Clone)]
 struct Device {
-    fixture: Fixture,
+    fixture: std::sync::Arc<Fixture>,
+    development: bool,
     binary: PathBuf,
     dolt: PathBuf,
     git: PathBuf,
@@ -42,7 +44,8 @@ impl Device {
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_hive").into())
             .into();
         let device = Self {
-            fixture,
+            fixture: std::sync::Arc::new(fixture),
+            development: false,
             binary,
             dolt,
             git,
@@ -82,6 +85,9 @@ impl Device {
             .env("DOLT_DISABLE_VERSION_CHECKS", "true")
             .env("DOLT_DISABLE_EVENT_FLUSH", "true")
             .env("GIT_CONFIG_NOSYSTEM", "1");
+        if self.development && program == self.binary {
+            command.env("HIVE_DEV", "1");
+        }
         command
     }
 
@@ -113,7 +119,11 @@ impl Device {
     }
 
     fn bindings(&self, workspace: &Path, id: &str, alias: &str, project_alias: &str) -> PathBuf {
-        let file = self.fixture.0.join("config/hive/scope-bindings.yml");
+        let file = self.fixture.0.join(if self.development {
+            "config/hive-dev/scope-bindings.yml"
+        } else {
+            "config/hive/scope-bindings.yml"
+        });
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
@@ -956,3 +966,6 @@ mod readiness;
 mod record_handoff;
 #[path = "sync.rs"]
 mod sync;
+
+#[path = "development.rs"]
+mod development;
