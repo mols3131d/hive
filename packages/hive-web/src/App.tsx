@@ -56,7 +56,14 @@ import {
   statuses,
 } from "./model";
 import { planningLink, planningMessage, writeMessage } from "./Planning";
-import { link, readRoute, returnLink, type View } from "./routes";
+import {
+  link,
+  type Position,
+  readRoute,
+  returnLink,
+  returnPositions,
+  type View,
+} from "./routes";
 
 const Markdown = lazy(() => import("./Markdown"));
 const nav = [
@@ -215,11 +222,9 @@ export function App({
     route: string;
     values: string[];
   }>();
-  const positions = useRef(new Map<string, { scroll: number; id: string }>());
+  const positions = useRef(new Map<string, Position>());
   const priorRoute = useRef(current);
-  const pendingPosition = useRef<{ scroll: number; id: string } | undefined>(
-    undefined,
-  );
+  const pendingPosition = useRef<Position | undefined>(undefined);
 
   const issues: Issue[] = session?.issues ?? demoIssues;
   const projects = session?.projects ?? demoBoard?.projects ?? [];
@@ -326,7 +331,9 @@ export function App({
     return null;
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const saved = history.state?.hiveReturn;
+    if (saved instanceof Map) positions.current = new Map(saved);
     const old = history.scrollRestoration;
     history.scrollRestoration = "manual";
     return () => {
@@ -339,6 +346,14 @@ export function App({
     if (current !== priorRoute.current) {
       priorRoute.current = current;
       pendingPosition.current = positions.current.get(current);
+      const hiveReturn = returnPositions(current, positions.current);
+      if (hiveReturn.size) {
+        try {
+          history.replaceState({ ...history.state, hiveReturn }, "");
+        } catch {
+          // Hosts can restrict history writes. In-memory Back still works.
+        }
+      }
       window.scrollTo({
         top: pendingPosition.current?.scroll ?? 0,
         behavior: "instant",
@@ -1344,6 +1359,7 @@ export function App({
               <a
                 className="item-link"
                 key={entry.id}
+                id={`related-${entry.id}`}
                 href={link(`artifacts/${entry.id}`, {
                   from: current,
                   issue: reportIssue ? String(reportIssue.id) : undefined,
