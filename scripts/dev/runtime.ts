@@ -97,10 +97,14 @@ export function runtime(context: Environment) {
     return { id, hash: digest(record), port: server.endpoint.port as number };
   }
 
-  function owner() {
+  function owner(expected?: string) {
     if (!lstatSync(receipt, { throwIfNoEntry: false })) return;
     const { id, hash } = JSON.parse(readFileSync(receipt, "utf8"));
-    if (!/^[a-f0-9-]{36}$/.test(id) || launch(id).hash !== hash) {
+    if (
+      !/^[a-f0-9-]{36}$/.test(id) ||
+      (expected && expected !== hash) ||
+      launch(id).hash !== hash
+    ) {
       throw new Error(
         "Dolt launch changed. Leaving the current runtime untouched.",
       );
@@ -173,8 +177,9 @@ export function runtime(context: Environment) {
     }
   }
 
-  async function stop() {
-    const id = owner();
+  async function stop(expected?: string) {
+    const id = owner(expected);
+    if (expected && !id) throw new Error("Dolt launch receipt missing.");
     if (!id) return false;
     const { data } = await hive("--workspace", workspace, "workspace", "stop");
     if (data.workspace_id !== id || data.process_exit !== "pidfd_verified") {

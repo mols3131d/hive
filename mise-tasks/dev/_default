@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+//MISE description="Start the checkout CLI, Dolt and connected Web (options: --actor, --port, --dolt-port)"
+import { main } from "../../scripts/dev/main.ts";
+
+await main("start", process.argv.slice(2));
