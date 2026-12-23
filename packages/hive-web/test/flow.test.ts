@@ -6,7 +6,30 @@ import {
   issues,
   linkIssue,
 } from "../src/model.ts";
-import { link, readRoute, returnLink } from "../src/routes.ts";
+import { link, readRoute, returnLink, returnPositions } from "../src/routes.ts";
+
+test("reloading a report keeps focus and scroll only for its Issue and filtered list", () => {
+  const list = link("issues", { project: "quarter", status: "todo" });
+  const issue = link("issues/42", { from: list });
+  const report = link("artifacts/summary", { from: issue });
+  const row = { id: "row-issue-42", scroll: 866 };
+  const documentLink = { id: "related-summary", scroll: 350 };
+  const positions = new Map([
+    [link("home"), { id: "resume-issue", scroll: 50 }],
+    [list, row],
+    [issue, documentLink],
+  ]);
+  const restored = structuredClone(returnPositions(report, positions));
+  assert.deepEqual(
+    [...restored],
+    [
+      [issue, documentLink],
+      [list, row],
+    ],
+  );
+  assert.deepEqual([...returnPositions(issue, restored)], [[list, row]]);
+  assert.equal(returnPositions(list, restored).size, 0);
+});
 
 test("adding an existing Issue keeps its owning Area and prior membership", () => {
   const issue = issues.find((entry) => entry.id === 19);

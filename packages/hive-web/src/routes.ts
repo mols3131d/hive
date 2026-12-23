@@ -34,3 +34,21 @@ export function returnLink(candidate: string | null, fallback: string) {
     ? candidate
     : fallback;
 }
+
+export type Position = { scroll: number; id: string };
+
+// Keep only the return path (Artifact → Issue → list) in this history entry.
+export function returnPositions(
+  hash: string,
+  positions: Map<string, Position>,
+) {
+  const saved = new Map<string, Position>();
+  for (let depth = 0; depth < 2; depth++) {
+    const from = returnLink(readRoute(hash).query.get("from"), "");
+    if (!from) break;
+    const position = positions.get(from);
+    if (position?.id) saved.set(from, position);
+    hash = from;
+  }
+  return saved;
+}
