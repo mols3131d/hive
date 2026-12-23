@@ -55,15 +55,14 @@ pub(crate) enum DraftCommand {
         #[command(flatten)]
         selection: Selection,
     },
-    /// Apply selected drafts in order, with separate reviewed evidence for each.
+    /// Apply selected drafts in order. Each request commits separately.
     ///
-    /// An operator or trusted host supplies each decision. Each request commits
-    /// separately. Exit 8 marks an uncertain outcome and stops later requests.
-    /// Keep the local files and retry unchanged requests with the same IDs and
-    /// current evidence. For stale revisions, compare with a fresh draft and
-    /// obtain a new review.
+    /// Assigned agents can supply --item REQUEST_UUID for permitted routine
+    /// writes. Operators supply --item REQUEST_UUID=EVIDENCE_FILE for each
+    /// reviewed request. Exit 8 stops later requests. Retry unchanged requests
+    /// with the same IDs and current authority. Refresh stale drafts first.
     Apply {
-        /// Actor reference bound to the reviewed requests.
+        /// Actor reference bound to the selected requests.
         #[arg(long)]
         actor: String,
         /// Repeat once per selected request. Reuse the same IDs on retry.
