@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Rehearse first use, restart, planning and handoff with synthetic Dolt workspaces"
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -11,9 +11,14 @@ const dolt =
     encoding: "utf8",
   }).stdout?.trim() ||
   join(homedir(), ".local/opt/dolt/2.7.6/bin/dolt");
-if (!isAbsolute(dolt) || !existsSync(dolt)) {
+try {
+  if (!isAbsolute(dolt) || !statSync(dolt).isFile()) {
+    throw new Error("Invalid Dolt path");
+  }
+  accessSync(dolt, constants.X_OK);
+} catch {
   console.error(
-    "Put Dolt 2.7.6 on PATH or set HIVE_DOLT_BIN to its absolute path.",
+    "Put Dolt 2.7.6 on PATH or set HIVE_DOLT_BIN to its absolute executable path.",
   );
   process.exit(1);
 }
@@ -23,6 +28,7 @@ const env: NodeJS.ProcessEnv = { ...process.env, HIVE_DOLT_BIN: dolt };
 delete env.HIVE_RUNTIME_TEST_BIN;
 delete env.HIVE_TEST_POLICY_ROOT;
 delete env.HIVE_DEV;
+delete env.HIVE_AGENT_ROLE;
 delete env.HIVE_DOLT_USER;
 delete env.HIVE_DOLT_PASSWORD;
 
@@ -36,6 +42,7 @@ const scenarios = [
 
 // Fail if any required scenario disappears or stops matching its filter.
 for (const name of scenarios) {
+  console.log(`Rehearsing ${name}`);
   const result = spawnSync(
     "cargo",
     [
@@ -54,3 +61,4 @@ for (const name of scenarios) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
+console.log(`Passed all ${scenarios.length} synthetic Dolt scenarios.`);

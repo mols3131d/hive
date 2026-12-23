@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -84,6 +85,45 @@ test("integration requires an explicit Dolt executable", (t) => {
   const result = checkout(t).run("test:integration");
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Set HIVE_DOLT_BIN/);
+});
+
+test("dogfood checks Dolt before Cargo and stops on the first failure", (t) => {
+  const { cwd, env, write } = checkout(t);
+  const cargo = write(
+    "cargo",
+    `#!/usr/bin/env node
+if (process.env.HIVE_DOLT_PASSWORD || process.env.HIVE_AGENT_ROLE ||
+    process.env.HIVE_RUNTIME_TEST_BIN) process.exit(2);
+console.error("scenario failed");
+process.exit(42);
+`,
+  );
+  chmodSync(cargo, 0o700);
+  const task = join(import.meta.dirname, "../../mise-tasks/dogfood.ts");
+  function rehearse(dolt: string) {
+    return spawnSync(process.execPath, [task], {
+      cwd,
+      env: {
+        ...env,
+        PATH: `${cwd}:${env.PATH}`,
+        HIVE_DOLT_BIN: dolt,
+        HIVE_DOLT_PASSWORD: "fixture",
+        HIVE_AGENT_ROLE: "fixture",
+        HIVE_RUNTIME_TEST_BIN: "fixture",
+      },
+      encoding: "utf8",
+    });
+  }
+  const file = write("dolt");
+  for (const invalid of ["dolt", cwd, file]) {
+    const result = rehearse(invalid);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /HIVE_DOLT_BIN/);
+  }
+  chmodSync(file, 0o700);
+  const failure = rehearse(file);
+  assert.equal(failure.status, 42);
+  assert.equal(failure.stderr.trim(), "scenario failed");
 });
 
 test("clean only removes ignored build outputs inside the checkout", (t) => {
