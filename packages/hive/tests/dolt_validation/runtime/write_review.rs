@@ -956,6 +956,35 @@ fn routine_queen_plans_twenty_one_writes_without_decisions() {
         );
         trial.read_artifact(latest["artifact_id"].as_str().unwrap(), area_id, brief);
     }
+    let preview = trial.run(
+        &[
+            QUEEN,
+            &[
+                "issue",
+                "create",
+                "--area",
+                area_id,
+                "--type",
+                "task",
+                "--title",
+                "Compare partition 0",
+                "--actor",
+                "planner",
+                "--request-id",
+                &id(105),
+                "--preview",
+            ],
+        ]
+        .concat(),
+        0,
+    );
+    assert_eq!(preview["data"]["outcome"], "preview");
+    assert!(
+        !preview["data"]["decision_required"]
+            .as_str()
+            .unwrap()
+            .contains("--decision")
+    );
     let mut membership = project.clone();
     for n in 0..9 {
         let issue = write(

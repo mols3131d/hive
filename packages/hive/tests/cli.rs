@@ -4336,6 +4336,7 @@ fn assigned_roles_discover_only_their_commands_and_review_inputs() {
             let page = help(&[domain]);
             assert_eq!(listed(&page, "create"), queen, "{page}");
         }
+        assert!(help(&["draft", "apply"]).contains("--item <REQUEST_UUID[=EVIDENCE_FILE]>"));
         let edit = help(&["artifact", "update"]);
         assert!(
             !edit.contains("--decision") && !edit.contains("--review-id"),

@@ -188,8 +188,14 @@ pub(super) fn parse(
             let role = super::role::resolve(&matches)?;
             let caller = ProjectCaller::resolve(role);
             match &mut command {
-                ProjectWrite::Create(args) => args.request.caller = caller,
-                ProjectWrite::AddIssue(args) => args.request.caller = caller,
+                ProjectWrite::Create(args) => {
+                    args.request.caller = caller;
+                    args.review.role = role;
+                }
+                ProjectWrite::AddIssue(args) => {
+                    args.request.caller = caller;
+                    args.review.role = role;
+                }
                 ProjectWrite::SetSlug(_) => {}
             }
             return Ok(Invocation {

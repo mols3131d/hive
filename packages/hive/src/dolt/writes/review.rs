@@ -118,7 +118,11 @@ impl Request<'_> {
                         "outcome": "preview",
                         "request": request,
                         "review_id": review_id,
-                        "decision_required": "Operator only: --review-id ID --decision allow|deny|withdrawn. Allow executes with --authorization --evidence-id --evidence-revision --source-ref --issuer-ref --valid-from --expires-at. State and authority are checked at execution.",
+                        "decision_required": if input.role.is_some() {
+                            "For an assigned routine write, repeat the same request without --preview. Keep the assigned role, scope, observations and original request ID."
+                        } else {
+                            "Operator only: --review-id ID --decision allow|deny|withdrawn. Allow executes with --authorization --evidence-id --evidence-revision --source-ref --issuer-ref --valid-from --expires-at. State and authority are checked at execution."
+                        },
                     }),
                 })
             });

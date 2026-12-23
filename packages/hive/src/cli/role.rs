@@ -110,7 +110,9 @@ pub(super) fn configure(cli: clap::Command, args: &[std::ffi::OsString]) -> clap
                 ("workspace", action) => matches!(action, "status" | "doctor"),
                 _ => true,
             };
-            let action = if name == "context" && action.get_name() == "resolve" {
+            let action = if name == "draft" && action.get_name() == "apply" {
+                action.mut_arg("item", |arg| arg.value_name("REQUEST_UUID[=EVIDENCE_FILE]"))
+            } else if name == "context" && action.get_name() == "resolve" {
                 action
                     .mut_arg("role", |arg| {
                         arg.hide_possible_values(true).help(match role {
