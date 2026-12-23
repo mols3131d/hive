@@ -87,6 +87,8 @@ sha256sum "$hive"
 
 ## Upgrade a Cargo Git branch installation
 
+Before running an upgrade, confirm the target revision supports the current XDG layout. Keep installations using `hive/v2/` with their previous executable. An older updater cannot detect this boundary. See [existing installations and mixed layouts](../architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts).
+
 The reviewed local checkout installation above is pinned by the operator. For an installation tracking an explicit branch of the official Hive GitHub repository, put that installation's `bin` directory first on PATH and run this operator command from Ubuntu WSL2.
 
 ```bash

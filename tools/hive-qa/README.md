@@ -19,7 +19,7 @@ records live in `$XDG_STATE_HOME/hive/workspaces/<workspace_id>/`. For a
 sandbox created with the older `hive/v2/` layout, use the original QA
 checkout and its pinned tools to stop or reconcile it. If both layouts are
 present, preserve the sandbox and follow the
-[workspace recovery contract](../../docs/architecture/dolt-workspace-contract.md#contract-selection-and-xdg-layout).
+[workspace recovery contract](../../docs/architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts).
 Start a fresh sandbox for the new layout.
 
 Both entry points use the repository's root npm dependencies and Node.js

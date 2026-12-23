@@ -6,6 +6,12 @@ description: "Install the Hive CLI from a GitHub branch or commit into your Ubun
 
 Hive is unreleased and available only for Hive developer dogfooding. Install the CLI directly from GitHub when you want `hive` on your Ubuntu user's PATH across projects. For isolated QA with a reviewed checkout, use the [WSL2 runbook](wsl2.md#install-from-a-reviewed-revision).
 
+Use this layout only for fresh installations. If you have a previous
+`hive/v2/` or `hive-dev/v2/` installation, keep its executable and
+environment intact. Avoid replacing it with Cargo or `hive upgrade`.
+See [existing installations and mixed layouts](../architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts)
+before installing or stopping a server during a layout conflict.
+
 ## Prepare Ubuntu
 
 Run these steps inside your Ubuntu WSL2 shell. In Windows, `wsl --list --verbose` shows whether your Ubuntu distro is using WSL version 2. In Ubuntu, install Git, a native C compiler and linker, and TLS root certificates through your distro package manager. If you administer the distro, run:
