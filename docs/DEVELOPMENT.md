@@ -111,6 +111,46 @@ with lifecycle scripts disabled. Missing or inconsistent `Cargo.lock` or
 `package-lock.json` fails the task. Restore the matching manifests and locks
 or review a deliberate dependency update before retrying.
 
+### Run the CLI and Web together
+
+After setup, make Dolt 2.7.6 available on `PATH` or at
+`~/.local/opt/dolt/2.7.6/bin/dolt`. Set `HIVE_DOLT_BIN` to its absolute path
+to select a specific executable. From the repository root, run
+
+```sh
+mise run dev
+```
+
+Open the printed loopback URL. The foreground task builds this checkout,
+starts Dolt and connects Hive Web to the same records as the CLI. Web is
+read-only by default. To try writes, start with
+`mise run dev -- --actor trial` in a trusted single-user environment.
+Web and Dolt default to ports 4174 and 33308. To change both, use
+`mise run dev -- --port 47903 --dolt-port 47904`.
+
+In a second terminal in the same checkout, inspect the running build and
+list the Areas, then stop the services. Ctrl+C in the first terminal also
+stops them.
+
+```sh
+mise run dev:status
+mise run dev:cli -- --json area tree
+mise run dev:stop
+```
+
+Stop and restart after changing sources or launch options. Each checkout
+keeps its own workspace under
+`${XDG_DATA_HOME:-$HOME/.local/share}/hive-dev/checkouts/` across restarts.
+The development bundle stays separate from `build:web` and `clean`.
+For a browser-only demo, see [Hive Web](#hive-web).
+
+Use `mise run dogfood` to rehearse first use, restart, planning, role
+boundaries, handoff and independent review in disposable Dolt workspaces.
+To use this build from other projects, run the optional
+[`mise run install:dev`](../tools/hive-dev/README.md#install-or-refresh-for-other-projects)
+and invoke the installed `hive-dev` launcher. Repeat the install task to
+refresh it. Local development needs no installation or binary selection.
+
 ### Daily tasks
 
 Run `mise run ci` before a PR. It stops on the first failed step.
