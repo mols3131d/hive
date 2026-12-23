@@ -15,7 +15,7 @@ pub(crate) fn run(
             source,
             target,
             include_conversations,
-            crate::config_git::AssetCheckout::Local,
+            linux::Purpose::Restore,
         )
     }
     #[cfg(not(target_os = "linux"))]
@@ -38,8 +38,19 @@ pub(crate) fn handoff(
         source,
         target,
         include_conversations,
-        crate::config_git::AssetCheckout::Handoff,
+        linux::Purpose::Handoff,
     )
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn import(source: &Path, target: &Path) -> Result<Value, HiveError> {
+    if !crate::local_path::development() {
+        return Err(HiveError::new(
+            crate::error::ErrorCode::Unauthorized,
+            "Use hive-dev to import a backup into development.",
+        ));
+    }
+    linux::restore(source, target, false, linux::Purpose::Import)
 }
 
 #[cfg(target_os = "linux")]
@@ -94,17 +105,30 @@ mod linux {
         files: Vec<DigestEntry>,
     }
 
+    pub(super) enum Purpose {
+        Restore,
+        Handoff,
+        Import,
+    }
+
     pub(super) fn restore(
         source: &Path,
         target: &Path,
         include_conversations: bool,
-        checkout: crate::config_git::AssetCheckout,
+        purpose: Purpose,
     ) -> Result<Value, HiveError> {
         let source = ScopedDirectory::open_absolute(&absolute_path(source)?)?;
         require_local_filesystem(&source)?;
         let (target, target_json) = InactiveTarget::inspect(&source.path, target)?;
 
         let manifest = read_manifest(&source)?;
+        let import = matches!(purpose, Purpose::Import);
+        if import && find_state(&manifest.workspace_id, &target.path)?.is_some() {
+            return Err(HiveError::new(
+                ErrorCode::AlreadyExists,
+                "This workspace already has development runtime state.",
+            ));
+        }
         let conversations = if include_conversations {
             let section = manifest
                 .conversations
@@ -175,7 +199,10 @@ mod linux {
             || installed.git_command(&assets),
             &format!("{snapshot_path}/assets.bundle"),
             &manifest.asset_git_commit,
-            checkout,
+            match purpose {
+                Purpose::Handoff => crate::config_git::AssetCheckout::Handoff,
+                Purpose::Restore | Purpose::Import => crate::config_git::AssetCheckout::Local,
+            },
         )?
         .into_iter()
         .map(|link| Path::new("assets").join(link))
@@ -205,7 +232,17 @@ mod linux {
             .map_err(io_error)?;
         sync_tree_with_links(&payload_dir, Path::new(""), &links)?;
 
-        target.publish(&manifest.workspace_id, &stage_dir, &payload_dir)?;
+        let publish = || target.publish(&manifest.workspace_id, &stage_dir, &payload_dir);
+        if import {
+            crate::workspace_init::register_import(
+                &source.path,
+                &target.path,
+                &manifest.workspace_id,
+                publish,
+            )?;
+        } else {
+            publish()?;
+        }
 
         Ok(json!({
             "workspace_root": target_json,
@@ -215,7 +252,7 @@ mod linux {
             "dolt_version": DOLT_VERSION,
             "db_commit": manifest.dolt_commit,
             "asset_commit": manifest.asset_git_commit,
-            "active_root": "inactive",
+            "active_root": if import { "matched" } else { "inactive" },
             "conversations_restored": include_conversations,
         }))
     }
@@ -230,6 +267,11 @@ mod linux {
     impl InactiveTarget {
         fn inspect(source: &Path, target: &Path) -> Result<(Self, String), HiveError> {
             let path = absolute_path(target)?;
+            if crate::local_path::development() {
+                // A published import must be selectable by the registered runtime.
+                crate::workspace_config::validate_path(&path)?;
+            }
+            crate::local_path::check_workspace_path(&path)?;
             if path.starts_with(source) || source.starts_with(&path) {
                 return Err(invalid("Select a target separate from the source."));
             }

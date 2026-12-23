@@ -15,7 +15,7 @@ use crate::local_path::{current_dir, json_path};
 use crate::{config_file, workspace_config};
 
 mod registration;
-pub(crate) use registration::reserve_state;
+pub(crate) use registration::{register_import, reserve_state};
 mod tools;
 pub(crate) use tools::{Installed, restrict_db_modes};
 
@@ -58,11 +58,13 @@ fn absolute_target(target: &Path) -> Result<PathBuf, HiveError> {
     if input.trim().is_empty() || input.contains("://") || input.chars().any(char::is_control) {
         return Err(invalid_target("Supply an explicit local directory path."));
     }
-    Ok(if target.is_absolute() {
+    let path = if target.is_absolute() {
         target.to_path_buf()
     } else {
         current_dir()?.join(target)
-    })
+    };
+    crate::local_path::check_workspace_path(&path)?;
+    Ok(path)
 }
 
 pub(crate) fn inspect_empty_target(target: &Path) -> Result<Value, HiveError> {

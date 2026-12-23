@@ -1,7 +1,66 @@
 use std::env;
+#[cfg(unix)]
+use std::path::Component;
 use std::path::{Path, PathBuf};
 
 use crate::error::{ErrorCode, HiveError};
+
+pub(crate) fn development() -> bool {
+    env::var_os("HIVE_DEV").is_some_and(|value| value == "1")
+}
+
+pub(crate) fn namespace() -> &'static str {
+    if development() { "hive-dev" } else { "hive" }
+}
+
+// Compare an untrusted target to the explicit root without inspecting a
+// different workspace. An equal spelling still needs a no-follow traversal.
+#[cfg(unix)]
+pub(crate) fn normalized_root(path: &Path) -> PathBuf {
+    let mut root = PathBuf::from("/");
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => root.push(name),
+            Component::ParentDir => {
+                root.pop();
+            }
+            _ => {}
+        }
+    }
+    root
+}
+
+// All callers also traverse components without following symlinks. Check the
+// absolute spelling before opening a descriptor or staging a new workspace.
+#[cfg(unix)]
+pub(crate) fn check_workspace_path(path: &Path) -> Result<(), HiveError> {
+    let Some(data) = xdg_base(
+        "XDG_DATA_HOME",
+        absolute_env("HOME").as_deref(),
+        ".local/share",
+    ) else {
+        return if development() {
+            Err(invalid(
+                "Set an absolute XDG_DATA_HOME or HOME for development workspaces.",
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let managed = data.join("hive-dev/v2");
+    let path = normalized_root(path);
+    let managed = normalized_root(&managed);
+    if development() {
+        if path == managed || !path.starts_with(&managed) {
+            return Err(invalid(
+                "Select a development workspace under XDG_DATA_HOME/hive-dev/v2.",
+            ));
+        }
+    } else if path.starts_with(&managed) {
+        return Err(invalid("Use hive-dev to select a development workspace."));
+    }
+    Ok(())
+}
 
 pub(crate) fn json_path(path: &Path) -> Result<&str, HiveError> {
     path.to_str()

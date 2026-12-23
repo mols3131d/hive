@@ -1,7 +1,7 @@
 use crate::cli::ConversationCommand;
 use crate::cli::{
     AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, DoltArtifactCommand, Format,
-    IssueCommand, OperationCommand,
+    IssueCommand, IssueListArgs, OperationCommand,
 };
 use crate::error::ErrorCode;
 #[cfg(not(target_os = "linux"))]
@@ -12,16 +12,28 @@ use crate::workspace_config::{record_output_preferences, resolve_records};
 #[cfg(target_os = "linux")]
 use crate::workspace_runtime::RuntimeTarget;
 
-use super::{DoltFailure, DoltSuccess};
+use super::{DoltFailure, DoltSuccess, IssueView};
 #[cfg(target_os = "linux")]
-use super::{IssueView, ReadSource, artifact, issue, issue_list};
+use super::{ReadSource, artifact, issue, issue_list};
 
 mod records;
 
-fn selection<'a>(
-    command: &'a Command,
-    common: &'a CommonOptions,
-) -> Option<(&'a crate::cli::DoltTargetArgs, Option<&'a str>, ScopeNeeds)> {
+enum Selection<'a> {
+    Records(&'a crate::cli::DoltTargetArgs, Option<&'a str>, ScopeNeeds),
+    #[cfg(target_os = "linux")]
+    ExplicitRead,
+}
+
+fn issue_view(command: &Command) -> Option<(&IssueListArgs, IssueView)> {
+    match command {
+        Command::Issue(IssueCommand::List(args)) => Some((args, IssueView::List)),
+        Command::Issue(IssueCommand::Ready(args)) => Some((args, IssueView::Ready)),
+        Command::Issue(IssueCommand::Blocked(args)) => Some((args, IssueView::Blocked)),
+        _ => None,
+    }
+}
+
+fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Selection<'a>> {
     use DoltArtifactCommand::{Create, List, Show, Update};
 
     let read = common.workspace.is_none();
@@ -56,17 +68,33 @@ fn selection<'a>(
         Command::Issue(IssueCommand::Show(args)) => {
             (&args.target, None, ScopeNeeds::default(), read)
         }
-        Command::Issue(
-            IssueCommand::List(args) | IssueCommand::Ready(args) | IssueCommand::Blocked(args),
-        ) => (
-            &args.target,
-            args.area.as_deref(),
-            ScopeNeeds {
-                area: (!args.all && !args.project_only).then_some("--area"),
-                project: (!args.all).then_some("--project"),
-            },
-            read && (args.all || args.area.is_some() || common.project.is_some()),
-        ),
+        command if let Some((args, _)) = issue_view(command) => {
+            let scoped = args.all || args.area.is_some() || common.project.is_some();
+            if crate::local_path::development()
+                && common.workspace.is_some()
+                && common.work_root.is_none()
+                && scoped
+                && args.target.has_all()
+                && (args.area.is_none() || common.project.is_none())
+            {
+                // Resolve only the named root. A complete single-scope query
+                // must not acquire the other half of a saved intersection.
+                return Some(Selection::Records(
+                    &args.target,
+                    None,
+                    ScopeNeeds::default(),
+                ));
+            }
+            (
+                &args.target,
+                args.area.as_deref(),
+                ScopeNeeds {
+                    area: (!args.all && !args.project_only).then_some("--area"),
+                    project: (!args.all).then_some("--project"),
+                },
+                read && scoped,
+            )
+        }
         Command::IssueCreate(args) => (
             &args.target,
             args.area.as_deref(),
@@ -150,7 +178,16 @@ fn selection<'a>(
             (target, area, needs, read)
         }
     };
-    (!(explicit && args.has_all() && common.work_root.is_none())).then_some((args, area, needs))
+    if explicit && args.has_all() && common.work_root.is_none() {
+        if !crate::local_path::development() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if read {
+            return Some(Selection::ExplicitRead);
+        }
+    }
+    Some(Selection::Records(args, area, needs))
 }
 
 #[cfg(target_os = "linux")]
@@ -165,7 +202,7 @@ pub(crate) fn dispatch(
     common: &CommonOptions,
     format: &mut Format,
 ) -> Option<Result<DoltSuccess, Box<DoltFailure>>> {
-    let (args, area, needs) = selection(command, common)?;
+    let selection = selection(command, common)?;
     #[cfg(target_os = "linux")]
     use DoltArtifactCommand::{Create, List, Show, Update};
 
@@ -180,6 +217,7 @@ pub(crate) fn dispatch(
         {
             return Some(Err(error));
         }
+        let Selection::Records(args, area, needs) = selection;
         let _ = (args, area, needs.area, needs.project, format);
         Some(Err(DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,
@@ -187,11 +225,23 @@ pub(crate) fn dispatch(
         ))))
     }
     #[cfg(target_os = "linux")]
-    Some((|| {
+    let (args, area, needs) = {
         use crate::diagnostics::{self, Stage};
         diagnostics::stage(Stage::Configuration);
-        record_output_preferences(common, format).map_err(DoltFailure::without_context)?;
+        if let Err(error) = record_output_preferences(common, format) {
+            return Some(Err(DoltFailure::without_context(error)));
+        }
         diagnostics::stage(Stage::Validation);
+        match selection {
+            // The explicit reader verifies the development launch by UUID.
+            // Keep output preferences, but never resolve a saved workspace.
+            Selection::ExplicitRead => return None,
+            Selection::Records(args, area, needs) => (args, area, needs),
+        }
+    };
+    #[cfg(target_os = "linux")]
+    Some((|| {
+        use crate::diagnostics::{self, Stage};
         if let Command::DoltArtifact(List(args)) = command {
             artifact::validate_list(args).map_err(DoltFailure::without_context)?;
         }
@@ -286,24 +336,10 @@ pub(crate) fn dispatch(
                     .map_err(DoltFailure::without_context)
             }
             Command::Issue(IssueCommand::Show(args)) => issue::show_selected(args, source),
-            Command::Issue(IssueCommand::List(args)) => issue_list::list_selected(
+            command if let Some((args, view)) = issue_view(command) => issue_list::list_selected(
                 args,
                 common.project.as_ref(),
-                IssueView::List,
-                source,
-                intersection.filter(|_| !args.project_only),
-            ),
-            Command::Issue(IssueCommand::Ready(args)) => issue_list::list_selected(
-                args,
-                common.project.as_ref(),
-                IssueView::Ready,
-                source,
-                intersection.filter(|_| !args.project_only),
-            ),
-            Command::Issue(IssueCommand::Blocked(args)) => issue_list::list_selected(
-                args,
-                common.project.as_ref(),
-                IssueView::Blocked,
+                view,
                 source,
                 intersection.filter(|_| !args.project_only),
             ),

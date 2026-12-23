@@ -27,14 +27,16 @@ impl<'a> ScopeRef<'a> {
 }
 
 pub(crate) fn verify_scope(
+    workspace: &crate::workspace_config::Candidate,
     target: DoltTarget<'_>,
     resource: Option<ScopeRef<'_>>,
     area: Option<ScopeRef<'_>>,
     project: Option<ScopeRef<'_>>,
 ) -> Result<VerifiedScope, HiveError> {
-    let (mut snapshot, _) =
-        Snapshot::open_target(target).map_err(|error| error.with_input("dolt_target", "cli"))?;
-    verify_scope_at(&mut snapshot, resource, area, project)
+    super::with_workspace_reader(workspace, target, |snapshot| {
+        Ok(verify_scope_at(snapshot, resource, area, project))
+    })
+    .map_err(|error| error.with_input("dolt_target", "cli"))?
 }
 
 pub(crate) fn verify_scope_at(

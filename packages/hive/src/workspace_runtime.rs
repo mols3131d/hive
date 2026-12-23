@@ -495,6 +495,19 @@ impl<'a> From<DoltTarget<'a>> for RuntimeTarget<'a> {
     }
 }
 
+/// The launch record only locates a candidate for a fully specified read.
+/// Recheck registration, store, process and endpoint under the lifecycle lock.
+pub(crate) fn with_explicit_reader<T>(
+    target: DoltTarget<'_>,
+    read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
+) -> Result<T, HiveError> {
+    let state = crate::workspace_state::lookup_state(target.workspace_id, None)?;
+    let server: Server = read_json(state.as_ref(), "server.json")?
+        .ok_or_else(|| unverified("No owned server is recorded."))?;
+    let workspace = read_explicit(Path::new(&server.workspace_root))?;
+    with_owned_snapshot(&workspace, target, read)
+}
+
 /// Hold the existing lifecycle lock and process handle around one authenticated read.
 pub(crate) fn with_owned_snapshot<'a, T>(
     workspace: &Candidate,

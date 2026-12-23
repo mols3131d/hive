@@ -16,7 +16,7 @@ use super::{
     json_path, legacy_settings, parse_strict_yaml, publish_checked, publish_file, read_explicit,
     reopen_work_root, require_version, untagged, validate_path,
 };
-use crate::local_path::xdg_base;
+use crate::local_path::{namespace, xdg_base};
 
 const BINDINGS: &str = "scope-bindings.yml";
 const ATTACHMENTS: &str = "work-roots";
@@ -119,7 +119,7 @@ impl Binding {
         {
             return Err(HiveError::new(
                 ErrorCode::AuthorityUnverified,
-                "The local scope binding does not match the canonical data root and descriptor UUID. Check hive/scope-bindings.yml and workspace status.",
+                format!("The local scope binding does not match the canonical data root and descriptor UUID. Check {}/scope-bindings.yml and workspace status.", namespace()),
             ).with_input("workspace", "scope-binding"));
         }
         Ok(())
@@ -127,7 +127,10 @@ impl Binding {
 
     pub(super) fn candidate(&self) -> Result<Candidate, HiveError> {
         let candidate = read_explicit(Path::new(&self.root)).map_err(|mut error| {
-            error.add_hint("Check the bound data root in hive/scope-bindings.yml.");
+            error.add_hint(&format!(
+                "Check the bound data root in {}/scope-bindings.yml.",
+                namespace()
+            ));
             error.with_input("workspace", "scope-binding")
         })?;
         self.verify(&candidate)?;
@@ -180,7 +183,7 @@ struct Attachment {
 
 impl Store {
     pub(super) fn discover(home: Option<&Path>) -> Option<Self> {
-        xdg_base("XDG_CONFIG_HOME", home, ".config").map(|base| Self(base.join("hive")))
+        xdg_base("XDG_CONFIG_HOME", home, ".config").map(|base| Self(base.join(namespace())))
     }
 
     pub(super) fn required(home: Option<&Path>) -> Result<Self, HiveError> {
@@ -202,7 +205,10 @@ impl Store {
             .with_input("workspace", "cli"));
         }
         let bytes = self.read(&self.0, OsStr::new(BINDINGS))?.ok_or_else(|| {
-            invalid("Local scope bindings are missing. Define the workspace in hive/scope-bindings.yml.")
+            invalid(format!(
+                "Local scope bindings are missing. Define the workspace in {}/scope-bindings.yml.",
+                namespace()
+            ))
         })?;
         let bindings: Bindings = parse_strict_yaml(&bytes, "Local scope bindings")?;
         require_version(&bindings.version, 1, "Local scope bindings version")?;
@@ -226,9 +232,10 @@ impl Store {
                 || !uuids.insert(&binding.workspace_id)
                 || !roots.insert(root)
             {
-                return Err(invalid(
-                    "Duplicate workspace alias, UUID or root in hive/scope-bindings.yml. Use a single binding per workspace.",
-                ));
+                return Err(invalid(format!(
+                    "Duplicate workspace alias, UUID or root in {}/scope-bindings.yml. Use a single binding per workspace.",
+                    namespace()
+                )));
             }
             let mut projects = HashSet::new();
             if binding.projects.iter().any(|(alias, uuid)| {
@@ -243,7 +250,7 @@ impl Store {
             key == if by_uuid { &binding.workspace_id } else { &binding.alias }
         }).ok_or_else(|| HiveError::new(
             ErrorCode::NotFound,
-            "No local scope binding matches the selected workspace. Check the aliases and canonical UUIDs in hive/scope-bindings.yml.",
+            format!("No local scope binding matches the selected workspace. Check the aliases and canonical UUIDs in {}/scope-bindings.yml.", namespace()),
         ).with_input("workspace", "scope-binding"))
     }
 

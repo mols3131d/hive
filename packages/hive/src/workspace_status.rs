@@ -46,7 +46,7 @@ mod unix {
     use crate::cli::{CommonOptions, DoltTargetArgs, Format};
     use crate::config_file::ScopedDirectory;
     use crate::diagnostics::{self, Stage};
-    use crate::dolt::{DoltTarget, committed_identity, inspect_workspace_db};
+    use crate::dolt::{DoltTarget, inspect_workspace_db};
     use crate::error::{ErrorCode, HiveError};
     use crate::local_path::json_path;
     use crate::workspace_config::select_workspace;
@@ -129,13 +129,9 @@ mod unix {
                     "The explicit database target differs from the recorded endpoint.",
                 ));
             }
-            if doctor {
-                let (identity, evidence) = inspect_workspace_db(target)?;
-                committed = Some(identity);
-                working_set = Some(evidence);
-            } else {
-                committed = Some(committed_identity(target)?);
-            }
+            let (identity, evidence) = inspect_workspace_db(workspace, target, doctor, pending)?;
+            committed = Some(identity);
+            working_set = evidence;
         }
         if let Some(identity) = &committed
             && identity["storage_schema_version"] != workspace.storage_schema_version()
@@ -175,6 +171,9 @@ mod unix {
             },
             "committed_identity": committed,
         });
+        if crate::local_path::development() {
+            report["development"] = json!(true);
+        }
         if doctor {
             report["sources"] = json!({
                 "workspace": selection.workspace_source,

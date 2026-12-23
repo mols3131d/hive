@@ -113,7 +113,7 @@ impl AgentRole {
             }
             Command::IssueDependency(..) | Command::IssueParent(_) => self.issue_write(),
             #[cfg(target_os = "linux")]
-            Command::Sync(_) => false,
+            Command::Dev(_) | Command::Sync(_) => false,
             Command::Upgrade { .. }
             | Command::Config(_)
             | Command::Directive(_)

@@ -55,9 +55,10 @@ run = [
 ]
 
 [tasks.test]
-description = "Run Rust, documentation and reader tests"
+description = "Run Rust, documentation, reader and hive-dev launcher tests"
 run = [
   "cargo nextest run --locked --all-targets",
   "npm run test:docs",
   "bash tests/scripts/hive-reader.test.bash",
+  "/usr/bin/python3 -I tools/hive-dev/test_launcher.py",
 ]

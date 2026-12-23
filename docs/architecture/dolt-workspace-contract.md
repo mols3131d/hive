@@ -31,6 +31,39 @@ Hive uses these Unix XDG and environment rules:
 | Local state and locks | `$XDG_STATE_HOME/hive/v2/` | `$HOME/.local/state/hive/v2/` | `0700` dir / `0600` file | Never |
 | Local runtime socket | `$XDG_RUNTIME_DIR/hive/v2/` | None (use loopback) | `0700` dir / `0600` sock | Never |
 
+### Development workspaces on Linux
+
+The launcher sets `HIVE_DEV=1` for each child. A compatible build answers
+`hive dev capability` with the single line `hive-dev/1` without loading a
+workspace or configuration. In development, substitute `hive-dev/` for
+`hive/` under each XDG base in this contract, including defaults, bindings,
+work-root attachments, registrations, locks and launch credentials. Use
+distinct loopback ports when both environments are running.
+
+Development workspace roots must be below `$XDG_DATA_HOME/hive-dev/v2/`,
+including explicit selections, initialization and restore targets.
+Regular Hive refuses those roots. Development commands verify database
+selectors against the registered development launch and ignore inherited
+reader credentials. Installation upgrades and `sync` are disabled.
+
+Use `config setup --workspace-slug` or `config setup --from-file` for
+development attachments. Development ignores legacy worktree settings and
+keeps drafts under `$XDG_DATA_HOME/hive-dev/drafts/<work-root-hash>/` using
+the same canonical path hash as the attachment. Draft commands return
+absolute paths there and leave the external checkout unchanged.
+
+Only an operator can run `hive-dev dev import --source BACKUP --target ROOT`.
+Supply a completed `backup create` directory and a new or empty target with
+an existing parent. Import verifies the paired Dolt and asset Git snapshot,
+omits conversations and preserves the workspace UUID. It never contacts or
+stops the source runtime. Development `workspace status` reports
+`data.development: true` so clients can separate local state even when the
+workspace UUID is shared. The copy has independent local writer authority
+only in development. Existing development state for that UUID blocks import.
+Hive publishes the verified workspace before its fresh registration. After
+an interruption, inspect `workspace status` before retrying. An unregistered
+copy remains inactive. Start a registered copy explicitly.
+
 ### Canonical workspace directory layout
 
 A Dolt workspace root (`<workspace-root>/`) separates the nonsecret descriptor, authoritative Dolt store, Git-tracked Soul asset repository, and private local Queen conversations:

@@ -34,7 +34,9 @@ use error::{ErrorCode, HiveError};
 
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
-    if let Some(status) = upgrade::cargo_supervisor() {
+    if !local_path::development()
+        && let Some(status) = upgrade::cargo_supervisor()
+    {
         return status;
     }
     diagnostics::start();
@@ -81,7 +83,50 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             ),
         );
     }
+    #[cfg(target_os = "linux")]
+    if let Command::Dev(cli::DevCommand::Capability) = &invocation.command {
+        return if writeln!(std::io::stdout().lock(), "hive-dev/1").is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    #[cfg(target_os = "linux")]
+    if local_path::development()
+        && matches!(
+            invocation.command,
+            Command::Upgrade { .. } | Command::Sync(_)
+        )
+    {
+        return output::failure(
+            format,
+            Some(name),
+            None,
+            HiveError::new(
+                ErrorCode::Unauthorized,
+                "Installation upgrades and authority transfers are unavailable in hive-dev.",
+            ),
+        );
+    }
     diagnostics::stage(Stage::Operation);
+    #[cfg(target_os = "linux")]
+    if let Command::Dev(cli::DevCommand::Import { source, target }) = &invocation.command {
+        return match workspace_restore::import(source, target) {
+            Ok(data) => {
+                let status = output::success(format, name, None, &data);
+                if status != ExitCode::SUCCESS {
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "error: The development copy was published and registered, but its \
+                         success response could not be written. Check hive-dev workspace status \
+                         --workspace <target> before retrying."
+                    );
+                }
+                status
+            }
+            Err(error) => output::failure(format, Some(name), None, error),
+        };
+    }
     #[cfg(target_os = "linux")]
     if let Command::Draft(command) = &invocation.command {
         let mut format = format;
@@ -224,15 +269,11 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             Err(error) => output::failure(format, Some(name), None, error),
         };
     }
+    let mut format = format;
+    if let Some(result) =
+        dolt::configured::dispatch(&invocation.command, &invocation.common, &mut format)
     {
-        let mut selected_format = format;
-        if let Some(result) = dolt::configured::dispatch(
-            &invocation.command,
-            &invocation.common,
-            &mut selected_format,
-        ) {
-            return finish_dolt(selected_format, name, result);
-        }
+        return finish_dolt(format, name, result);
     }
     let result = match invocation.command {
         Command::DoltArtifact(DoltArtifactCommand::List(args)) => dolt::artifact::list(&args),
