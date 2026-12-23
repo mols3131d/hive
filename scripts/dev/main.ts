@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { parseArgs } from "node:util";
-import { artifacts, build, sources } from "./build.ts";
+import { artifacts, build, createBundle, sources } from "./build.ts";
 import { lock, request, supervise } from "./control.ts";
 import {
   binary,
@@ -71,6 +71,7 @@ async function serve(
   path: string,
   config: ReturnType<typeof options>,
 ) {
+  using bundle = createBundle();
   const cancel = new AbortController();
   const { signal } = cancel;
   const interrupt = () => cancel.abort();
@@ -89,14 +90,14 @@ async function serve(
       );
     const dolt = context.selectDolt();
     await checkPort(webPort);
-    const version = await build(context, signal);
+    const version = await build(context, bundle.path, signal);
     signal.throwIfAborted();
     console.error("Opening the development workspace and Dolt…");
     const db = await hive.connect(dolt, doltPort);
     if (db.owned) joined = db.hash;
     signal.throwIfAborted();
     await hive.verify(db);
-    const connected = web(context, webPort, actor);
+    const connected = web(context, bundle.path, webPort, actor);
     browser = connected;
     await connected.ready();
     signal.throwIfAborted();
@@ -112,7 +113,7 @@ async function serve(
       "Stop      Ctrl+C or mise run dev:stop",
     ].join("\n");
     control.status = async () => {
-      const current = await artifacts();
+      const current = await artifacts(bundle.path);
       if (current.cli !== version.cli || current.web !== version.web) {
         throw new Error(
           "Build files changed. Run mise run dev:stop and restart.",

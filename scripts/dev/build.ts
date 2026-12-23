@@ -4,8 +4,11 @@ import { once } from "node:events";
 import {
   createReadStream,
   lstatSync,
+  mkdirSync,
+  mkdtempDisposableSync,
   readdirSync,
   readFileSync,
+  realpathSync,
 } from "node:fs";
 import { join } from "node:path";
 import {
@@ -17,10 +20,10 @@ import {
 } from "./environment.ts";
 import { checkBinary } from "./runtime.ts";
 
-function fingerprint(paths: string[]) {
+function fingerprint(paths: string[], base = checkout) {
   const hash = createHash("sha256");
   function add(name: string) {
-    const path = join(checkout, name);
+    const path = join(base, name);
     if (lstatSync(path).isDirectory()) {
       for (const entry of readdirSync(path).sort()) add(join(name, entry));
     } else {
@@ -54,12 +57,19 @@ export function sources() {
   ]);
 }
 
-export async function artifacts() {
+export function createBundle() {
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  if (realpathSync(target) !== target)
+    throw new Error("Refusing a redirected development target.");
+  return mkdtempDisposableSync(join(target, "web-"));
+}
+
+export async function artifacts(bundle: string) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(binary)) hash.update(chunk);
   return {
     cli: hash.digest("hex"),
-    web: fingerprint(["packages/hive-web/dist"]),
+    web: fingerprint(["."], bundle),
   };
 }
 
@@ -83,7 +93,11 @@ async function compile(command: string, args: string[]) {
   }
 }
 
-export async function build(context: Environment, signal: AbortSignal) {
+export async function build(
+  context: Environment,
+  bundle: string,
+  signal: AbortSignal,
+) {
   const source = sources();
   await compile("cargo", [
     "build",
@@ -97,9 +111,17 @@ export async function build(context: Environment, signal: AbortSignal) {
   ]);
   signal.throwIfAborted();
   await checkBinary(context);
-  await compile("npm", ["run", "build", "-w", "hive-web"]);
+  await compile("npm", [
+    "run",
+    "build",
+    "-w",
+    "hive-web",
+    "--",
+    "--outDir",
+    bundle,
+  ]);
   signal.throwIfAborted();
   if (source !== sources())
     throw new Error("Source changed while building. Run mise run dev again.");
-  return { source, ...(await artifacts()) };
+  return { source, ...(await artifacts(bundle)) };
 }
