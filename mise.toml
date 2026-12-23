@@ -127,7 +127,7 @@ description = "Test Web, QA tools, mise tasks, the reader and development launch
 run = [
   { task = "test:web" },
   { task = "test:qa" },
-  "node --test tests/scripts/mise-tasks.test.ts scripts/install-dev/install.test.ts",
+  "node --test tests/scripts/mise-tasks.test.ts scripts/install-dev/install.test.ts scripts/dev/*.test.ts",
   "bash tests/scripts/hive-reader.test.bash",
   "/usr/bin/python3 -I tools/hive-dev/test_launcher.py",
 ]
