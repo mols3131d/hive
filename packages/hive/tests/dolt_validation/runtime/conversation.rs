@@ -25,7 +25,7 @@ impl Workspace {
         ));
         let root = fixture.root.join("workspace");
         let state_home = fixture.root.join("state");
-        let state = state_home.join("hive/v2/workspaces").join(&id);
+        let state = state_home.join("hive/workspaces").join(&id);
         register_fixture_with_id(&fixture, &root, &state, &id);
         let work_root = fixture.root.join("work-root");
         let settings = work_root.join(".local/hive/hive.yml");

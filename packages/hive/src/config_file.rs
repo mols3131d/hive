@@ -9,9 +9,7 @@ use crate::error::{ErrorCode, HiveError};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use filesystem::open_regular_child;
 #[cfg(unix)]
-pub(crate) use filesystem::{
-    ScopedDirectory, has_nonempty_regular, open_scoped_directory, read_regular,
-};
+pub(crate) use filesystem::{ScopedDirectory, has_nonempty_regular, open_scoped_directory};
 
 pub(crate) const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_YAML_DEPTH: usize = 8;
@@ -133,25 +131,6 @@ mod filesystem {
 
     use super::{MAX_FILE_BYTES, invalid};
     use crate::error::{ErrorCode, HiveError};
-
-    pub(crate) fn read_regular(path: &Path) -> Result<Option<Vec<u8>>, HiveError> {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(read_error(error)),
-        };
-        if !metadata.is_file() {
-            return Err(invalid("Configuration source must be a regular file"));
-        }
-
-        // Recheck the final path while opening in case the initial file was replaced.
-        let file = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(read_error)?;
-        read_file(file, MAX_FILE_BYTES).map(Some)
-    }
 
     fn open_scoped_file(
         directory: &File,

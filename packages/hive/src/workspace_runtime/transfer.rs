@@ -224,6 +224,7 @@ impl Locked {
     }
 
     fn check(&self, id: &str) -> Result<(), HiveError> {
+        crate::local_path::check_layout()?;
         require_current_directory(&self.state)?;
         if !same_file(&self.held, &regular(&self.state, "lock")?)?
             || Record::load(Some(&self.state), id)?.as_ref() != Some(&self.record)

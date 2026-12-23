@@ -930,7 +930,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
             .replace(&first_area, &second_area),
     );
     let state_home = first.root.join("state");
-    let states = [&first_id, &second_id].map(|id| state_home.join("hive/v2/workspaces").join(id));
+    let states = [&first_id, &second_id].map(|id| state_home.join("hive/workspaces").join(id));
     let workspaces = [&first, &second].map(|fixture| fixture.root.join("workspace"));
     let registrations = [
         register_fixture(&first, &workspaces[0], &states[0]),

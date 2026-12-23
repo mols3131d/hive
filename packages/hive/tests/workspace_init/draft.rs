@@ -300,11 +300,7 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
         assert_eq!(replay[0]["result"]["number"], 2);
         (created[0].clone(), create)
     });
-    let state = d
-        .fixture
-        .0
-        .join("state/hive/v2/workspaces")
-        .join(&workspace);
+    let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let intent = lost_ack(&d, &root, text(&created["request_id"]));
     with_running(&d, &root, |_| {
         place_marker(&state, &intent);
@@ -326,11 +322,7 @@ fn draft_links_guard_both_ends_and_recover() {
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
     let cwd = d.repo.clone();
-    let state = d
-        .fixture
-        .0
-        .join("state/hive/v2/workspaces")
-        .join(&workspace);
+    let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let marker = state.join("pending-request.json");
     let scope = format!("issue:{ISSUE}");
     let area_scope = format!("area:{AREA}");
@@ -808,11 +800,7 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
     let cwd = &d.repo;
-    let state = d
-        .fixture
-        .0
-        .join("state/hive/v2/workspaces")
-        .join(&workspace);
+    let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let marker = state.join("pending-request.json");
     d.sql(
         &root,

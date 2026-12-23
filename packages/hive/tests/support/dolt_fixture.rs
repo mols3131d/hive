@@ -178,7 +178,7 @@ pub(crate) fn seed_sql(collation: &str) -> String {
 mod registration {
     use super::*;
     use serde_json::Value;
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     use std::path::Path;
     pub(crate) fn register_fixture(fixture: &Fixture, workspace: &Path, state: &Path) -> Value {
         register_fixture_with_id(fixture, workspace, state, &id(1))
@@ -213,6 +213,12 @@ mod registration {
             .recursive(true)
             .mode(0o700)
             .create(state)
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(state.join("lock"))
             .unwrap();
         let registration = state.join("active-root.json");
         let registered_root = serde_json::json!({

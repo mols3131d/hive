@@ -22,7 +22,7 @@ fn artifact_create_confirms_replays_and_recovers() {
     ));
     let workspace = fixture.root.join("workspace");
     let state_home = fixture.root.join("state");
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     register_fixture(&fixture, &workspace, &state);
     let registration_path = state.join("active-root.json");
     fs::set_permissions(&registration_path, fs::Permissions::from_mode(0o600)).unwrap();

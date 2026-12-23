@@ -389,7 +389,7 @@ impl<'a> DraftStore<'a> {
             crate::local_path::absolute_env("HOME").as_deref(),
             ".local/share",
         )?;
-        let base = ScopedDirectory::open_absolute(data.parent().expect("versioned data root"))?;
+        let base = ScopedDirectory::open_absolute(&data)?;
         crate::local_path::json_path(&base.path)?;
         Ok(Self::Development {
             base,

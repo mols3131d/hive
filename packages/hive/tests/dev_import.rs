@@ -51,7 +51,7 @@ fn failed_import_response_reports_the_published_copy() {
         "snapshot",
     ]));
 
-    let copy = ".local/share/hive-dev/v2/copy";
+    let copy = ".local/share/hive-dev/copy";
     fs::create_dir_all(home.join(copy).parent().unwrap()).unwrap();
     let output = hive(true)
         .args(["dev", "import", "--source", "snapshot", "--target", copy])

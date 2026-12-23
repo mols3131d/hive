@@ -18,7 +18,7 @@ fn bot_register_checks_soul_and_confirms_replays_and_recovers() {
     ));
     let workspace = fixture.root.join("workspace");
     let state_home = fixture.root.join("state");
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     register_fixture(&fixture, &workspace, &state);
     let assets = workspace.join("assets");
     fs::create_dir(&assets).unwrap();
@@ -306,7 +306,7 @@ fn bot_register_checks_soul_and_confirms_replays_and_recovers() {
             Fixture::initialize(&empty_seed_sql(CASE_INSENSITIVE).replace(&workspace_id, &id(92)));
         let copy_root = copy.root.join("workspace");
         let copy_id = id(92);
-        let copy_state = state_home.join("hive/v2/workspaces").join(&copy_id);
+        let copy_state = state_home.join("hive/workspaces").join(&copy_id);
         register_fixture_with_id(&copy, &copy_root, &copy_state, &copy_id);
         let copy_assets = copy_root.join("assets");
         fs::create_dir(&copy_assets).unwrap();

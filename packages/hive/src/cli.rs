@@ -240,7 +240,7 @@ pub(crate) enum DevCommand {
         /// Completed backup create directory.
         #[arg(long)]
         source: PathBuf,
-        /// Fresh workspace under XDG_DATA_HOME/hive-dev/v2.
+        /// Fresh workspace under XDG_DATA_HOME/hive-dev.
         #[arg(long)]
         target: PathBuf,
     },

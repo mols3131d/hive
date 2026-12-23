@@ -343,7 +343,7 @@ fn portable_scope_concurrent_setup_and_override() {
                 device
                     .fixture
                     .0
-                    .join("state/hive/v2/workspaces")
+                    .join("state/hive/workspaces")
                     .join(id)
                     .join("lock"),
             )

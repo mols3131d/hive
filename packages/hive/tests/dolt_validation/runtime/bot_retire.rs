@@ -10,7 +10,7 @@ fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
     let revision = id(4);
     let workspace = fixture.root.join("workspace");
     let state_home = fixture.root.join("state");
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     register_fixture(&fixture, &workspace, &state);
     let assets = workspace.join("assets");
     let soul = assets.join("bots/fixture/SOUL.md");

@@ -160,7 +160,10 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
     let (parent, original) = inspect(&target)?;
     lock_target(&original)?;
     require_entries(&original, &[])?;
-    let check_path = || check_target_path(&target, &parent, &original);
+    let check_path = || {
+        crate::local_path::check_layout()?;
+        check_target_path(&target, &parent, &original)
+    };
     let workspace_id = new_uuid().map_err(|_| {
         HiveError::new(
             ErrorCode::IoError,
@@ -900,7 +903,7 @@ mod tests {
         }
 
         fn state(&self) -> PathBuf {
-            self.root.join("xdg/hive/v2")
+            self.root.join("xdg/hive")
         }
     }
 
@@ -985,7 +988,6 @@ mod tests {
             let workspaces = fixture.state().join("workspaces");
             for path in [
                 fixture.root.join("xdg"),
-                fixture.root.join("xdg/hive"),
                 fixture.state(),
                 workspaces.clone(),
             ] {
@@ -1043,7 +1045,7 @@ mod tests {
             );
             assert!(result.is_err());
             assert_unpublished(&fixture.target);
-            assert!(!fixture.state().exists());
+            assert!(!fixture.state().join("workspaces").exists());
             assert_eq!(fs::read_dir(other).unwrap().count(), 0);
         }
     }
@@ -1066,7 +1068,7 @@ mod tests {
             let error = publish_fixture(
                 &fixture.target,
                 &fixture.payload,
-                Some(&xdg.join("hive/v2")),
+                Some(&xdg.join("hive")),
                 |_| {},
                 |_| Ok(()),
             )
@@ -1435,7 +1437,7 @@ mod tests {
             .parse::<usize>()
             .unwrap();
         let mode = std::env::var("HIVE_TEST_PUBLICATION_MODE").unwrap();
-        let state = root.join("xdg/hive/v2");
+        let state = root.join("xdg/hive");
         let result = publish_fixture(
             &root.join("parent/target"),
             &root.join("payload"),

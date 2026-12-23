@@ -36,7 +36,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
     let fixture = Fixture::initialize(&seed);
     let root = fixture.root.join("workspace");
     let state_home = fixture.root.join("state");
-    let state = state_home.join("hive/v2/workspaces").join(&workspace);
+    let state = state_home.join("hive/workspaces").join(&workspace);
     register_fixture(&fixture, &root, &state);
     let work_root = fixture.root.join("work");
     let settings = work_root.join(".local/hive/hive.yml");

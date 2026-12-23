@@ -75,7 +75,7 @@ impl Trial {
     fn start() -> Self {
         let fixture = Fixture::initialize(&empty_seed_sql(CASE_INSENSITIVE));
         fs::create_dir(fixture.root.join("work")).unwrap();
-        let state = fixture.root.join("state/hive/v2/workspaces").join(id(1));
+        let state = fixture.root.join("state/hive/workspaces").join(id(1));
         register_fixture(&fixture, &fixture.root.join("workspace"), &state);
         let port = TcpListener::bind((HOST, 0))
             .unwrap()

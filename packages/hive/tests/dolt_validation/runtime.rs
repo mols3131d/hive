@@ -428,7 +428,7 @@ fn workspace_runtime_cli_starts_and_stops_registered_workspace() {
         .root
         .join("state ${HOME} $$ \u{7f}\u{85}\u{2028}\u{2029}");
     let workspace_id = id(1);
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     let registered_root = register_fixture(&fixture, &workspace, &state);
     let registration = state.join("active-root.json");
     let bin = fixture.root.join("bin");
@@ -583,7 +583,7 @@ fn workspace_runtime_cli_stops_legacy_launch_and_preserves_its_config() {
     let workspace = fixture.root.join("workspace");
     let state_home = fixture.root.join("state");
     let workspace_id = id(1);
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     register_fixture(&fixture, &workspace, &state);
     // The prior Hive launcher created this stable lock before starting Dolt.
     let lock = state.join("lock");
@@ -883,9 +883,11 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         "version: 2\nworkspace_id: {workspace}\nschema_version: 1\npolicy_revision: {policy_pin}\n"
     )).unwrap();
     let local_state = fixture.root.join("state");
-    let state = local_state.join("hive/v2/workspaces").join(&workspace);
+    let state = local_state.join("hive/workspaces").join(&workspace);
     fs::create_dir_all(state.parent().unwrap()).unwrap();
     fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+    fs::write(state.join("lock"), b"").unwrap();
+    fs::set_permissions(state.join("lock"), fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(
         state.join("active-root.json"),
         serde_json::json!({

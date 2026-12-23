@@ -39,7 +39,6 @@ mod unix {
         pub(crate) output_source: &'static str,
         user: Option<UserSource>,
         binding: Option<bindings::Selected>,
-        binding_user: Option<UserSource>,
     }
 
     impl Selection {
@@ -47,15 +46,13 @@ mod unix {
             self.user
                 .as_ref()
                 .filter(|_| {
-                    self.workspace_source == "user"
-                        || self.workspace_source == "global"
-                        || self.output_source == "user"
+                    self.workspace_source == "global"
                         || self.output_source == "global"
-                        || self.binding.as_ref().is_some_and(|selected| {
-                            selected.binding.workspace.is_none() && self.binding_user.is_none()
-                        })
+                        || self
+                            .binding
+                            .as_ref()
+                            .is_some_and(|selected| selected.binding.workspace.is_none())
                 })
-                .or(self.binding_user.as_ref())
                 .map(|source| source.path.as_path())
         }
     }
@@ -75,7 +72,6 @@ mod unix {
         path: PathBuf,
         workspace: Option<PathBuf>,
         format: Option<Format>,
-        source: &'static str,
     }
 
     #[derive(Deserialize)]
@@ -198,11 +194,6 @@ mod unix {
         });
         if let Some(path) = user_config {
             report["user_config"] = json!(path);
-        }
-        if let Some(source) = &selection.binding_user
-            && selection.user_config() != Some(source.path.as_path())
-        {
-            report["legacy_binding_config"] = json!(json_path(&source.path)?);
         }
         if resolved {
             report["verification"]["scope_membership"] = json!("unverified");
@@ -364,26 +355,14 @@ mod unix {
         if resolved && resource_root.is_none() {
             binding = bindings::select(None, home)?;
         }
-        let needs_user_workspace = binding.is_none() && explicit.is_none();
+        let needs_user_workspace = match &binding {
+            Some(item) => item.binding.workspace.is_none(),
+            None => explicit.is_none(),
+        };
         if needs_user_workspace && !format_from_user_early {
             user = read_user_for_report()?;
         }
-        // A legacy binding that omits its workspace retains the old default.
-        // A new global workspace must not retarget an existing Resource binding.
-        let legacy_default = binding
-            .as_ref()
-            .is_some_and(|item| item.binding.workspace.is_none());
-        let mut binding_user =
-            if legacy_default && user.as_ref().is_none_or(|source| source.source != "user") {
-                read_user_file(&xdg_root("XDG_CONFIG_HOME", home, ".config")?, 2, "user")?
-            } else {
-                None
-            };
-        let workspace_user = binding_user.as_ref().or_else(|| {
-            user.as_ref()
-                .filter(|source| !legacy_default || source.source == "user")
-        });
-        let user_workspace = workspace_user.and_then(|source| {
+        let user_workspace = user.as_ref().and_then(|source| {
             source
                 .workspace
                 .as_deref()
@@ -411,12 +390,7 @@ mod unix {
             let target = resolve_path(path, config_parent(file), home)?;
             let candidate = read_candidate(&target)
                 .map_err(|error| workspace_error("User workspace", error))?;
-            (
-                candidate,
-                workspace_user
-                    .expect("workspace came from user configuration")
-                    .source,
-            )
+            (candidate, "global")
         } else {
             let path = xdg_root("XDG_DATA_HOME", home, ".local/share")?.join(DEFAULT_WORKSPACE);
             let candidate = read_candidate(&path)
@@ -424,9 +398,6 @@ mod unix {
             (candidate, "xdg-default")
         };
 
-        if binding.is_none() {
-            binding_user = None;
-        }
         let output_source = output_source(options, user.as_ref());
         Ok(Selection {
             candidate,
@@ -434,7 +405,6 @@ mod unix {
             output_source,
             user,
             binding,
-            binding_user,
         })
     }
 
@@ -483,7 +453,7 @@ mod unix {
     }
 
     fn config_parent(path: &Path) -> &Path {
-        path.parent().expect("versioned config file has a parent")
+        path.parent().expect("config file has a parent")
     }
 
     pub(crate) fn xdg_root(
@@ -491,23 +461,9 @@ mod unix {
         home: Option<&Path>,
         fallback: &str,
     ) -> Result<PathBuf, HiveError> {
-        versioned_xdg_root(variable, home, fallback)
-            .ok_or_else(|| invalid("The XDG fallback requires an absolute home directory."))
-    }
-
-    fn versioned_xdg_root(variable: &str, home: Option<&Path>, fallback: &str) -> Option<PathBuf> {
         xdg_base(variable, home, fallback)
-            .map(|path| path.join(crate::local_path::namespace()).join("v2"))
-    }
-
-    fn read_user(home: Option<&Path>) -> Result<Option<UserSource>, HiveError> {
-        let base = xdg_base("XDG_CONFIG_HOME", home, ".config")
-            .ok_or_else(|| invalid("The XDG fallback requires an absolute home directory."))?;
-        let global = base.join(crate::local_path::namespace());
-        match read_user_file(&global, 1, "global")? {
-            Some(config) => Ok(Some(config)),
-            None => read_user_file(&global.join("v2"), 2, "user"),
-        }
+            .map(|path| path.join(crate::local_path::namespace()))
+            .ok_or_else(|| invalid("The XDG fallback requires an absolute home directory."))
     }
 
     fn output_source(options: &CommonOptions, user: Option<&UserSource>) -> &'static str {
@@ -515,20 +471,17 @@ mod unix {
             "cli"
         } else {
             user.filter(|source| source.format.is_some())
-                .map_or("default", |source| source.source)
+                .map_or("default", |_| "global")
         }
     }
 
-    fn read_user_file(
-        directory: &Path,
-        version: u32,
-        source: &'static str,
-    ) -> Result<Option<UserSource>, HiveError> {
+    fn read_user(home: Option<&Path>) -> Result<Option<UserSource>, HiveError> {
+        let directory = xdg_root("XDG_CONFIG_HOME", home, ".config")?;
         let path = directory.join(USER_CONFIG);
-        let contents = if source == "global" || crate::local_path::development() {
-            read_global_file(directory, &path)
-        } else {
-            config_file::read_regular(&path)
+        let contents = match ScopedDirectory::open_absolute(&directory) {
+            Ok(root) => root.read(OsStr::new(USER_CONFIG)),
+            Err(error) if matches!(error.code, ErrorCode::NotFound) => return Ok(None),
+            Err(error) => Err(error),
         };
         let Some(bytes) = contents.map_err(|error| {
             HiveError::new(
@@ -540,7 +493,7 @@ mod unix {
             return Ok(None);
         };
         let fields: UserFields = parse_strict_yaml(&bytes, "User configuration")?;
-        require_version(&fields.version, version, "User configuration version")?;
+        require_version(&fields.version, 1, "User configuration version")?;
         let workspace = fields.workspace.map(PathBuf::from);
         if let Some(path) = &workspace {
             validate_path(path)?;
@@ -549,22 +502,7 @@ mod unix {
             path,
             workspace,
             format: config_file::output_format(fields.output)?,
-            source,
         }))
-    }
-
-    fn read_global_file(directory: &Path, path: &Path) -> Result<Option<Vec<u8>>, HiveError> {
-        // Establish absence at the full pathname before applying the new file's
-        // stricter traversal rules. Legacy files can still use XDG aliases
-        // when there is no new file, and a present new file uses scoped reads.
-        match std::fs::symlink_metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err(HiveError::new(
-                ErrorCode::IoError,
-                "Could not inspect the global configuration path.",
-            )),
-            Ok(_) => ScopedDirectory::open_absolute(directory)?.read(OsStr::new(USER_CONFIG)),
-        }
     }
 
     fn refuse_init_stage(path: &Path) -> Result<(), HiveError> {

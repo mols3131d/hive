@@ -372,7 +372,7 @@ fn doctor_uses_status_for_initialized_inspection_and_requires_explicit_selection
     );
     assert_eq!(wrong_identity["error"]["code"], "AUTHORITY_UNVERIFIED");
     assert!(!state.exists());
-    let private_state = state.join("hive/v2/workspaces/01900000-0000-7000-8000-000000000001");
+    let private_state = state.join("hive/workspaces/01900000-0000-7000-8000-000000000001");
     fs::create_dir_all(&private_state).unwrap();
     fs::set_permissions(&private_state, fs::Permissions::from_mode(0o755)).unwrap();
     let insecure = response(
@@ -386,7 +386,7 @@ fn doctor_uses_status_for_initialized_inspection_and_requires_explicit_selection
         })
     );
     fs::set_permissions(&private_state, fs::Permissions::from_mode(0o700)).unwrap();
-    let user_path = config.join("hive/v2/config.yml");
+    let user_path = config.join("hive/config.yml");
     fs::create_dir_all(user_path.parent().unwrap()).unwrap();
     let configured_doctor = || {
         let mut command = fixture.hive();
@@ -404,10 +404,10 @@ fn doctor_uses_status_for_initialized_inspection_and_requires_explicit_selection
         serde_json::from_str(text.strip_prefix("workspace doctor\n").unwrap()).unwrap();
     assert_eq!(report["sources"]["output_format"], "default");
     assert!(report.get("user_config").is_none());
-    let user_config = "version: 2\noutput: {format: json}\n";
+    let user_config = "version: 1\noutput: {format: json}\n";
     fs::write(&user_path, user_config).unwrap();
     let from_user = response(configured_doctor().output().unwrap(), 0);
-    assert_eq!(from_user["data"]["sources"]["output_format"], "user");
+    assert_eq!(from_user["data"]["sources"]["output_format"], "global");
     assert_eq!(
         from_user["data"]["user_config"],
         user_path.to_str().unwrap()
@@ -803,9 +803,9 @@ fn registration_refuses_copied_descriptors_and_state_inside_the_target() {
     assert_eq!(error["error"]["code"], "AUTHORITY_UNVERIFIED");
     assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
 
-    // The versioned XDG directory can be an ancestor of the target while
+    // The Hive state directory can be an ancestor of the target while
     // the record and UUID lock would still be published inside the target.
-    let workspaces = fixture.0.join("state/hive/v2/workspaces");
+    let workspaces = fixture.0.join("state/hive/workspaces");
     fs::create_dir_all(&workspaces).unwrap();
     let error = response(
         fixture
@@ -1425,7 +1425,7 @@ Two lines.
         }));
     };
     let state = xdg
-        .join("hive/v2/workspaces")
+        .join("hive/workspaces")
         .join(initial["workspace_id"].as_str().unwrap());
     // Reproduce the files Dolt 2.7.6 leaves after Hive stops its server.
     // The credentials directory from that launch is already absent.
@@ -1693,7 +1693,7 @@ Two lines.
     assert_eq!(repo_state["backups"], serde_json::json!({}));
     substitute_legacy_bundle();
     // Backup restore continues to accept an explicitly selected XDG default.
-    let legacy_target = "restore-data/hive/v2/userdata";
+    let legacy_target = "restore-data/hive/userdata";
     let legacy_root = fixture.0.join(legacy_target);
     fs::create_dir_all(legacy_root.parent().unwrap()).unwrap();
     let legacy = response(run_restore(&backup, legacy_target), 0);
@@ -1708,7 +1708,7 @@ Two lines.
     let stale_target = fixture.0.join("stale-active-root");
     let stale_state = fixture
         .0
-        .join("unused-restore-state/hive/v2/workspaces")
+        .join("unused-restore-state/hive/workspaces")
         .join(manifest["workspace_id"].as_str().unwrap());
     fs::create_dir_all(&stale_state).unwrap();
     let registration = serde_json::to_vec(&serde_json::json!({
@@ -1927,7 +1927,7 @@ fn issue_create_refuses_paired_inactive_restore_and_succeeds_at_registered_root(
         0,
     );
     let workspace = initialized["data"]["workspace_id"].as_str().unwrap();
-    let state = xdg.join("hive/v2/workspaces").join(workspace);
+    let state = xdg.join("hive/workspaces").join(workspace);
     let active_root = state.join("active-root.json");
     let registration = fs::read(&active_root).unwrap();
     let marker = state.join("pending-request.json");

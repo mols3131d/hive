@@ -195,12 +195,12 @@ fn error(output: Output, exit: i32, code: &str) {
 fn descriptor_show_keeps_targets_read_only() {
     let fixture = Sandbox::new();
 
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     let default = fixture.0.join("user-default");
     let explicit = fixture.0.join("explicit");
     write(
         &user,
-        "version: 2\nworkspace: ../../../user-default\noutput: {format: json}\n",
+        "version: 1\nworkspace: ../../user-default\noutput: {format: json}\n",
     );
     write(&default.join("hive-workspace.yml"), DESCRIPTOR);
     write(&explicit.join("hive-workspace.yml"), DESCRIPTOR);
@@ -235,7 +235,7 @@ fn descriptor_show_keeps_targets_read_only() {
     assert_eq!(selected["data"]["user_config"], user.to_str().unwrap());
     assert_eq!(
         selected["data"]["sources"],
-        serde_json::json!({"workspace": "user", "output_format": "user"})
+        serde_json::json!({"workspace": "global", "output_format": "global"})
     );
 
     let selected = json(
@@ -263,7 +263,7 @@ fn descriptor_show_keeps_targets_read_only() {
     assert_eq!(selected["data"]["storage_schema_version"], 1);
     assert_eq!(
         selected["data"]["sources"],
-        serde_json::json!({"workspace": "cli", "output_format": "user"})
+        serde_json::json!({"workspace": "cli", "output_format": "global"})
     );
     assert_eq!(
         selected["data"]["verification"],
@@ -310,18 +310,18 @@ fn descriptor_show_keeps_targets_read_only() {
 #[test]
 fn uses_absolute_xdg_or_home_only_when_needed() {
     let fixture = Sandbox::new();
-    let home_default = fixture.0.join("home/.local/share/hive/v2/userdata");
+    let home_default = fixture.0.join("home/.local/share/hive/userdata");
     let xdg = fixture.0.join("xdg");
-    let data_default = xdg.join("hive/v2/userdata");
+    let data_default = xdg.join("hive/userdata");
     write(&home_default.join("hive-workspace.yml"), DESCRIPTOR);
     write(&data_default.join("hive-workspace.yml"), DESCRIPTOR);
     write(
-        &fixture.0.join("invocation/relative/hive/v2/config.yml"),
+        &fixture.0.join("invocation/relative/hive/config.yml"),
         "bad: [",
     );
     write(
-        &fixture.0.join("home/.config/hive/v2/config.yml"),
-        "version: 2\n",
+        &fixture.0.join("home/.config/hive/config.yml"),
+        "version: 1\n",
     );
     let before = snapshot(&fixture.0);
     for value in [None, Some(""), Some("relative")] {
@@ -370,14 +370,11 @@ fn uses_absolute_xdg_or_home_only_when_needed() {
         }
     }
     json(
-        show_workspace(
-            &fixture,
-            &["--json", "--workspace", "../xdg/hive/v2/userdata"],
-        )
-        .env_remove("HOME")
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap(),
+        show_workspace(&fixture, &["--json", "--workspace", "../xdg/hive/userdata"])
+            .env_remove("HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap(),
         0,
     );
     error(
@@ -391,7 +388,7 @@ fn uses_absolute_xdg_or_home_only_when_needed() {
     json(
         show_workspace(
             &fixture,
-            &["--json", "--workspace", "~/.local/share/hive/v2/userdata"],
+            &["--json", "--workspace", "~/.local/share/hive/userdata"],
         )
         .output()
         .unwrap(),
@@ -461,7 +458,7 @@ fn rejects_unsafe_config_descriptor_and_workspace_paths() {
         );
     }
 
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     fs::create_dir_all(user.parent().unwrap()).unwrap();
     symlink(&outside, &user).unwrap();
     error(
@@ -488,26 +485,26 @@ fn rejects_unsafe_config_descriptor_and_workspace_paths() {
 #[test]
 fn reports_strict_schema_errors_without_disclosing_inputs() {
     let fixture = Sandbox::new();
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     for input in [
         "workspace: synthetic-private",
-        "version: '2'",
-        "version: 2.0",
-        "version: 2\nworkspace: null",
-        "version: 2\nworkspace: https://user:synthetic-private@example.invalid",
-        "version: 2\nworkspace: ''",
-        "version: 2\nworkspace: 123",
-        "version: 2\noutput: null",
-        "version: 2\noutput: {format: null}",
-        "version: 2\noutput: {format: synthetic-private}",
-        "version: 2\noutput: {synthetic-private: json}",
-        "version: 2\nworkspace: &synthetic-private path",
-        "version: 2\nworkspace: *synthetic-private",
-        "version: 2\nworkspace: !synthetic-private path",
-        "version: 2\nworkspace: !!str synthetic-private",
-        "version: 2\nversion: 2",
-        "version: 2\n<<: {workspace: synthetic-private}",
-        "version: 2\n---\nworkspace: synthetic-private",
+        "version: '1'",
+        "version: 1.0",
+        "version: 1\nworkspace: null",
+        "version: 1\nworkspace: https://user:synthetic-private@example.invalid",
+        "version: 1\nworkspace: ''",
+        "version: 1\nworkspace: 123",
+        "version: 1\noutput: null",
+        "version: 1\noutput: {format: null}",
+        "version: 1\noutput: {format: synthetic-private}",
+        "version: 1\noutput: {synthetic-private: json}",
+        "version: 1\nworkspace: &synthetic-private path",
+        "version: 1\nworkspace: *synthetic-private",
+        "version: 1\nworkspace: !synthetic-private path",
+        "version: 1\nworkspace: !!str synthetic-private",
+        "version: 1\nversion: 1",
+        "version: 1\n<<: {workspace: synthetic-private}",
+        "version: 1\n---\nworkspace: synthetic-private",
     ] {
         write(&user, input);
         error(
@@ -516,12 +513,14 @@ fn reports_strict_schema_errors_without_disclosing_inputs() {
             "INVALID_CONFIG",
         );
     }
-    write(&user, "version: -1");
-    error(
-        show_workspace(&fixture, &["--json"]).output().unwrap(),
-        4,
-        "SCHEMA_INCOMPATIBLE",
-    );
+    for incompatible in ["version: -1", "version: 2"] {
+        write(&user, incompatible);
+        error(
+            show_workspace(&fixture, &["--json"]).output().unwrap(),
+            4,
+            "SCHEMA_INCOMPATIBLE",
+        );
+    }
 
     let marker = fixture.0.join("candidate/hive-workspace.yml");
     for (input, exit, code) in [
@@ -586,11 +585,11 @@ fn reports_strict_schema_errors_without_disclosing_inputs() {
 #[test]
 fn rejects_tagged_field_names_and_accepts_quoted_tag_like_values() {
     let fixture = Sandbox::new();
-    let candidate = fixture.0.join("xdg/hive/v2/!!str candidate");
+    let candidate = fixture.0.join("xdg/hive/!!str candidate");
     let marker = candidate.join("hive-workspace.yml");
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     write(&marker, DESCRIPTOR);
-    let config = "version: 2\nworkspace: '!!str candidate'\noutput: {format: json}\n";
+    let config = "version: 1\nworkspace: '!!str candidate'\noutput: {format: json}\n";
     write(&user, config);
     let report = json(show_workspace(&fixture, &[]).output().unwrap(), 0);
     assert_eq!(
@@ -727,28 +726,28 @@ fn resolved_selects_canonical_roots_and_reports_sources_offline() {
         &fixture.0.join("invocation/notes/bindings.yml"),
         "synthetic-project-input: [",
     );
-    for workspace in ["parent", "child", "user", "xdg/hive/v2/userdata"] {
+    for workspace in ["parent", "child", "user", "xdg/hive/userdata"] {
         write(
             &fixture.0.join(workspace).join("hive-workspace.yml"),
             DESCRIPTOR,
         );
     }
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     let bindings = user.with_file_name("bindings.yml");
     write(
         &user,
-        "version: 2\nworkspace: ../../../user\noutput: {format: json}\n",
+        "version: 1\nworkspace: ../../user\noutput: {format: json}\n",
     );
     let mut yaml = String::from("version: 2\nbindings:\n");
-    yaml.push_str(&binding_yaml("../../../invocation", "../../../parent"));
+    yaml.push_str(&binding_yaml("../../invocation", "../../parent"));
     yaml.push_str(&binding_yaml(
-        "../../../invocation/notes/./deep/..",
-        "../../../child",
+        "../../invocation/notes/./deep/..",
+        "../../child",
     ));
     yaml.push_str(&format!(
         "    area_id: {AREA}\n    project_id: {PROJECT_V2}\n"
     ));
-    yaml.push_str(&binding_yaml("../../../external", "../../../child"));
+    yaml.push_str(&binding_yaml("../../external", "../../child"));
     write(&bindings, yaml);
     let before = snapshot(&fixture.0);
     let inspect = |cwd: &Path, extra: &[&str]| {
@@ -782,7 +781,7 @@ fn resolved_selects_canonical_roots_and_reports_sources_offline() {
         report["sources"],
         serde_json::json!({
             "workspace": "binding", "area": "binding", "project": "binding",
-            "resource": "binding", "output_format": "user",
+            "resource": "binding", "output_format": "global",
         })
     );
     assert_eq!(
@@ -808,7 +807,7 @@ fn resolved_selects_canonical_roots_and_reports_sources_offline() {
         inspect(&external.join("src"), &[])["sources"]["workspace"],
         "binding"
     );
-    assert_eq!(inspect(&fixture.0, &[])["sources"]["workspace"], "user");
+    assert_eq!(inspect(&fixture.0, &[])["sources"]["workspace"], "global");
 
     let report = inspect(
         &deep,
@@ -863,7 +862,7 @@ fn resolved_selects_canonical_roots_and_reports_sources_offline() {
     let report = inspect(&deep, &["--json", "--workspace", "../../../user"]);
     assert!(report.get("binding").is_none());
 
-    write(&user, "version: 2\n");
+    write(&user, "version: 1\n");
     assert_eq!(
         inspect(&fixture.0, &["--json"])["sources"]["workspace"],
         "xdg-default"
@@ -880,27 +879,26 @@ fn resolved_selects_canonical_roots_and_reports_sources_offline() {
 #[test]
 fn binding_without_workspace_uses_only_the_user_default() {
     let fixture = Sandbox::new();
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
     write(
-        &fixture.0.join("xdg/hive/v2/userdata/hive-workspace.yml"),
+        &fixture.0.join("xdg/hive/userdata/hive-workspace.yml"),
         DESCRIPTOR,
     );
     write(
         &user.with_file_name("bindings.yml"),
-        format!(
-            "version: 2\nbindings:\n  - path: ../../../invocation\n    resource_id: {RESOURCE}\n"
-        ),
+        format!("version: 2\nbindings:\n  - path: ../../invocation\n    resource_id: {RESOURCE}\n"),
     );
-    write(&user, "version: 2\nworkspace: ../../../workspace\n");
+    write(&user, "version: 1\nworkspace: ../../workspace\n");
     let report = json(fixture.run(RESOLVED), 0);
     assert_eq!(report["data"]["sources"]["workspace"], "binding");
     assert_eq!(report["data"]["user_config"], user.to_str().unwrap());
+    assert!(report["data"].get("legacy_binding_config").is_none());
     assert_eq!(
         report["data"]["workspace_root"],
         fixture.0.join("workspace").to_str().unwrap()
     );
-    write(&user, "version: 2\n");
+    write(&user, "version: 1\n");
     let output = fixture
         .hive(&fixture.0.join("invocation"), RESOLVED)
         .env("XDG_DATA_HOME", fixture.0.join("xdg"))
@@ -913,16 +911,16 @@ fn binding_without_workspace_uses_only_the_user_default() {
 fn bindings_use_only_an_absolute_xdg_config_home_or_the_home_fallback() {
     let fixture = Sandbox::new();
     write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
-    let home_bindings = fixture.0.join("home/.config/hive/v2/bindings.yml");
+    let home_bindings = fixture.0.join("home/.config/hive/bindings.yml");
     write(
         &home_bindings,
         format!(
             "version: 2\nbindings:\n{}",
-            binding_yaml("../../../../invocation", "../../../../workspace")
+            binding_yaml("../../../invocation", "../../../workspace")
         ),
     );
     write(
-        &fixture.0.join("invocation/relative/hive/v2/bindings.yml"),
+        &fixture.0.join("invocation/relative/hive/bindings.yml"),
         "synthetic-private: [",
     );
     let before = snapshot(&fixture.0);
@@ -942,21 +940,21 @@ fn bindings_use_only_an_absolute_xdg_config_home_or_the_home_fallback() {
 #[test]
 fn bindings_refuse_invalid_selected_inputs_and_unsafe_files() {
     let fixture = Sandbox::new();
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     let bindings = user.with_file_name("bindings.yml");
     let workspace = fixture.0.join("workspace");
     write(&workspace.join("hive-workspace.yml"), DESCRIPTOR);
     write(
         &user,
-        "version: 2\nworkspace: ../../../workspace\noutput: {format: json}\n",
+        "version: 1\nworkspace: ../../workspace\noutput: {format: json}\n",
     );
     write(
         &fixture.0.join("invocation/child/example"),
         "synthetic resource file",
     );
-    let binding = binding_yaml("../../../invocation", "../../../workspace");
+    let binding = binding_yaml("../../invocation", "../../workspace");
     let valid = format!("version: 2\nbindings:\n{binding}");
-    let duplicate = binding_yaml("../../../invocation/child/..", "../../../workspace");
+    let duplicate = binding_yaml("../../invocation/child/..", "../../workspace");
     for (yaml, exit, code) in [
         (format!("{valid}{duplicate}"), 2, "INVALID_CONFIG"),
         (
@@ -991,7 +989,7 @@ fn bindings_refuse_invalid_selected_inputs_and_unsafe_files() {
             "INVALID_CONFIG",
         ),
         (
-            valid.replace("../../../workspace", "../../../absent"),
+            valid.replace("../../workspace", "../../absent"),
             3,
             "NOT_FOUND",
         ),
@@ -1008,7 +1006,7 @@ fn bindings_refuse_invalid_selected_inputs_and_unsafe_files() {
         error(output, exit, code);
     }
 
-    let broken_child = binding_yaml("../../../invocation/child", "../../../absent");
+    let broken_child = binding_yaml("../../invocation/child", "../../absent");
     write(&bindings, format!("{valid}{broken_child}"));
     error(
         fixture.run_in(&fixture.0.join("invocation/child"), RESOLVED),
@@ -1045,10 +1043,10 @@ fn binding_selection_opens_only_the_winning_resource_path() {
     fs::create_dir(&child).unwrap();
     symlink(&child, invocation.join("shortcut")).unwrap();
     write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
-    let yaml = fixture.0.join("xdg/hive/v2/bindings.yml");
-    let entry = |path: &str| binding_yaml(path, "../../../workspace");
-    let parent = entry("../../../invocation");
-    let unrelated = entry("../../../unrelated-missing");
+    let yaml = fixture.0.join("xdg/hive/bindings.yml");
+    let entry = |path: &str| binding_yaml(path, "../../workspace");
+    let parent = entry("../../invocation");
+    let unrelated = entry("../../unrelated-missing");
     write(&yaml, format!("version: 2\nbindings:\n{unrelated}{parent}"));
     for scope in [&[][..], &["--resource", ".."]] {
         let report = json(fixture.run_in(&child, &[RESOLVED, scope].concat()), 0);
@@ -1058,7 +1056,7 @@ fn binding_selection_opens_only_the_winning_resource_path() {
         );
     }
 
-    let duplicate = entry("../../../unrelated-missing/another/..");
+    let duplicate = entry("../../unrelated-missing/another/..");
     write(
         &yaml,
         format!("version: 2\nbindings:\n{parent}{unrelated}{duplicate}"),
@@ -1069,7 +1067,7 @@ fn binding_selection_opens_only_the_winning_resource_path() {
         ("missing", 3, "NOT_FOUND"),
         ("shortcut", 2, "INVALID_CONFIG"),
     ] {
-        let winner = entry(&format!("../../../invocation/{component}/../child"));
+        let winner = entry(&format!("../../invocation/{component}/../child"));
         write(&yaml, format!("version: 2\nbindings:\n{parent}{winner}"));
         for scope in [&[][..], &["--resource", "."]] {
             let output = fixture.run_in(&child, &[RESOLVED, scope].concat());
@@ -1082,7 +1080,7 @@ fn binding_selection_opens_only_the_winning_resource_path() {
 fn explicit_unbound_resource_precedes_malformed_user_config() {
     let fixture = Sandbox::new();
     write(
-        &fixture.0.join("xdg/hive/v2/config.yml"),
+        &fixture.0.join("xdg/hive/config.yml"),
         "synthetic-private: [",
     );
     let message = "The CLI Resource directory has no exact machine-local binding.";
@@ -1100,7 +1098,7 @@ fn explicit_unbound_resource_precedes_malformed_user_config() {
 #[test]
 fn exact_resource_validates_its_workspace_before_output_preferences() {
     let fixture = Sandbox::new();
-    let user = fixture.0.join("xdg/hive/v2/config.yml");
+    let user = fixture.0.join("xdg/hive/config.yml");
     let bindings = user.with_file_name("bindings.yml");
     for name in ["workspace", "foreign"] {
         write(&fixture.0.join(name).join("hive-workspace.yml"), DESCRIPTOR);
@@ -1108,12 +1106,12 @@ fn exact_resource_validates_its_workspace_before_output_preferences() {
     let exact = ["config", "show", "--resource", "."];
     let pair = [&exact[..], &["--workspace", "../workspace"]].concat();
     let header = "version: 2\nbindings:\n";
-    let same_path = binding_yaml("../../../invocation", "../../../workspace");
+    let same_path = binding_yaml("../../invocation", "../../workspace");
     let wrong_id = format!("{same_path}    workspace_id: {OVERRIDE}\n");
     let malformed = "synthetic-private: [";
     for (binding, args, exit, code) in [
         (
-            binding_yaml("../../../invocation", "../../../foreign"),
+            binding_yaml("../../invocation", "../../foreign"),
             pair.as_slice(),
             3,
             "NOT_FOUND",
@@ -1122,7 +1120,7 @@ fn exact_resource_validates_its_workspace_before_output_preferences() {
         (wrong_id, exact.as_slice(), 7, "AUTHORITY_UNVERIFIED"),
     ] {
         write(&bindings, format!("{header}{binding}"));
-        write(&user, "version: 2\n");
+        write(&user, "version: 1\n");
         let baseline = fixture.run(args);
         assert_eq!(baseline.status.code(), Some(exit));
         assert!(baseline.stdout.is_empty());
@@ -1140,21 +1138,21 @@ fn exact_resource_validates_its_workspace_before_output_preferences() {
     write(
         &bindings,
         format!(
-            "{header}  - path: ../../../invocation\n    resource_id: {RESOURCE}\n    workspace_id: {id}\n"
+            "{header}  - path: ../../invocation\n    resource_id: {RESOURCE}\n    workspace_id: {id}\n"
         ),
     );
     let json_pair = [&pair[..], &["--json"]].concat();
     error(fixture.run(&json_pair), 2, "INVALID_CONFIG");
     write(
         &user,
-        "version: 2\nworkspace: ../../../workspace\noutput: {format: json}\n",
+        "version: 1\nworkspace: ../../workspace\noutput: {format: json}\n",
     );
     let report = json(fixture.run(&pair), 0);
     assert_eq!(report["data"]["user_config"], user.to_str().unwrap());
-    assert_eq!(report["data"]["sources"]["output_format"], "user");
+    assert_eq!(report["data"]["sources"]["output_format"], "global");
     write(&bindings, format!("{header}{same_path}"));
     let report = json(fixture.run(&pair), 0);
-    assert_eq!(report["data"]["sources"]["output_format"], "user");
+    assert_eq!(report["data"]["sources"]["output_format"], "global");
 }
 
 #[test]
@@ -1213,10 +1211,10 @@ fn workspace_status_resolves_offline_without_creating_state() {
     let root = fixture.0.join("workspace");
     write(&root.join("hive-workspace.yml"), DESCRIPTOR);
     write(
-        &fixture.0.join("xdg/hive/v2/bindings.yml"),
+        &fixture.0.join("xdg/hive/bindings.yml"),
         format!(
             "version: 2\nbindings:\n{}",
-            binding_yaml("../../../invocation", "../../../workspace")
+            binding_yaml("../../invocation", "../../workspace")
         ),
     );
     let before = snapshot(&fixture.0);
@@ -1285,10 +1283,8 @@ fn workspace_status_explicit_root_does_not_require_a_binding_workspace() {
     let root = fixture.0.join("workspace");
     write(&root.join("hive-workspace.yml"), DESCRIPTOR);
     write(
-        &fixture.0.join("xdg/hive/v2/bindings.yml"),
-        format!(
-            "version: 2\nbindings:\n  - path: ../../../invocation\n    resource_id: {RESOURCE}\n"
-        ),
+        &fixture.0.join("xdg/hive/bindings.yml"),
+        format!("version: 2\nbindings:\n  - path: ../../invocation\n    resource_id: {RESOURCE}\n"),
     );
     let before = snapshot(&fixture.0);
     let explicit = ["--workspace", "../workspace"];
@@ -1333,7 +1329,7 @@ fn workspace_status_checks_registration_and_scopes_state_to_its_uuid() {
     let root = fixture.0.join("workspace");
     write(&root.join("hive-workspace.yml"), DESCRIPTOR);
     write(&fixture.0.join("copy/hive-workspace.yml"), DESCRIPTOR);
-    let workspaces = fixture.0.join("home/.local/state/hive/v2/workspaces");
+    let workspaces = fixture.0.join("home/.local/state/hive/workspaces");
     let active = workspaces.join(STATUS_WORKSPACE_ID);
     let registration = active.join("active-root.json");
     let fields = serde_json::json!({
@@ -1381,9 +1377,11 @@ fn workspace_status_checks_registration_and_scopes_state_to_its_uuid() {
     let report = status_report(command(), &["--workspace", "../workspace"], 2);
     assert_eq!(report["error"]["code"], "INVALID_CONFIG");
 
+    fs::remove_file(&registration).unwrap();
+    write(&registration, fields.to_string());
     let other_state = fixture.0.join("other-state");
-    fs::create_dir_all(other_state.join("hive")).unwrap();
-    symlink(workspaces.parent().unwrap(), other_state.join("hive/v2")).unwrap();
+    fs::create_dir(&other_state).unwrap();
+    symlink(workspaces.parent().unwrap(), other_state.join("hive")).unwrap();
     let mut linked = command();
     linked.env("XDG_STATE_HOME", other_state);
     let report = status_report(linked, &["--workspace", "../workspace"], 2);
@@ -1395,7 +1393,7 @@ fn workspace_status_checks_registration_and_scopes_state_to_its_uuid() {
 fn workspace_commands_reject_state_at_or_below_the_selected_root() {
     let fixture = Sandbox::new();
     let xdg_state = fixture.0.join("state");
-    let workspaces = xdg_state.join("hive/v2/workspaces");
+    let workspaces = xdg_state.join("hive/workspaces");
     let uuid_state = workspaces.join(STATUS_WORKSPACE_ID);
     let unused_dolt = fixture.0.join("unused-dolt");
     fs::create_dir_all(&uuid_state).unwrap();
@@ -1446,7 +1444,7 @@ fn workspace_status_checks_process_start_and_endpoint_independently() {
     let root = fixture.0.join("workspace");
     write(&root.join("hive-workspace.yml"), DESCRIPTOR);
     let state = fixture.0.join("local-state");
-    let active = state.join("hive/v2/workspaces").join(STATUS_WORKSPACE_ID);
+    let active = state.join("hive/workspaces").join(STATUS_WORKSPACE_ID);
     let registration = active.join("active-root.json");
     write(
         &registration,
@@ -1935,7 +1933,7 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
 }
 
 #[test]
-fn global_defaults_replace_v2_as_a_unit_without_retargeting_legacy_bindings() {
+fn legacy_config_blocks_selection_even_with_global_defaults_or_explicit_selectors() {
     let fixture = Sandbox::new();
     let old = fixture.0.join("xdg/hive/v2/config.yml");
     let new = fixture.0.join("xdg/hive/config.yml");
@@ -1946,50 +1944,88 @@ fn global_defaults_replace_v2_as_a_unit_without_retargeting_legacy_bindings() {
         &old,
         "version: 2\nworkspace: ../../../old\noutput:\n  format: json\n",
     );
-    let report = json(fixture.run(SHOW), 0);
-    assert_eq!(report["data"]["sources"]["workspace"], "user");
-
-    write(
-        &new,
-        "version: 1\nworkspace: ../../new\noutput:\n  format: json\n",
-    );
-    let report = json(fixture.run(SHOW), 0);
-    assert_eq!(report["data"]["sources"]["workspace"], "global");
-    assert_eq!(report["data"]["sources"]["output_format"], "global");
-    assert_eq!(
-        report["data"]["workspace_root"],
-        fixture.0.join("new").to_str().unwrap()
-    );
-
     write(
         &old.with_file_name("bindings.yml"),
         format!(
             "version: 2\nbindings:\n  - path: ../../../invocation\n    resource_id: {RESOURCE}\n"
         ),
     );
-    let report = json(fixture.run(RESOLVED), 0);
-    assert_eq!(
-        report["data"]["workspace_root"],
-        fixture.0.join("old").to_str().unwrap()
-    );
-    assert_eq!(report["data"]["sources"]["workspace"], "binding");
 
-    write(&new, "version: 1\noutput:\n  format: json\n");
+    for coexist in [false, true] {
+        if coexist {
+            write(
+                &new,
+                "version: 1\nworkspace: ../../new\noutput:\n  format: json\n",
+            );
+            write(
+                &new.with_file_name("bindings.yml"),
+                format!(
+                    "version: 2\nbindings:\n  - path: ../../invocation\n    resource_id: {RESOURCE}\n"
+                ),
+            );
+        }
+        let before = snapshot(&fixture.0);
+        for selectors in [
+            &[][..],
+            &["--resource", "."],
+            &["--scope", "workspace"],
+            &["--scope", "workspace", "--workspace", "../new"],
+        ] {
+            error(
+                fixture.run(&[RESOLVED, selectors].concat()),
+                2,
+                "INVALID_CONFIG",
+            );
+        }
+        assert_unchanged(&fixture.0, &before);
+    }
+}
+
+#[test]
+fn even_empty_or_dangling_legacy_config_paths_block_selection() {
+    let fixture = Sandbox::new();
+    let old = fixture.0.join("xdg/hive/v2");
+    write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
+    let show = || {
+        show_workspace(&fixture, &["--json", "--workspace", "../workspace"])
+            .output()
+            .unwrap()
+    };
+    json(show(), 0);
+    fs::create_dir_all(&old).unwrap();
+    error(show(), 2, "INVALID_CONFIG");
+    fs::remove_dir(&old).unwrap();
+    symlink("synthetic-private", &old).unwrap();
+    error(show(), 2, "INVALID_CONFIG");
+    assert!(old.is_symlink());
+}
+
+#[test]
+fn explicit_binding_workspace_and_output_do_not_require_global_defaults() {
+    let fixture = Sandbox::new();
+    let global = fixture.0.join("xdg/hive/config.yml");
+    write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
+    write(&global, "version: 1\noutput:\n  format: json\n");
     error(fixture.run(&[SHOW, &["--json"]].concat()), 3, "NOT_FOUND");
-    write(&new, "version: 1\npassword: synthetic-private\n");
+    write(&global, "version: 1\npassword: synthetic-private\n");
     error(
         fixture.run(&[SHOW, &["--json"]].concat()),
         2,
         "INVALID_CONFIG",
     );
 
-    // Both exact and inferred legacy Resource bindings already have the
-    // required workspace through v2. Explicit output has no global dependency.
+    write(
+        &global.with_file_name("bindings.yml"),
+        format!(
+            "version: 2\nbindings:\n{}",
+            binding_yaml("../../invocation", "../../workspace")
+        ),
+    );
     for selectors in [&[][..], &["--resource", "."][..]] {
         let report = json(fixture.run(&[RESOLVED, selectors].concat()), 0);
         assert_eq!(report["data"]["sources"]["workspace"], "binding");
         assert_eq!(report["data"]["sources"]["output_format"], "cli");
-        assert_eq!(report["data"]["user_config"], old.to_str().unwrap());
+        assert!(report["data"].get("user_config").is_none());
     }
     let output = fixture.run(&["config", "show", "--resource", "."]);
     assert_eq!(output.status.code(), Some(2));
@@ -1997,36 +2033,21 @@ fn global_defaults_replace_v2_as_a_unit_without_retargeting_legacy_bindings() {
 }
 
 #[test]
-fn legacy_user_defaults_support_xdg_aliases_while_global_files_use_scoped_paths() {
+fn global_defaults_reject_xdg_directory_aliases() {
     let fixture = Sandbox::new();
     let alias = fixture.0.join("xdg-alias");
     symlink(fixture.0.join("xdg"), &alias).unwrap();
-    write(&fixture.0.join("old/hive-workspace.yml"), DESCRIPTOR);
+    write(&fixture.0.join("workspace/hive-workspace.yml"), DESCRIPTOR);
     write(
-        &alias.join("hive/v2/config.yml"),
-        format!(
-            "version: 2\nworkspace: {}\noutput:\n  format: json\n",
-            fixture.0.join("old").display()
-        ),
+        &fixture.0.join("xdg/hive/config.yml"),
+        "version: 1\nworkspace: ../../workspace\n",
     );
-    let run = || {
-        show_workspace(&fixture, &["--json"])
-            .env("XDG_CONFIG_HOME", &alias)
-            .output()
-            .unwrap()
-    };
-    let report = json(run(), 0);
-    assert_eq!(report["data"]["sources"]["workspace"], "user");
-    assert_eq!(
-        report["data"]["user_config"],
-        alias.join("hive/v2/config.yml").to_str().unwrap()
-    );
-    assert_eq!(
-        report["data"]["workspace_root"],
-        fixture.0.join("old").to_str().unwrap()
-    );
-    write(&alias.join("hive/config.yml"), "version: 1\n");
-    error(run(), 2, "INVALID_CONFIG");
+    json(show_workspace(&fixture, &["--json"]).output().unwrap(), 0);
+    let output = show_workspace(&fixture, &["--json"])
+        .env("XDG_CONFIG_HOME", &alias)
+        .output()
+        .unwrap();
+    error(output, 2, "INVALID_CONFIG");
 }
 
 #[cfg(target_os = "linux")]
@@ -2193,30 +2214,30 @@ fn non_git_children_reuse_the_nearest_selection_without_crossing_worktree_bounda
 }
 
 #[test]
-fn exact_legacy_resource_uses_configured_json_for_missing_workspace_and_success() {
+fn exact_resource_uses_configured_json_for_missing_workspace_and_success() {
     let fixture = Sandbox::new();
-    let legacy = fixture.0.join("xdg/hive/v2/config.yml");
+    let global = fixture.0.join("xdg/hive/config.yml");
     let workspace = fixture.0.join("missing");
     write(
-        &legacy,
-        "version: 2\nworkspace: ../../../missing\noutput:\n  format: json\n",
+        &global,
+        "version: 1\nworkspace: ../../missing\noutput:\n  format: json\n",
     );
     let exact = ["config", "show", "--resource", "."];
-    for target in ["", "    workspace: ../../../missing\n"] {
+    for target in ["", "    workspace: ../../missing\n"] {
         let descriptor = workspace.join("hive-workspace.yml");
         if descriptor.exists() {
             fs::remove_file(&descriptor).unwrap();
         }
         write(
-            &legacy.with_file_name("bindings.yml"),
+            &global.with_file_name("bindings.yml"),
             format!(
-                "version: 2\nbindings:\n  - path: ../../../invocation\n    resource_id: {RESOURCE}\n{target}"
+                "version: 2\nbindings:\n  - path: ../../invocation\n    resource_id: {RESOURCE}\n{target}"
             ),
         );
         error(fixture.run(&exact), 3, "NOT_FOUND");
         write(&descriptor, DESCRIPTOR);
         let report = json(fixture.run(&exact), 0);
-        assert_eq!(report["data"]["sources"]["output_format"], "user");
+        assert_eq!(report["data"]["sources"]["output_format"], "global");
         assert_eq!(
             report["data"]["workspace_root"],
             workspace.to_str().unwrap()
