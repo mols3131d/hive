@@ -165,7 +165,7 @@ fn lost_ack(d: &Device, root: &Path, id: &str) -> Value {
     let result: Value = serde_json::from_str(text(&row["result"])).unwrap();
     let evidence: Value = serde_json::from_str(text(&row["evidence"])).unwrap();
     let mut intent = json!({
-        "kind": row["kind"], "workspace_id": evidence["workspace_id"],
+        "kind": row["kind"], "workspace_id": evidence.get("routine").unwrap_or(&evidence)["workspace_id"],
         "session_id": 4294967294u64, "request_id": id, "base_commit":row["base_commit"],
         "fingerprint":row["fingerprint"], "area_id":AREA,
         "receipt_digest":format!("{:x}", Sha256::digest(payload.to_string()))
@@ -900,3 +900,84 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
 
 #[path = "draft/receipts.rs"]
 mod receipts;
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, local TCP and Linux pidfds"]
+fn routine_drafts_enforce_roles_and_recover_lost_acknowledgment() {
+    let d = Device::new("routine-drafts");
+    let root = d.fixture.dir("workspace");
+    let workspace = seed(&d, &root);
+    let cwd = &d.repo;
+    let (created, request) = with_running(&d, &root, |port| {
+        connect(&d, cwd, &root, &workspace, port);
+        let task = File::open(&d, cwd, &["new", "issue", "--title", "Check totals"]);
+        task.edit(
+            |h| h["acceptance_criteria"] = json!("Totals agree"),
+            "Compare values.",
+        );
+        let scope = format!("issue:{ISSUE}");
+        let report = File::open(
+            &d,
+            cwd,
+            &[
+                "new",
+                "artifact",
+                "--title",
+                "Comparison",
+                "--scope",
+                &scope,
+            ],
+        );
+        report.edit(|_| {}, "Preliminary");
+        let items = [&task.request[..], &report.request[..]];
+        assert_eq!(task.item(&status(&d, cwd, QUEEN))["state"], "add");
+        d.error(
+            cwd,
+            &["draft", "apply", "--actor", ACTOR, "--item", &task.request],
+            2,
+            "INVALID_ARGUMENT",
+        );
+        for failure in apply(&d, cwd, DRONE, &items, 6).as_array().unwrap() {
+            assert_eq!(failure["error"]["code"], "UNAUTHORIZED");
+        }
+        let applied = apply(&d, cwd, OVERLORD, &items, 0);
+        assert_eq!(applied[0]["result"]["number"], 2);
+        assert_eq!(applied[1]["outcome"], "confirmed");
+        let id = text(&applied[1]["result"]["artifact_id"]);
+        let edit = File::open(&d, cwd, &["edit", "artifact", id, "--scope", &scope]);
+        edit.edit(|_| {}, "Verified totals");
+        assert_eq!(
+            apply(&d, cwd, DRONE, &[&edit.request], 0)[0]["outcome"],
+            "confirmed"
+        );
+        let read = d.hive(
+            cwd,
+            &["--agent", "artifact", "show", id, "--scope", &scope],
+            0,
+        );
+        assert_eq!(read["data"]["artifact"]["body"], "Verified totals");
+        assert_eq!(
+            apply(&d, cwd, QUEEN, &[&task.request], 7)[0]["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
+        );
+        // The marker represents a lost response to the last commit. No
+        // subsequent request can be published until it is reconciled.
+        let final_task = File::open(&d, cwd, &["new", "issue", "--title", "Write report"]);
+        final_task.edit(|_| {}, "Document verified totals.");
+        let final_result = apply(&d, cwd, OVERLORD, &[&final_task.request], 0);
+        (final_result[0].clone(), final_task.request)
+    });
+    let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
+    let intent = lost_ack(&d, &root, &request);
+    with_running(&d, &root, |_| {
+        place_marker(&state, &intent);
+        let retry = apply(&d, cwd, OVERLORD, &[&request], 0);
+        assert_eq!(retry[0]["outcome"], "replayed");
+        assert_eq!(retry[0]["confirmed_commit"], created["confirmed_commit"]);
+        assert!(!state.join("pending-request.json").exists());
+    });
+    assert_eq!(
+        d.sql(&root, "SELECT COUNT(*) AS total FROM operation_receipts")["rows"][0]["total"],
+        4
+    );
+}

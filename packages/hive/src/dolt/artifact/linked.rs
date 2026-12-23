@@ -18,8 +18,8 @@ use crate::dolt::{
     records::is_artifact_kind,
     scope::require_active_area,
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, WriteIdentity, digest, invalid,
-        new_uuid_v7, valid_revision, valid_title,
+        self, Kind, Mutation, Proof, StagedMutation, WriteIdentity, digest, invalid, new_uuid_v7,
+        valid_revision, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError};
@@ -228,6 +228,54 @@ impl Evidence {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct LinkScope {
+    link: Link,
+}
+
+type LinkProof = Proof<Evidence, LinkScope>;
+
+impl LinkProof {
+    fn link(&self) -> &Link {
+        match self {
+            Self::Reviewed(evidence) => &evidence.link,
+            Self::Routine { scope, .. } => &scope.link,
+        }
+    }
+
+    fn verify(
+        &self,
+        operation: Operation,
+        workspace: &str,
+        request: &str,
+        actor: &str,
+        fingerprint: &str,
+        now: OffsetDateTime,
+    ) -> Result<(), HiveError> {
+        match self {
+            Self::Reviewed(evidence) if evidence.operation == operation => {
+                evidence.verify(workspace, request, actor, fingerprint, now)
+            }
+            // Derive the operation from the endpoints before checking role permissions.
+            // A body edit never carries an Issue revision or inserts a new Issue link.
+            Self::Routine { routine, scope }
+                if scope.link.operation().ok() == Some(operation)
+                    && routine.verifies(
+                        Kind::Linked(operation),
+                        workspace,
+                        actor,
+                        request,
+                        fingerprint,
+                    ) =>
+            {
+                Ok(())
+            }
+            _ => Err(workflow::unverified()),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ResultRow {
     version: u8,
     artifact_id: String,
@@ -284,8 +332,8 @@ impl Input<'_> {
                 Operation::UpdateForIssue => "Replace the Issue-linked Artifact body and advance only the Artifact revision.",
             },
         }
-        .run(workspace, target, review, |fingerprint, decision| {
-            let save = Save { input: self, workspace: id, operation, fingerprint, decision };
+        .run_routine(workspace, target, review, |fingerprint, proof| {
+            let save = Save { input: self, workspace: id, operation, fingerprint, proof };
             writes::execute(workspace, target, &save)
         })
     }
@@ -296,7 +344,7 @@ struct Save<'a> {
     workspace: &'a str,
     operation: Operation,
     fingerprint: String,
-    decision: Decision<Evidence>,
+    proof: LinkProof,
 }
 
 fn stale() -> HiveError {
@@ -317,15 +365,20 @@ impl Mutation for Save<'_> {
             record_id: self.input.link.artifact_id.as_deref(),
             actor: self.input.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.proof.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.proof.routine()
+    }
+
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision != "allow" || self.decision.evidence.link != self.input.link {
+        if self.proof.link() != &self.input.link {
             return Err(workflow::unverified());
         }
-        self.decision.evidence.verify(
+        self.proof.verify(
+            self.operation,
             self.workspace,
             self.input.request,
             self.input.actor,
@@ -335,7 +388,7 @@ impl Mutation for Save<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::Linked(self.operation))
+        writes::encode(&self.proof, Kind::Linked(self.operation))
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -456,5 +509,62 @@ impl Link {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::AgentRole;
+
+    #[test]
+    fn drone_can_edit_an_issue_linked_body_but_cannot_add_the_link() {
+        let workspace = "01900000-0000-7000-8000-000000000001";
+        let request = "01900000-0000-7000-8000-000000000002";
+        let actor = "fixture-actor";
+        let fingerprint = digest(b"request");
+        let check = |role, operation, target| {
+            let proof = LinkProof::Routine {
+                routine: writes::Routine::new(
+                    role,
+                    Kind::Linked(operation),
+                    workspace,
+                    actor,
+                    request,
+                    &fingerprint,
+                ),
+                scope: LinkScope {
+                    link: Link {
+                        area_id: "01900000-0000-7000-8000-000000000003".into(),
+                        issue_id: Some("01900000-0000-7000-8000-000000000004".into()),
+                        artifact_id: Some("01900000-0000-7000-8000-000000000005".into()),
+                        expected_artifact_revision: Some("artifact-r1".into()),
+                        expected_target_revision: target,
+                    },
+                },
+            };
+            let encoded = writes::encode(&proof, Kind::Linked(operation)).unwrap();
+            let decoded: LinkProof = serde_json::from_str(&encoded).unwrap();
+            decoded.verify(
+                operation,
+                workspace,
+                request,
+                actor,
+                &fingerprint,
+                OffsetDateTime::UNIX_EPOCH,
+            )
+        };
+        let revision = Some(String::from("issue-r1"));
+        assert!(check(AgentRole::Drone, Operation::UpdateForIssue, None).is_ok());
+        assert!(
+            check(
+                AgentRole::Drone,
+                Operation::UpdateForIssue,
+                revision.clone()
+            )
+            .is_err()
+        );
+        assert!(check(AgentRole::Drone, Operation::LinkIssue, revision.clone()).is_err());
+        assert!(check(AgentRole::Overlord, Operation::LinkIssue, revision).is_ok());
     }
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{AreaCreateArgs, CommonOptions, is_slug};
+use crate::cli::{AgentRole, AreaCreateArgs, CommonOptions, is_slug};
 use crate::dolt::{
     DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
     read_error,
@@ -45,11 +45,12 @@ struct CreateEvidence {
     withdrawn: bool,
 }
 
-const DIRECT_AUTHORIZATION: &str = "routine:operator";
-
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct DirectCreate {
+    // Original operator receipts predate role attribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<AgentRole>,
     version: u8,
     operation: String,
     workspace_id: String,
@@ -71,7 +72,9 @@ impl CreateProof {
     fn authorization_ref(&self) -> &str {
         match self {
             Self::Reviewed(evidence) => &evidence.authorization_ref,
-            Self::Direct(_) => DIRECT_AUTHORIZATION,
+            Self::Direct(proof) => proof
+                .role
+                .map_or("routine:operator", AgentRole::authorization_ref),
         }
     }
 
@@ -93,7 +96,8 @@ impl CreateProof {
             Self::Reviewed(evidence) => scope.verifies(evidence, request, fingerprint, now),
             Self::Direct(evidence) => {
                 let (parent, revision) = scope.parent.unzip();
-                evidence.version == 2
+                matches!(evidence.role, None | Some(AgentRole::Queen))
+                    && evidence.version == 2
                     && evidence.operation == KIND
                     && evidence.workspace_id == scope.workspace
                     && evidence.actor_ref == scope.actor
@@ -230,6 +234,7 @@ pub(in crate::dolt) fn write_resolved(
     let fingerprint = scope.fingerprint(&args.slug, &args.name);
     if args.direct {
         let proof = CreateProof::Direct(DirectCreate {
+            role: args.review.routine_role(),
             version: 2,
             operation: KIND.to_owned(),
             workspace_id: scope.workspace.to_owned(),

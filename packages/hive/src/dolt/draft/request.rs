@@ -19,6 +19,11 @@ use super::{
     files::{Draft, Relation},
 };
 
+pub(super) enum Mode<'a> {
+    Preview,
+    Apply(Option<&'a Path>),
+}
+
 impl Draft {
     pub(super) fn authorize(&self, role: Option<AgentRole>) -> Result<(), HiveError> {
         if self.writes_issue() && role.is_some_and(|role| !role.issue_write()) {
@@ -35,7 +40,7 @@ impl Draft {
         ctx: &Context<'_>,
         actor: &str,
         path: &str,
-        evidence: Option<&Path>,
+        mode: Mode<'_>,
     ) -> Result<DoltSuccess, HiveError> {
         self.validate(ctx.workspace.workspace_id(), ctx.area)?;
         self.authorize(ctx.role)?;
@@ -45,8 +50,12 @@ impl Draft {
         }
         let h = &self.header;
         let review = Box::new(WriteReview {
-            draft_preview: evidence.is_none(),
-            evidence_file: evidence.map(Path::to_owned),
+            role: ctx.role,
+            draft_preview: matches!(mode, Mode::Preview),
+            evidence_file: match mode {
+                Mode::Apply(Some(path)) => Some(path.to_owned()),
+                _ => None,
+            },
             ..Default::default()
         });
         let area = ctx.area;

@@ -12,7 +12,7 @@ use crate::dolt::{
     records::is_issue_type,
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
+        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_title,
     },
 };
@@ -87,6 +87,41 @@ struct CreateEvidence {
     withdrawn: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreateScope {
+    area_id: String,
+}
+
+type CreateProof = Proof<CreateEvidence, CreateScope>;
+
+impl CreateProof {
+    fn area(&self) -> &str {
+        match self {
+            Self::Reviewed(e) => &e.area_id,
+            Self::Routine { scope, .. } => &scope.area_id,
+        }
+    }
+
+    fn verifies(
+        &self,
+        workspace: &str,
+        request: &str,
+        fingerprint: &str,
+        actor: &str,
+        area: &str,
+        now: OffsetDateTime,
+    ) -> bool {
+        match self {
+            Self::Reviewed(e) => e.verifies(workspace, request, fingerprint, actor, area, now),
+            Self::Routine { routine, scope } => {
+                scope.area_id == area
+                    && routine.verifies(Kind::Create, workspace, actor, request, fingerprint)
+            }
+        }
+    }
+}
+
 impl CreateEvidence {
     fn verifies(
         &self,
@@ -127,7 +162,7 @@ struct Create<'a> {
     body: Option<String>,
     acceptance: Option<String>,
     fingerprint: String,
-    decision: Decision<CreateEvidence>,
+    decision: CreateProof,
 }
 
 pub(super) fn write(
@@ -230,7 +265,7 @@ pub(in crate::dolt) fn write_content(
         content,
         effect: "Allocate one Issue number and create a backlog Issue in the selected Area.",
     }
-    .run(workspace, target, &args.review, |fingerprint, decision| {
+    .run_routine(workspace, target, &args.review, |fingerprint, decision| {
         let create = Create {
             args,
             area,
@@ -274,6 +309,10 @@ fn fingerprint(
 impl Mutation for Create<'_> {
     type Guard = u64;
 
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.decision.routine()
+    }
+
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
             kind: Kind::Create,
@@ -282,22 +321,20 @@ impl Mutation for Create<'_> {
             record_id: None,
             actor: &self.args.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
         let args = self.args;
-        if self.decision.decision == "allow"
-            && self.decision.evidence.verifies(
-                self.workspace,
-                &args.request_id,
-                &self.fingerprint,
-                &args.actor,
-                self.area,
-                now,
-            )
-        {
+        if self.decision.verifies(
+            self.workspace,
+            &args.request_id,
+            &self.fingerprint,
+            &args.actor,
+            self.area,
+            now,
+        ) {
             Ok(())
         } else {
             Err(workflow::unverified())
@@ -305,7 +342,7 @@ impl Mutation for Create<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::Create)
+        writes::encode(&self.decision, Kind::Create)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -433,12 +470,12 @@ pub(in crate::dolt) fn check_scope(
         return Err(workflow::unverified());
     }
     let result = receipt.decode_result::<CreateResult>();
-    let evidence = receipt.decode_evidence::<CreateEvidence>();
+    let evidence = receipt.decode_evidence::<CreateProof>();
     // Either readable payload can establish a scope denial independently.
     if result
         .as_ref()
         .is_ok_and(|r| r.area_id != area || issue.is_some_and(|id| id != r.issue_id))
-        || evidence.as_ref().is_ok_and(|e| e.area_id != area)
+        || evidence.as_ref().is_ok_and(|e| e.area() != area)
     {
         return Err(workflow::unverified());
     }
@@ -447,7 +484,7 @@ pub(in crate::dolt) fn check_scope(
         || !is_uuid_v7(&result.issue_id)
         || !is_uuid_v7(&result.issue_revision)
         || result.number == 0
-        || evidence.authorization_ref != receipt.authorization_ref
+        || evidence.authorization_ref(|e| &e.authorization_ref) != receipt.authorization_ref
         || !workflow::parse_time(&receipt.created_at).is_some_and(|created| {
             evidence.verifies(
                 &snapshot.workspace_id,

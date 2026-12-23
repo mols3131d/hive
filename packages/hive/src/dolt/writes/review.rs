@@ -49,6 +49,30 @@ struct Evidence<'a> {
 }
 
 impl Request<'_> {
+    pub(in crate::dolt) fn run_routine<E: DeserializeOwned, S: DeserializeOwned>(
+        self,
+        workspace: &Candidate,
+        target: RuntimeTarget<'_>,
+        input: &WriteReview,
+        execute: impl FnOnce(String, super::Proof<E, S>) -> Result<DoltSuccess, HiveError>,
+    ) -> Result<DoltSuccess, HiveError> {
+        if let Some(role) = input.routine_role() {
+            let routine = super::Routine::new(
+                role,
+                self.kind,
+                workspace.workspace_id(),
+                self.actor,
+                self.request_id,
+                &self.fingerprint,
+            );
+            let scope = serde_json::from_value(self.scope).map_err(|_| workflow::unverified())?;
+            return execute(self.fingerprint, super::Proof::Routine { routine, scope });
+        }
+        self.run(workspace, target, input, |fingerprint, decision| {
+            execute(fingerprint, super::Proof::reviewed(decision)?)
+        })
+    }
+
     pub(in crate::dolt) fn run<E: DeserializeOwned>(
         self,
         workspace: &Candidate,
@@ -76,7 +100,7 @@ impl Request<'_> {
             "binding": binding, "content": self.content, "expected_effect": self.effect,
         });
         if input.draft_preview {
-            // Only a request-bound evidence file can authorize a draft.
+            // Status never authorizes applying a draft.
             // The caller supplies the surrounding snapshot and presentation.
             return Ok(DoltSuccess {
                 context: Value::Null,
@@ -94,7 +118,11 @@ impl Request<'_> {
                         "outcome": "preview",
                         "request": request,
                         "review_id": review_id,
-                        "decision_required": "Operator only: --review-id ID --decision allow|deny|withdrawn. Allow executes with --authorization --evidence-id --evidence-revision --source-ref --issuer-ref --valid-from --expires-at. State and authority are checked at execution.",
+                        "decision_required": if input.role.is_some() {
+                            "For an assigned routine write, repeat the same request without --preview. Keep the assigned role, scope, observations and original request ID."
+                        } else {
+                            "Operator only: --review-id ID --decision allow|deny|withdrawn. Allow executes with --authorization --evidence-id --evidence-revision --source-ref --issuer-ref --valid-from --expires-at. State and authority are checked at execution."
+                        },
                     }),
                 })
             });

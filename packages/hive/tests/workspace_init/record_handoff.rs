@@ -744,6 +744,28 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         );
         let session = Session::open(device, policy, "#1");
         let listed = session.discover();
+        let assigned = session.run(
+            &[
+                "--agent",
+                "--agent-role",
+                "overlord",
+                "context",
+                "resolve",
+                "--role",
+                "overlord",
+                "--issue",
+                "#1",
+                "--policy-root",
+                path(policy),
+                "--asset-commit",
+                &session.assets,
+                "--actor",
+                COORDINATOR,
+                "--list-handoffs",
+            ],
+            0,
+        );
+        assert_eq!(assigned["data"], listed["data"]);
         for unrelated in [
             MIXED,
             NOTE,
@@ -784,11 +806,7 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         assert_eq!(refused["error"]["code"], "AMBIGUOUS_SCOPE");
         assert!(!refused.to_string().contains("Selected body"));
 
-        for role in [
-            &["--agent"][..],
-            &["--agent", "--agent-role", "queen"],
-            &["--agent", "--agent-role", "overlord"],
-        ] {
+        for role in [&["--agent"][..], &["--agent", "--agent-role", "queen"]] {
             let denied = session.run(
                 &[
                     role,

@@ -14,7 +14,7 @@ use crate::dolt::{
     records::is_artifact_kind,
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
+        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_revision, valid_title,
     },
 };
@@ -95,8 +95,51 @@ fn read_delegation<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Hiv
     writes::read_workflow_object(path).map_err(|_| workflow::unverified())
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreateScope {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    area_id: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    expected_area_revision: Option<String>,
+}
+
+type CreateProof = Proof<CreateEvidence, CreateScope>;
+
+impl CreateProof {
+    fn expected_revision(&self) -> Option<&str> {
+        match self {
+            Self::Reviewed(evidence) => evidence.expected_area_revision.as_deref(),
+            Self::Routine { scope, .. } => scope.expected_area_revision.as_deref(),
+        }
+    }
+
+    fn verifies(
+        &self,
+        selected: Scope<'_>,
+        request: &str,
+        fingerprint: &str,
+        now: OffsetDateTime,
+    ) -> bool {
+        match self {
+            Self::Reviewed(evidence) => selected.verifies(evidence, request, fingerprint, now),
+            Self::Routine { routine, scope } => {
+                scope.area_id.as_deref() == selected.area
+                    && scope.expected_area_revision.as_deref() == selected.expected
+                    && routine.verifies(
+                        Kind::ArtifactCreate,
+                        selected.workspace,
+                        selected.actor,
+                        request,
+                        fingerprint,
+                    )
+            }
+        }
+    }
+}
+
 enum Authorization<'a> {
-    Reviewed(Box<Decision<CreateEvidence>>),
+    Request(CreateProof),
     Delegated {
         reference: DelegationReference,
         source: &'a Path,
@@ -320,8 +363,8 @@ pub(in crate::dolt) fn write_content(
             "Create one standalone Artifact."
         },
     }
-    .run(workspace, target, &args.review, |fingerprint, decision| {
-        execute(fingerprint, Authorization::Reviewed(Box::new(decision)))
+    .run_routine(workspace, target, &args.review, |fingerprint, proof| {
+        execute(fingerprint, Authorization::Request(proof))
     })
 }
 
@@ -337,42 +380,42 @@ impl Mutation for Create<'_> {
             actor: self.scope.actor,
             fingerprint: &self.fingerprint,
             authorization_ref: match &self.authorization {
-                Authorization::Reviewed(decision) => &decision.evidence.authorization_ref,
+                Authorization::Request(proof) => proof.authorization_ref(|e| &e.authorization_ref),
                 Authorization::Delegated { reference, .. } => &reference.authorization_ref,
             },
         }
     }
 
-    fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        // Delegated requests are checked only at the locked write or replay boundary.
-        let Authorization::Reviewed(decision) = &self.authorization else {
-            return Ok(());
-        };
-        if decision.decision == "allow"
-            && decision.evidence.version == 1
-            && self.scope.verifies(
-                &decision.evidence,
-                &self.args.request_id,
-                &self.fingerprint,
-                now,
-            )
-        {
-            Ok(())
-        } else {
-            Err(workflow::unverified())
+    fn routine(&self) -> Option<&writes::Routine> {
+        match &self.authorization {
+            Authorization::Request(proof) => proof.routine(),
+            Authorization::Delegated { .. } => None,
         }
     }
 
+    fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
+        // Delegated requests are checked only at the locked write or replay boundary.
+        let Authorization::Request(proof) = &self.authorization else {
+            return Ok(());
+        };
+        if matches!(proof, Proof::Reviewed(evidence) if evidence.version != 1)
+            || !proof.verifies(self.scope, &self.args.request_id, &self.fingerprint, now)
+        {
+            return Err(workflow::unverified());
+        }
+        Ok(())
+    }
+
     fn evidence(&self) -> Result<String, HiveError> {
-        let Authorization::Reviewed(decision) = &self.authorization else {
+        let Authorization::Request(proof) = &self.authorization else {
             return Err(workflow::unverified());
         };
-        writes::encode(&decision.evidence, Kind::ArtifactCreate)
+        writes::encode(proof, Kind::ArtifactCreate)
     }
 
     fn write_evidence(&self, now: OffsetDateTime) -> Result<String, HiveError> {
         match &self.authorization {
-            Authorization::Reviewed(_) => {
+            Authorization::Request(_) => {
                 self.verify_decision(now)?;
                 self.evidence()
             }
@@ -385,7 +428,7 @@ impl Mutation for Create<'_> {
 
     fn verify_locked_authorization(&self, now: OffsetDateTime) -> Result<(), HiveError> {
         match &self.authorization {
-            Authorization::Reviewed(_) => self.verify_decision(now),
+            Authorization::Request(_) => self.verify_decision(now),
             Authorization::Delegated { reference, source } => {
                 self.resolve_delegation(reference, source, now).map(|_| ())
             }
@@ -503,12 +546,12 @@ pub(in crate::dolt) fn check_scope(
         return Err(workflow::unverified());
     }
     let result: CreateResult = receipt.decode_result()?;
-    let evidence: CreateEvidence = receipt.decode_evidence()?;
+    let proof: CreateProof = receipt.decode_evidence()?;
     let scope = Scope {
         workspace: &snapshot.workspace_id,
         actor,
         area,
-        expected: evidence.expected_area_revision.as_deref(),
+        expected: proof.expected_revision(),
     };
     let valid_area = match (area, scope.expected, result.area_revision.as_deref()) {
         (None, None, None) => true,
@@ -517,8 +560,12 @@ pub(in crate::dolt) fn check_scope(
         }
         _ => false,
     };
-    let valid_evidence_version =
-        evidence.version == 1 || (evidence.version == DELEGATED_SNAPSHOT && area.is_some());
+    let valid_evidence_version = match &proof {
+        Proof::Reviewed(evidence) => {
+            evidence.version == 1 || (evidence.version == DELEGATED_SNAPSHOT && area.is_some())
+        }
+        Proof::Routine { .. } => true,
+    };
     if !valid_evidence_version
         || result.version != 1
         || result.area_id.as_deref() != area
@@ -526,16 +573,15 @@ pub(in crate::dolt) fn check_scope(
         || !is_uuid_v7(&result.artifact_id)
         || !is_uuid_v7(&result.artifact_revision)
         || !valid_area
-        || evidence.authorization_ref != receipt.authorization_ref
-        || !workflow::parse_time(&receipt.created_at).is_some_and(|created| {
-            scope.verifies(&evidence, request, &receipt.fingerprint, created)
-        })
+        || proof.authorization_ref(|e| &e.authorization_ref) != receipt.authorization_ref
+        || !workflow::parse_time(&receipt.created_at)
+            .is_some_and(|created| proof.verifies(scope, request, &receipt.fingerprint, created))
     {
         return Err(pending_commit_uncertain());
     }
     Ok(ScopedCreate {
         result,
-        expected: evidence.expected_area_revision,
+        expected: proof.expected_revision().map(str::to_owned),
     })
 }
 
@@ -668,6 +714,46 @@ mod tests {
     use serde_json::Value;
 
     #[test]
+    fn routine_creation_binds_area_revision_and_cannot_be_supplied_as_a_decision() {
+        let selected = Scope {
+            workspace: "01900000-0000-7000-8000-000000000001",
+            actor: "fixture-actor",
+            area: Some("01900000-0000-7000-8000-000000000002"),
+            expected: Some("area-r1"),
+        };
+        let request = "01900000-0000-7000-8000-000000000003";
+        let fingerprint = selected.fingerprint("report", "Fixture", &digest(b"body"));
+        let proof = CreateProof::Routine {
+            routine: writes::Routine::new(
+                crate::cli::AgentRole::Queen,
+                Kind::ArtifactCreate,
+                selected.workspace,
+                selected.actor,
+                request,
+                &fingerprint,
+            ),
+            scope: CreateScope {
+                area_id: selected.area.map(str::to_owned),
+                expected_area_revision: selected.expected.map(str::to_owned),
+            },
+        };
+        let encoded = writes::encode(&proof, Kind::ArtifactCreate).unwrap();
+        let decoded: CreateProof = serde_json::from_str(&encoded).unwrap();
+        let now = observe_time().unwrap();
+        assert!(decoded.verifies(selected, request, &fingerprint, now));
+        let stale = Scope {
+            expected: Some("area-r2"),
+            ..selected
+        };
+        assert!(!decoded.verifies(stale, request, &fingerprint, now));
+        let decision = json!({"decision": "allow", "evidence": decoded});
+        assert!(
+            serde_json::from_str::<writes::Decision<CreateEvidence>>(&decision.to_string())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn commit_delegation_requires_the_same_current_evidence_as_staging() {
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("current.json");
@@ -721,6 +807,9 @@ mod tests {
         };
         let now = observe_time().unwrap();
         let staged = create.write_evidence(now).unwrap();
+        let historical: CreateProof = serde_json::from_str(&staged).unwrap();
+        assert!(historical.routine().is_none());
+        assert!(historical.verifies(scope, &args.request_id, &create.fingerprint, now));
         create.verify_commit_delegation(&staged).unwrap();
 
         current["issuer_ref"] = json!("fixture-replacement-issuer");

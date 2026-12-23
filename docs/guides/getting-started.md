@@ -192,7 +192,7 @@ Set `hive` to the installed executable and `workspace` to the registered data ro
 | `issue submit` | Stopped Claim, holder as actor, stop proof, result file and distinct result evidence reference. Retain the submission transition ID. |
 | `issue accept` | Submission ID, current review revision, independent outcome file and any cancelled child acknowledgements. |
 
-Each Artifact publication needs its own decision. For delegated creation, continue to supply the saved reference via `--evidence-file` and current `--delegation-source` separately. Inline decisions cannot use a delegation source.
+In this operator trial, review each Artifact publication separately. For delegated creation, continue to supply the saved reference via `--evidence-file` and current `--delegation-source` separately. Inline decisions cannot use a delegation source.
 
 Use `data.result.issue_revision` after each Issue write. For example, preview a handoff after progress with the latest revision.
 
@@ -257,21 +257,27 @@ Begin with operator inspection. Use `hive --json workspace doctor --workspace PA
 
 Put `--agent` before the command for agent work. It selects Drone unless the invocation also supplies `--agent-role queen` or `--agent-role overlord`. The user assigns Queen. The user or an assigned Queen explicitly assigns Overlord. A child agent without its own assignment uses `--agent` and works as a Drone. Delegation carries no automatic inheritance of the parent's role. Use only the assigned role on each call and keep the marker on agent calls. A call with neither selector uses the existing operator workflow. A role without the marker, an empty or unsupported explicit role, and repeated role options are errors.
 
-Queen, Overlord, and Drone can read Projects, Issues, and Artifacts and write Artifacts with the applicable approvals. Queen can write Projects. Queen and Overlord can write Issues. Work-root and explicit selectors choose the working context, independently of the invocation role. [Role policy](https://github.com/mols3131d/hive-system/issues/132#issuecomment-7302008004) · [Configured command coverage](../architecture/dolt-workspace-contract.md#configured-record-commands)
+Use `hive --agent issue --help` for Drone commands and `hive --agent --agent-role overlord issue --help` for the coordinator's commands. The same role checks apply to direct calls and [worktree drafts](worktree-drafts.md). Work-root and explicit selectors choose context. Stay within the assigned objective.
+
+- All roles can navigate scoped records, resolve matching Context and write Artifacts. A Drone reports through Artifacts. Adding a new Issue link also requires Issue write permission.
+- Queen and Overlord manage Issues, including same-Area relationships, Claims, progress, submissions and independent review. Use a distinct execution reference for each worker.
+- Queen also creates Areas and Projects, manages Project membership and checks workspace health, validation and operation outcomes. Use `operation show REQUEST --planning project-create --actor ACTOR` with the explicit workspace to confirm a Project creation.
+
+For routine work, omit decision options. Supply the assigned actor, a fresh request UUID, exact scope and applicable revisions. Save the request and result. Retry an uncertain write with the same role, actor, UUID, content and original revisions. Never generate an approval or switch roles on refusal. Ask the user when the objective or authorized scope must change. [Workflow boundaries](../architecture/dolt-mvp-contract.md#assigned-roles-and-routine-work) · [Role policy](https://github.com/mols3131d/hive-system/issues/132#issuecomment-7302008004) · [Configured command coverage](../architecture/dolt-workspace-contract.md#configured-record-commands)
 
 ### Publish a work brief and assign the Drone
 
 Use a configured work root and its verified running workspace. Set `hive` to the installed executable, `work_root` to the configured root, and `issue_id` and `area_id` to the exact Issue and its owning Area.
 
-The assigned Queen or Overlord reviews the authorized inputs and writes a brief covering the objective, constraints, and expected evidence. Use only material suitable for readers of the existing Area Artifact. Keep restricted bodies, approval evidence, and credentials out of the brief. The brief is a work record the Drone can read. Standard Context and request approval follow their own procedures.
+The assigned Queen or Overlord reviews the authorized inputs and writes a brief covering the objective, constraints, and expected evidence. Use only material suitable for readers of the existing Area Artifact. Keep restricted bodies, approval evidence, and credentials out of the brief. The brief is a work record the Drone can read. Restricted Context disclosures retain their own checks.
 
-This example uses the assigned Overlord to publish the brief. Obtain a current request-bound Artifact create decision and set `overlord_actor`, `brief_title`, `brief_file`, `brief_request_id`, and `brief_decision` to the approved values. Set `area_revision` to the current Area revision used by that decision.
+The assigned Overlord sets `overlord_actor`, `brief_title`, `brief_file` and a fresh `brief_request_id`. Read the current `area_revision` with `area show`.
 
 ```sh
 "$hive" --json --agent --agent-role overlord --work-root "$work_root" \
   artifact create --area "$area_id" --if-match "$area_id=$area_revision" \
   --kind report --title "$brief_title" --file "$brief_file" --actor "$overlord_actor" \
-  --request-id "$brief_request_id" --evidence-file "$brief_decision"
+  --request-id "$brief_request_id"
 ```
 
 After confirmation, the assigned Queen or Overlord designates the brief and assigns the work through the host. Give the Drone the returned `data.result.artifact_id`, exact `area:AREA_UUID` scope, Issue ID, and work instructions. The Drone uses only the designated brief and must leave brief selection and requests to its Queen or Overlord. If any required handoff detail is missing, report the gap and pause work. Follow the same rule when [resolving Context as an operator](#resolve-context-as-an-operator). Set `brief_id` to the confirmed Artifact ID and read the brief within the supplied direct Area scope.
@@ -289,13 +295,13 @@ The Drone reads the assigned Issue. For planning, `issue ready` and `issue block
 "$hive" --json --agent --work-root "$work_root" issue show "$issue_id"
 ```
 
-The Drone records results and verification evidence in Markdown. Use the current Area revision as `area_revision`, accounting for the revision returned by the brief publication. Obtain a separate current request-bound decision for this exact Artifact create and use the approved actor, title, file content, Area revision and request ID. Set `drone_actor`, `report_title`, `report_file`, `report_request_id` and `report_decision` to those values.
+The Drone records results and verification evidence in Markdown. Use the current Area revision as `area_revision`, accounting for the revision returned by the brief publication. Set `drone_actor`, `report_title`, `report_file` and a fresh `report_request_id`.
 
 ```sh
 "$hive" --json --agent --work-root "$work_root" artifact create \
   --area "$area_id" --if-match "$area_id=$area_revision" \
   --kind report --title "$report_title" --file "$report_file" --actor "$drone_actor" \
-  --request-id "$report_request_id" --evidence-file "$report_decision"
+  --request-id "$report_request_id"
 ```
 
 After confirmation, hand `data.result.artifact_id` and the exact `area:AREA_UUID` scope to the assigned Overlord along with the Issue ID. The Overlord sets `artifact_id` to the returned ID and reads the body within that direct Area scope.
@@ -312,19 +318,21 @@ To update an eligible Issue body after review, the Overlord first refreshes the 
   issue show "$issue_id"
 ```
 
-Obtain a separate current decision for the exact Issue update, including the replacement file content. A body edit requires a backlog or todo Issue. A todo Issue also needs nonblank acceptance criteria. Set `issue_revision` to the reviewed current revision and use the approved `overlord_actor`, `issue_body_file`, `update_request_id` and `update_decision`.
+A body edit requires a backlog or todo Issue. A todo Issue also needs nonblank acceptance criteria. Set `issue_revision` to the current revision. Supply the assigned `overlord_actor`, the replacement `issue_body_file` and a fresh `update_request_id`.
 
 ```sh
 "$hive" --json --agent --agent-role overlord --work-root "$work_root" \
   issue update "$issue_id" --area "$area_id" --if-match "$issue_id=$issue_revision" \
   --file "$issue_body_file" --actor "$overlord_actor" \
-  --request-id "$update_request_id" --evidence-file "$update_decision"
+  --request-id "$update_request_id"
 ```
 
-The report supplies evidence for review. Issue writes still require their own current approval and expected revision. Claim-dependent actions require the exact current execution-scoped Claim and holder. Release, recovery and submission require the applicable stop evidence, and acceptance requires independent review. Preserve the original request and reconcile an uncertain commit through the authorized operator workflow before further writes. Drone records progress in Artifacts. Issue Claim, note and submit operations require an authorized Queen or Overlord and the existing workflow guards. Only a human-authorized Queen may publish externally under applicable Directives. Workers use authorized external reads and prepare drafts in Hive. [Workflow and decision contracts](../architecture/dolt-mvp-contract.md#cli-handoff-procedure)
+The Claim holder records progress with `issue note`. Before release or submission, verify that execution stopped and provide the exact Claim, holder, stop reference, source and observation time. Leave the Claim intact if uncertain. A replacement reads the scoped handoff Artifact, refreshes the Issue and takes a fresh Claim after release. Recovery still requires a reviewed decision.
+
+For `issue accept` or `issue request-changes`, an independent Queen or Overlord supplies the current Issue revision, submission transition ID, outcome file, their review reference (`--approval`), matching actor and reviewer references, and actual review time. The submitter and execution holder cannot review their own submission. Keep external publication under user and host control. Only an authorized Queen may represent the user externally. [Workflow and decision contracts](../architecture/dolt-mvp-contract.md#cli-handoff-procedure)
 
 ### Resolve Context as an operator
 
-The assigned Queen or Overlord is responsible for issuing Context and directing or assigning the work. A Drone uses the Context it receives and leaves Context selection and requests to its Queen or Overlord. To prepare that Context with the current CLI, the authorized operator runs `hive --json context resolve` and provides the authorized result for the handoff. Agent calls to `context resolve` are currently unavailable. The operator command’s leaf `--role` or exact registered Queen `--bot` selects Context content. Supply the configured work root or the explicit workspace and endpoint, pinned policy checkout, reviewed asset Git commit, actor and exact scope. To [resume from the work root and Issue](cli-verification.md#resume-from-the-work-root-and-issue), have the operator discover the current candidates before requesting exact disclosure. Context resumption is read-only and preserves the runtime and Claims. Use the bounded result and authorized exact references. Keep management files and private conversation bodies out of runtime context. If a required handoff or directive cannot be resolved, report the gap and pause the affected action. [Context inputs](cli-verification.md#v2-current-context) · [Context contract](../architecture/dolt-mvp-contract.md#context-resolution)
+The assigned Queen or Overlord directs the work. An operator may prepare Context for the handoff. Agents can also run `context resolve` with their invocation markers and a matching leaf `--role`. Only a Queen can select a registered `--bot` in agent mode. Supply the configured work root or the explicit workspace and endpoint, pinned policy checkout, reviewed asset Git commit, actor and exact scope. To [resume from the work root and Issue](cli-verification.md#resume-from-the-work-root-and-issue), discover the current candidates before requesting exact disclosure. Context resumption is read-only and preserves the runtime and Claims. Use the bounded result and authorized exact references. Keep management files and private conversation bodies out of runtime context. If a required handoff or directive cannot be resolved, report the gap and pause the affected action. [Context inputs](cli-verification.md#v2-current-context) · [Context contract](../architecture/dolt-mvp-contract.md#context-resolution)
 
 Explicitly import only user-selected Markdown for an active Queen. Historical conversation reads and local export are separate from work resumption. Local backups omit conversations by default. To carry conversation history in a backup, explicitly include it at backup time and select it again when restoring to a separate inactive target. [Conversation operations](cli-verification.md#import-a-queen-conversation) · [Backup and restore](cli-verification.md#create-a-local-workspace-backup)

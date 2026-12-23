@@ -4272,3 +4272,184 @@ fn sync_rejects_work_root_overrides() {
     }
     sandbox.assert_empty();
 }
+
+#[test]
+fn assigned_roles_discover_only_their_commands_and_review_inputs() {
+    let sandbox = Sandbox::new();
+    for (role, issue_writer, queen) in [
+        (&["--agent"][..], false, false),
+        (&["--agent", "--agent-role", "overlord"], true, false),
+        (&["--agent-role=queen", "--agent"], true, true),
+    ] {
+        let help = |path: &[&str]| {
+            let output = sandbox.run(&[role, path, &["--help"]].concat());
+            assert!(output.status.success(), "{role:?} {path:?} {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let listed = |text: &str, name: &str| {
+            text.lines()
+                .any(|line| line.split_whitespace().next() == Some(name))
+        };
+        let root = help(&[]);
+        for name in [
+            "area",
+            "artifact",
+            "context",
+            "directive",
+            "issue",
+            "label",
+            "project",
+            "resource",
+            "draft",
+        ] {
+            assert!(listed(&root, name), "{root}");
+        }
+        for name in ["operation", "validate", "workspace"] {
+            assert_eq!(listed(&root, name), queen, "{root}");
+        }
+        for name in [
+            "backup",
+            "bot",
+            "config",
+            "conversation",
+            "dev",
+            "sync",
+            "upgrade",
+        ] {
+            assert!(!listed(&root, name), "{root}");
+        }
+        let issue = help(&["issue"]);
+        for name in ["list", "ready", "show", "blocked"] {
+            assert!(listed(&issue, name), "{issue}");
+        }
+        for name in [
+            "create",
+            "claim",
+            "submit",
+            "accept",
+            "request-changes",
+            "add-dependency",
+        ] {
+            assert_eq!(listed(&issue, name), issue_writer, "{issue}");
+        }
+        for domain in ["area", "project"] {
+            let page = help(&[domain]);
+            assert_eq!(listed(&page, "create"), queen, "{page}");
+        }
+        assert!(help(&["draft", "apply"]).contains("--item <REQUEST_UUID[=EVIDENCE_FILE]>"));
+        let edit = help(&["artifact", "update"]);
+        assert!(
+            !edit.contains("--decision") && !edit.contains("--review-id"),
+            "{edit}"
+        );
+        assert!(
+            edit.contains("--preview") && edit.contains("--evidence-file"),
+            "{edit}"
+        );
+        if issue_writer {
+            for action in ["request-changes", "accept"] {
+                let page = help(&["issue", action]);
+                assert!(
+                    page.contains("--reviewer-ref") && page.contains("--reviewed-at"),
+                    "{page}"
+                );
+                assert!(!page.contains("--decision"), "{page}");
+            }
+        }
+        if !issue_writer {
+            assert!(help(&["issue", "create"]).contains("unavailable"));
+        }
+        if queen {
+            let page = help(&["workspace"]);
+            assert!(listed(&page, "doctor") && listed(&page, "status"), "{page}");
+            for action in [
+                "init",
+                "stop",
+                "start",
+                "recover",
+                "readiness",
+                "migrate-project-slugs",
+            ] {
+                assert!(!listed(&page, action), "{page}");
+            }
+        } else {
+            assert!(help(&["workspace"]).contains("unavailable"));
+            assert!(help(&["project", "create"]).contains("unavailable"));
+            let context = help(&["context", "resolve"]);
+            assert!(
+                !context.contains("--bot") && !context.contains("queen"),
+                "{context}"
+            );
+        }
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
+fn routine_calls_keep_role_boundaries_before_data_access() {
+    let sandbox = Sandbox::new();
+    let drone = &["--agent"][..];
+    let overlord = &["--agent", "--agent-role", "overlord"][..];
+    let queen = &["--agent", "--agent-role", "queen"][..];
+    for (role, command) in [
+        (
+            drone,
+            "issue create --type task --title test --actor a --request-id r",
+        ),
+        (
+            drone,
+            "issue accept i --submission s --approval a --file f --if-match i=r --actor a --request-id r",
+        ),
+        (
+            drone,
+            "area create --name test --slug test --actor a --request-id r",
+        ),
+        (
+            overlord,
+            "area create --name test --slug test --actor a --request-id r --direct",
+        ),
+        (
+            overlord,
+            "context resolve --role overlord --bot queen --policy-root unavailable",
+        ),
+        (
+            queen,
+            "context resolve --role drone --policy-root unavailable",
+        ),
+        (
+            queen,
+            "area create --name test --slug test --actor a --request-id r --decision allow --review-id id",
+        ),
+        (queen, "workspace stop --workspace unavailable"),
+        (queen, "conversation list"),
+        (drone, "resource list --all"),
+        (overlord, "label list --all"),
+    ] {
+        let tail = command.split_whitespace().collect::<Vec<_>>();
+        let args = [&["--json"][..], role, &tail].concat();
+        assert_json_failure(
+            &sandbox.run(&args),
+            &args,
+            &tail[..2].join(" "),
+            "UNAUTHORIZED",
+            6,
+        );
+    }
+    let recover = "issue recover i --holder h --claim c --stop-evidence e --reason r --if-match i=v --actor a --request-id r";
+    for role in [queen, overlord] {
+        let args = [
+            &["--json"][..],
+            role,
+            &recover.split_whitespace().collect::<Vec<_>>(),
+        ]
+        .concat();
+        assert_json_failure(
+            &sandbox.run(&args),
+            &args,
+            "issue recover",
+            "INVALID_ARGUMENT",
+            2,
+        );
+    }
+    sandbox.assert_empty();
+}

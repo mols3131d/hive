@@ -69,7 +69,7 @@ pub(crate) fn run(
         }
         let entries = files::scan(&root).map_err(fail)?;
         if let DraftCommand::Apply { item, .. } = command {
-            let selected = select(item).map_err(fail)?;
+            let selected = select(item, role).map_err(fail)?;
             // The read must not clear or block a pending marker. Only the
             // approved writer can reconcile it, under the exclusive lock.
             let (context, requests) = with_operation_snapshot(workspace, target, |snapshot, _| {
@@ -339,7 +339,10 @@ fn inspect(
         check_base(ctx, snapshot, draft)?;
     }
     let request = if changed {
-        draft.request(ctx, actor, &entry.path, None)?.data["request"].clone()
+        draft
+            .request(ctx, actor, &entry.path, request::Mode::Preview)?
+            .data["request"]
+            .clone()
     } else {
         Value::Null
     };
@@ -424,23 +427,26 @@ fn check_base(ctx: &Context<'_>, snapshot: &mut Snapshot, draft: &Draft) -> Resu
 
 struct Selected<'a> {
     id: &'a str,
-    evidence: &'a Path,
+    evidence: Option<&'a Path>,
     entry: Result<(&'a str, &'a Draft), HiveError>,
 }
 
-fn select(items: &[String]) -> Result<Vec<(&str, &Path)>, HiveError> {
+fn select(
+    items: &[String],
+    role: Option<AgentRole>,
+) -> Result<Vec<(&str, Option<&Path>)>, HiveError> {
     let mut seen = HashSet::new();
     let mut selected = vec![];
     for item in items {
-        let Some((id, path)) = item.split_once('=') else {
-            return Err(invalid("Supply --item REQUEST_UUID=EVIDENCE_FILE."));
+        let (id, path) = match item.split_once('=') {
+            Some((id, path)) if !path.is_empty() => (id, Some(Path::new(path))),
+            None if role.is_some() => (item.as_str(), None),
+            _ => return Err(invalid("Supply --item REQUEST_UUID=EVIDENCE_FILE.")),
         };
-        if !is_uuid(id) || path.is_empty() || !seen.insert(id) || seen.len() > files::MAX_FILES {
-            return Err(invalid(
-                "Select 1 to 64 distinct request UUIDs with evidence paths.",
-            ));
+        if !is_uuid(id) || !seen.insert(id) || seen.len() > files::MAX_FILES {
+            return Err(invalid("Select 1 to 64 distinct request UUIDs."));
         }
-        selected.push((id, Path::new(path)));
+        selected.push((id, path));
     }
     Ok(selected)
 }
@@ -464,7 +470,9 @@ fn apply(
             results.push(json!({"request_id":id,"outcome":"not_attempted"}));
             continue;
         }
-        match entry.and_then(|(path, draft)| draft.request(ctx, actor, path, Some(evidence))) {
+        match entry.and_then(|(path, draft)| {
+            draft.request(ctx, actor, path, request::Mode::Apply(evidence))
+        }) {
             Ok(success) => results.push(success.data),
             Err(error) => {
                 stop = matches!(

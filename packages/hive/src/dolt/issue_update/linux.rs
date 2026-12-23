@@ -13,7 +13,7 @@ use crate::dolt::{
     receipt_history::{HistoricalReceipt, valid_sha256},
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
+        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_revision, valid_title,
     },
 };
@@ -78,6 +78,21 @@ struct UpdateEvidence {
     withdrawn: bool,
 }
 
+type UpdateProof = Proof<UpdateEvidence, crate::dolt::issue_relation::Endpoint>;
+
+impl UpdateProof {
+    fn endpoint(&self) -> (&str, &str, &str) {
+        match self {
+            Self::Reviewed(e) => (&e.area_id, &e.issue_id, &e.expected_issue_revision),
+            Self::Routine { scope, .. } => (
+                &scope.area_id,
+                &scope.issue_id,
+                &scope.expected_issue_revision,
+            ),
+        }
+    }
+}
+
 struct Scope<'a> {
     workspace: &'a str,
     actor: &'a str,
@@ -105,12 +120,28 @@ impl Scope<'_> {
 
     fn verify(
         &self,
-        evidence: &UpdateEvidence,
+        proof: &UpdateProof,
         request: &str,
         fingerprint: &str,
         expected: &str,
         now: OffsetDateTime,
     ) -> Result<(), HiveError> {
+        let evidence = match proof {
+            Proof::Routine { routine, .. } => {
+                return (proof.endpoint() == (self.area, self.issue, expected)
+                    && valid_revision(expected)
+                    && routine.verifies(
+                        Kind::Update,
+                        self.workspace,
+                        self.actor,
+                        request,
+                        fingerprint,
+                    ))
+                .then_some(())
+                .ok_or_else(workflow::unverified);
+            }
+            Proof::Reviewed(e) => e,
+        };
         if evidence.version != 1
             || evidence.operation != KIND
             || evidence.workspace_id != self.workspace
@@ -149,7 +180,7 @@ struct Update<'a> {
     acceptance: Option<String>,
     values: Values,
     fingerprint: String,
-    decision: Decision<UpdateEvidence>,
+    decision: UpdateProof,
 }
 
 pub(super) fn write(
@@ -268,7 +299,7 @@ pub(in crate::dolt) fn write_content(
         }),
         effect: "Update specified fields and advance the Issue revision. Null keeps a field. A hold edit of [null] clears it.",
     }
-    .run(workspace, target, &args.review, |fingerprint, decision| {
+    .run_routine(workspace, target, &args.review, |fingerprint, decision| {
         let update = Update { scope, expected, args, body, acceptance, values, fingerprint, decision };
         writes::execute(workspace, target, &update)
     })
@@ -300,6 +331,10 @@ fn text_digest(text: Option<&str>) -> Option<String> {
 impl Mutation for Update<'_> {
     type Guard = ();
 
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.decision.routine()
+    }
+
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
             kind: Kind::Update,
@@ -308,16 +343,13 @@ impl Mutation for Update<'_> {
             record_id: Some(self.scope.issue),
             actor: self.scope.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision != "allow" {
-            return Err(workflow::unverified());
-        }
         self.scope.verify(
-            &self.decision.evidence,
+            &self.decision,
             &self.args.request_id,
             &self.fingerprint,
             self.expected,
@@ -326,7 +358,7 @@ impl Mutation for Update<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::Update)
+        writes::encode(&self.decision, Kind::Update)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -567,13 +599,13 @@ pub(in crate::dolt) fn check_scope(
         return Err(workflow::unverified());
     }
     let result = receipt.decode_result::<UpdateResult>();
-    let evidence = receipt.decode_evidence::<UpdateEvidence>();
+    let evidence = receipt.decode_evidence::<UpdateProof>();
     if result
         .as_ref()
         .is_ok_and(|r| r.area_id != area || r.issue_id != issue)
         || evidence
             .as_ref()
-            .is_ok_and(|e| e.area_id != area || e.issue_id != issue)
+            .is_ok_and(|e| e.endpoint().0 != area || e.endpoint().1 != issue)
     {
         return Err(workflow::unverified());
     }
@@ -591,7 +623,7 @@ pub(in crate::dolt) fn check_scope(
             .fields
             .windows(2)
             .all(|pair| (pair[0] as usize) < pair[1] as usize)
-        || evidence.authorization_ref != receipt.authorization_ref
+        || evidence.authorization_ref(|e| &e.authorization_ref) != receipt.authorization_ref
     {
         return Err(pending_commit_uncertain());
     }
@@ -601,13 +633,13 @@ pub(in crate::dolt) fn check_scope(
             &evidence,
             request,
             &receipt.fingerprint,
-            &evidence.expected_issue_revision,
+            evidence.endpoint().2,
             created,
         )
         .map_err(|_| pending_commit_uncertain())?;
     Ok(ScopedUpdate {
         result,
-        expected: evidence.expected_issue_revision,
+        expected: evidence.endpoint().2.to_owned(),
     })
 }
 

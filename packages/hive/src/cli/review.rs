@@ -34,6 +34,9 @@ pub(crate) enum Decision {
 
 #[derive(Args, Default)]
 pub(crate) struct WriteReview {
+    // Bound by the strict root parser or the draft caller, never by a file.
+    #[arg(skip)]
+    pub(crate) role: Option<super::AgentRole>,
     /// Existing workflow evidence file.
     #[arg(long, required_unless_present_any = ["preview", "decision"], conflicts_with_all = ["preview", "inline_decision"])]
     pub(crate) evidence_file: Option<PathBuf>,
@@ -49,6 +52,15 @@ pub(crate) struct WriteReview {
 }
 
 impl WriteReview {
+    pub(crate) fn routine_role(&self) -> Option<super::AgentRole> {
+        #[cfg(target_os = "linux")]
+        if self.draft_preview {
+            return None;
+        }
+        self.role
+            .filter(|_| !self.preview && self.evidence_file.is_none() && self.permits_agent())
+    }
+
     pub(super) fn permits_agent(&self) -> bool {
         self.inline.decision.is_none()
     }
@@ -100,6 +112,59 @@ pub(super) fn configure(domain: clap::Command) -> clap::Command {
     })
 }
 
+// Keep the operator grammar intact. Agent calls may omit a decision only
+// for ordinary writes, never for recovery or Project slug assignment.
+pub(super) fn agent_options(domain: &str, command: clap::Command) -> clap::Command {
+    let routine = matches!(
+        (domain, command.get_name()),
+        ("area", "create")
+            | ("artifact", "create" | "update")
+            | (
+                "issue",
+                "create"
+                    | "update"
+                    | "note"
+                    | "select"
+                    | "claim"
+                    | "release"
+                    | "submit"
+                    | "accept"
+                    | "cancel"
+                    | "reopen"
+                    | "request-changes"
+                    | "submit-epic"
+                    | "add-dependency"
+                    | "remove-dependency"
+                    | "set-parent"
+            )
+    );
+    let command = match (domain, command.get_name()) {
+        ("issue", "accept" | "request-changes") => command.after_help(
+            "For direct review, supply --reviewer-ref matching --actor and the actual --reviewed-at time. The reviewer must differ from both submitter and execution holder.",
+        ),
+        ("issue", "release" | "submit") => command.after_help(
+            "For direct execution, supply --stop-source-ref and --stopped-at for this exact Claim. If the stop is uncertain, leave the Claim in place.",
+        ),
+        ("issue", "add-dependency" | "remove-dependency" | "set-parent") => command.after_help(
+            "Direct edits require all endpoints in one Area. Cross-Area edits require --evidence-file covering every endpoint.",
+        ),
+        _ => command,
+    };
+    let review = command
+        .get_groups()
+        .find(|group| Some(group.get_id()) == InlineDecision::group_id().as_ref())
+        .map(|group| group.get_args().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    command.mut_args(|arg| match arg.get_id().as_str() {
+        "evidence_file" if routine => arg
+            .required(false)
+            .required_unless_present(clap::builder::Resettable::Reset),
+        "reviewer_ref" | "reviewed_at" if routine => arg.hide(false),
+        _ if review.contains(arg.get_id()) => arg.hide(true),
+        _ => arg,
+    })
+}
+
 fn file_only(command: clap::Command) -> clap::Command {
     let Some(group) = command
         .get_groups()
@@ -115,7 +180,7 @@ fn file_only(command: clap::Command) -> clap::Command {
         } else if review.contains(arg.get_id())
             || matches!(
                 arg.get_id().as_str(),
-                "preview" | "stop_source_ref" | "stopped_at"
+                "preview" | "stop_source_ref" | "stopped_at" | "reviewer_ref" | "reviewed_at"
             )
         {
             arg.hide(true)
