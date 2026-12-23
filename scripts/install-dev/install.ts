@@ -135,8 +135,14 @@ async function build(stage: string, library: string) {
     timeout: 15000,
   }).trim();
   const hash = await digest(candidate);
-  const snapshot = join(library, `hive-${hash}`);
-  mkdirSync(library, { recursive: true, mode: 0o700 });
+  // Hive derives its usage examples from argv[0]. Keep the digest out of it.
+  const directory = join(library, hash);
+  const snapshot = join(directory, "hive-dev");
+  const existing = stat(directory);
+  if (existing && !existing.isDirectory()) {
+    throw new Error(`Expected a real directory at ${directory}`);
+  }
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const info = stat(snapshot);
   if (!info) {
     linkSync(candidate, snapshot);
