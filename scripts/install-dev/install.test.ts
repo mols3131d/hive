@@ -24,14 +24,12 @@ const source = join(root, "tools/hive-dev/hive-dev");
 // Substitute only the compiler and its output. The task, installed launcher,
 // hard links, selection and project session all use their real entry points.
 const cargo = `#!/usr/bin/env node
-import { mkdirSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
-const option = name => process.argv[process.argv.indexOf(name)+1];
-if (!process.argv.includes("--locked") || !process.argv.includes("--root") ||
+if (!process.argv.includes("--locked") || process.argv[2] !== "build" ||
     !process.argv.includes("--target-dir") || process.env.FAIL_CARGO) process.exit(2);
-const bin = join(option("--root"), "bin");
-mkdirSync(bin, {recursive:true});
-copyFileSync(process.env.BUILD, join(bin, "hive"));
+if (!process.env.NO_ARTIFACT) console.log(JSON.stringify({
+  reason:"compiler-artifact", target:{name:"hive",kind:["bin"]}, executable:process.env.BUILD
+}));
+console.log(JSON.stringify({reason:"build-finished",success:true}));
 `;
 
 function build(version: string) {
@@ -143,6 +141,7 @@ test("refuse a failed or incompatible refresh, including legacy XDG layouts", (t
   const before = lstatSync(selection).ino;
   writeFileSync(candidate, build("changed"));
   install({ FAIL_CARGO: "1" }, 1);
+  assert.match(install({ NO_ARTIFACT: "1" }, 1), /did not report/);
   assert.match(
     install({ PROTOCOL: "hive-dev/1" }, 1),
     /unsupported Hive build/,
