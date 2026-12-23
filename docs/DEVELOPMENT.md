@@ -64,8 +64,11 @@ the workflow. `--port` selects another loopback port.
 
 The launcher also accepts `HIVE_WEB_WORKSPACE`, `HIVE_WEB_BIN`, and
 `HIVE_WEB_ACTOR` in the launch environment. It keeps unresolved requests
-under `${XDG_STATE_HOME:-$HOME/.local/state}/hive-web/`. Start the launcher
-with the same workspace and actor to resume an unresolved request. Hive
+under `${XDG_STATE_HOME:-$HOME/.local/state}/hive-web/`. When using the
+[development launcher](../tools/hive-dev/README.md) as `--hive-bin`, use a
+matching build and web launcher. Development requests have a separate
+`hive-web/development/` directory because imported copies retain their
+original UUID. Resume requests with the same environment, workspace and actor. Hive
 manages the workspace runtime independently. [MVP design](architecture/hive-web-mvp.md#connecting-to-hive)
 
 ### Hive Web design

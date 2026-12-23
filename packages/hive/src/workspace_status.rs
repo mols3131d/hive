@@ -171,6 +171,9 @@ mod unix {
             },
             "committed_identity": committed,
         });
+        if crate::local_path::development() {
+            report["development"] = json!(true);
+        }
         if doctor {
             report["sources"] = json!({
                 "workspace": selection.workspace_source,

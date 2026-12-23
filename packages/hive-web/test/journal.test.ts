@@ -8,6 +8,45 @@ import { ReadError } from "../server/hive.mjs";
 import { openJournal } from "../server/journal.mjs";
 import type { PlanningInput, WriteStatus } from "../src/live-contract.ts";
 
+test("a development copy cannot resume requests from the original workspace", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hive-web-copy-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = root;
+  try {
+    const actor = "fixture-operator";
+    const id = randomUUID();
+    const hive = {
+      workspaceId: randomUUID(),
+      async fingerprint() {
+        return "a".repeat(64);
+      },
+      async apply() {
+        throw new ReadError("CLI_UNAVAILABLE");
+      },
+      async inspect() {
+        throw new ReadError("NOT_FOUND");
+      },
+    };
+    const original = await openJournal(hive, actor);
+    t.after(() => original.close());
+    const result = await original.submit(id, {
+      kind: "project",
+      name: "Example",
+    });
+    assert.equal(result.state, "unknown");
+    const copy = await openJournal({ ...hive, development: true }, actor);
+    t.after(() => copy.close());
+    assert.equal(await copy.pending(), null);
+    await assert.rejects(copy.retry(id), { code: "NOT_FOUND" });
+    await copy.acknowledge(id);
+    assert.equal(await original.pending(), id);
+  } finally {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a lost planning response survives reopening the launcher and reads the original result", async () => {
   const root = await mkdtemp(join(tmpdir(), "hive-web-journal-"));
   const previous = process.env.XDG_STATE_HOME;

@@ -117,8 +117,8 @@ function flattenAreas(nodes, parentId = null, result = []) {
 
 export async function connectHive(binary, workspace, actor) {
   const status = await invoke(binary, workspace, ["workspace", "status"]);
-  const { workspace_id: workspaceId } = z
-    .object({ workspace_id: z.uuid() })
+  const { workspace_id: workspaceId, development } = z
+    .object({ workspace_id: z.uuid(), development: z.boolean().default(false) })
     .parse(status.data);
 
   async function read(args, dataSchema, expectedCommit) {
@@ -289,6 +289,7 @@ export async function connectHive(binary, workspace, actor) {
 
   return {
     workspaceId,
+    development,
     apply: (id, input) => planning(id, input, "apply"),
     inspect: (id, input, expectedFingerprint) =>
       planning(id, input, "inspect", expectedFingerprint),

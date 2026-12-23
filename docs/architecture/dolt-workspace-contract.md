@@ -56,7 +56,9 @@ Only an operator can run `hive-dev dev import --source BACKUP --target ROOT`.
 Supply a completed `backup create` directory and a new or empty target with
 an existing parent. Import verifies the paired Dolt and asset Git snapshot,
 omits conversations and preserves the workspace UUID. It never contacts or
-stops the source runtime. The copy has independent local writer authority
+stops the source runtime. Development `workspace status` reports
+`data.development: true` so clients can separate local state even when the
+workspace UUID is shared. The copy has independent local writer authority
 only in development. Existing development state for that UUID blocks import.
 Hive publishes the verified workspace before its fresh registration. After
 an interruption, inspect `workspace status` before retrying. An unregistered

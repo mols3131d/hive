@@ -102,7 +102,9 @@ export async function openJournal(hive, actor) {
   const root = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
   if (!isAbsolute(root)) throw new Error("XDG_STATE_HOME must be absolute.");
   const account = createHash("sha256").update(actor).digest("hex");
-  const directory = join(root, "hive-web", hive.workspaceId, account);
+  // Imports preserve the original UUID. Never resume a write in the other runtime.
+  const base = hive.development ? "hive-web/development" : "hive-web";
+  const directory = join(root, base, hive.workspaceId, account);
   const created = await mkdir(directory, { recursive: true, mode: 0o700 });
   const stat = await lstat(directory);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)

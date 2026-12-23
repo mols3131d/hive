@@ -60,6 +60,9 @@ fn failed_import_response_reports_the_published_copy() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let status = success(hive(true).args(["workspace", "status", "--workspace", copy]));
+    let source = success(hive(false).args(["workspace", "status", "--workspace", "source"]));
+    assert_eq!(status["data"]["development"], true);
+    assert!(source["data"].get("development").is_none());
     assert_eq!(status["data"]["active_root"], "matched");
     assert_eq!(
         status["data"]["workspace_id"],
