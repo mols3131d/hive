@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+//MISE description="Rehearse first use, restart, planning and handoff with synthetic Dolt workspaces"
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+
+const dolt =
+  process.env.HIVE_DOLT_BIN ||
+  spawnSync("sh", ["-c", "command -v dolt"], {
+    encoding: "utf8",
+  }).stdout?.trim() ||
+  join(homedir(), ".local/opt/dolt/2.7.6/bin/dolt");
+if (!isAbsolute(dolt) || !existsSync(dolt)) {
+  console.error(
+    "Put Dolt 2.7.6 on PATH or set HIVE_DOLT_BIN to its absolute path.",
+  );
+  process.exit(1);
+}
+
+// Use the CLI built by Cargo for this checkout and the fixture's policy pin.
+const env: NodeJS.ProcessEnv = { ...process.env, HIVE_DOLT_BIN: dolt };
+delete env.HIVE_RUNTIME_TEST_BIN;
+delete env.HIVE_TEST_POLICY_ROOT;
+delete env.HIVE_DEV;
+delete env.HIVE_DOLT_USER;
+delete env.HIVE_DOLT_PASSWORD;
+
+const scenarios = [
+  "first_ready_issue_survives_interruption_and_restart",
+  "routine_queen_plans_twenty_one_writes_without_decisions",
+  "routine_coordination_handoff_and_independent_review",
+  "installed_agent_roles_preserve_ordinary_workflow",
+  "record_handoff_from_work_root_and_issue",
+];
+
+// Fail if any required scenario disappears or stops matching its filter.
+for (const name of scenarios) {
+  const result = spawnSync(
+    "cargo",
+    [
+      "nextest",
+      "run",
+      "--locked",
+      "--run-ignored",
+      "only",
+      "--no-tests",
+      "fail",
+      "-E",
+      `test(${name})`,
+    ],
+    { env, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
