@@ -38,7 +38,11 @@ impl Fixture {
 
     fn hive(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hive"));
-        command.current_dir(&self.0).env("PATH", self.0.join("bin"));
+        command
+            .env_clear()
+            .env("HOME", &self.0)
+            .env("PATH", self.0.join("bin"))
+            .current_dir(&self.0);
         command
     }
 

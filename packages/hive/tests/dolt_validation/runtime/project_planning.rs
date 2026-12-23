@@ -96,12 +96,17 @@ fn check_planning(mode: Mode) {
     register_fixture(&fixture, &workspace, &state);
     drop(listener);
 
-    let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_hive"))
+    let hive = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hive"));
+        command
             .env_clear()
             .env("HOME", fixture.root.join("home"))
             .env("XDG_STATE_HOME", &state_home)
-            .current_dir(&fixture.root)
+            .current_dir(&fixture.root);
+        command
+    };
+    let invoke = |args: &[&str]| {
+        hive()
             .args(["--json", "--workspace"])
             .arg(&workspace)
             .args(args)
@@ -438,7 +443,7 @@ fn check_planning(mode: Mode) {
         let mut show = vec!["project", "show", project, "--json"];
         show.extend(target);
         // Project reads use the authenticated endpoint without a workspace path.
-        let shown = Command::new(env!("CARGO_BIN_EXE_hive"))
+        let shown = hive()
             .env(
                 "HIVE_DOLT_USER",
                 format!("reader_{}", &launch_nonce(&state).replace('-', "")[..24]),
@@ -451,7 +456,6 @@ fn check_planning(mode: Mode) {
                 .unwrap()
                 .trim(),
             )
-            .current_dir(&fixture.root)
             .args(show)
             .output()
             .unwrap();
