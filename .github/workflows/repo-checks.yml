@@ -19,18 +19,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@v5
       - run: mise exec -- npm ci --ignore-scripts
-      - run: mise exec -- npm ls --workspace hive-web --depth=0
-      - run: mise exec -- npm run typecheck:scripts
-      - run: mise exec -- npm test -w hive-web
-      - run: mise exec -- npm run build -w hive-web
-      - run: mise exec -- node --test tools/hive-qa/tests/hive-qa-boundaries.test.ts tools/hive-qa/src/reporting/report.test.ts
-      - run: mise exec -- rulesync doctor --strict
-      - run: bash tests/scripts/hive-reader.test.bash
-      - run: /usr/bin/python3 -I tools/hive-dev/test_launcher.py
-      - run: |
-          git ls-files -z '*.md' | xargs -0 -r mise exec -- rumdl check
-          git ls-files -z '*.md' | xargs -0 -r mise exec -- rumdl fmt --check
-      - run: mise exec -- biome check .
-      - run: mise exec -- lefthook validate
+      - run: mise run check:repo
+      - run: mise run test:repo
+      - run: mise run build:web
