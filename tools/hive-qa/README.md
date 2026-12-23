@@ -14,6 +14,14 @@ file supplied with `--config`. Suites and cases are defined in
 use its original checkout, configuration, and installed tools to reproduce it.
 Use the original checkout to read runs made with a TOML configuration file.
 
+The sandbox uses regular Hive with its own XDG directories. Its runtime
+records live in `$XDG_STATE_HOME/hive/workspaces/<workspace_id>/`. For a
+sandbox created with the older `hive/v2/` layout, use the original QA
+checkout and its pinned tools to stop or reconcile it. If both layouts are
+present, preserve the sandbox and follow the
+[workspace recovery contract](../../docs/architecture/dolt-workspace-contract.md#contract-selection-and-xdg-layout).
+Start a fresh sandbox for the new layout.
+
 Both entry points use the repository's root npm dependencies and Node.js
 26.1.0 or later with `--experimental-ffi`. Run the help commands from the
 repository root:
