@@ -725,7 +725,7 @@ mod unix {
         Ok(())
     }
 
-    fn validate_path(path: &Path) -> Result<(), HiveError> {
+    pub(crate) fn validate_path(path: &Path) -> Result<(), HiveError> {
         let value = json_path(path)?;
         if value.trim().is_empty() || value.contains("://") || value.chars().any(char::is_control) {
             return Err(invalid("A workspace target must be a nonempty local path."));
@@ -742,11 +742,11 @@ mod unix {
 pub(crate) use unix::{Candidate, read_explicit, select_workspace, xdg_root};
 
 #[cfg(target_os = "linux")]
-pub(crate) use unix::verify_bootstrap_layout;
-#[cfg(target_os = "linux")]
 pub(crate) use unix::work_root::{
     publish_draft, record_output_preferences, resolve_drafts, resolve_records, saved_work_scope,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use unix::{validate_path, verify_bootstrap_layout};
 
 use crate::cli::{
     CommonOptions, ConfigExportArgs, ConfigScope, ConfigSetupArgs, ConfigShowArgs, Format,

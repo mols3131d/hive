@@ -189,6 +189,10 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
     fs::write(&bundle, bytes).unwrap();
     let snapshot = tree(&backup);
     import(&root.join("outside"), 2);
+    let invalid = data.join("copy\r");
+    assert_eq!(import(&invalid, 2)["error"]["code"], "INVALID_CONFIG");
+    assert!(tree(&data).is_empty());
+    assert!(!root.join("state/hive-dev").exists());
     assert_eq!(tree(&source), source_before);
     let list = |device: &Device, workspace: &Path| {
         device.hive(repo, &["area", "list", "--workspace", path(workspace)], 0)

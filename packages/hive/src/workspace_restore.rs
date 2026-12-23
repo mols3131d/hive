@@ -267,6 +267,10 @@ mod linux {
     impl InactiveTarget {
         fn inspect(source: &Path, target: &Path) -> Result<(Self, String), HiveError> {
             let path = absolute_path(target)?;
+            if crate::local_path::development() {
+                // A published import must be selectable by the registered runtime.
+                crate::workspace_config::validate_path(&path)?;
+            }
             crate::local_path::check_workspace_path(&path)?;
             if path.starts_with(source) || source.starts_with(&path) {
                 return Err(invalid("Select a target separate from the source."));
