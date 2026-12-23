@@ -31,7 +31,20 @@ impl FreshRegistration {
             absolute_env("HOME").as_deref(),
             ".local/state",
         )?;
-        Self::new(&state, root, id)
+        let registration = Self::new(&state, root, id)?;
+        // Reject an unsafe existing namespace before init stages or moves
+        // any payload. Publication checks the opened directories again.
+        match ScopedDirectory::open_absolute(&state) {
+            Ok(namespace) => {
+                require_private_directory(namespace.handle())?;
+                if let Some(parent) = namespace.open_child_directory(OsStr::new("workspaces"))? {
+                    require_private_directory(parent.handle())?;
+                }
+            }
+            Err(error) if matches!(error.code, ErrorCode::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(registration)
     }
 
     pub(super) fn new(state: &Path, root: &Path, id: &str) -> Result<Self, HiveError> {
@@ -165,6 +178,7 @@ impl RegistrationFiles {
 // Publish a receiver's first, blocked registration together with its lock.
 // A crash before the no-replace rename leaves the UUID free for a retry.
 pub(crate) fn reserve_state(id: &str, bytes: &[u8]) -> Result<(), HiveError> {
+    crate::local_path::check_layout()?;
     let path = xdg_root(
         "XDG_STATE_HOME",
         absolute_env("HOME").as_deref(),
@@ -176,6 +190,7 @@ pub(crate) fn reserve_state(id: &str, bytes: &[u8]) -> Result<(), HiveError> {
     }
     let parent = open_state_parent(&path, None)?;
     let (staging, _files) = stage_state(&parent, bytes)?;
+    crate::local_path::check_layout()?;
     publish_state(&parent, staging_name(staging.path()), id)
 }
 
@@ -187,11 +202,15 @@ pub(crate) fn register_import(
     id: &str,
     publish_workspace: impl FnOnce() -> Result<(), HiveError>,
 ) -> Result<(), HiveError> {
+    crate::local_path::check_layout()?;
     let registration = FreshRegistration::resolve(root, id)?;
     if registration.workspaces.starts_with(source) {
         return Err(refused("Development state must be outside the backup."));
     }
-    publish_import(&registration, publish_workspace, publish_state)
+    publish_import(&registration, publish_workspace, |parent, name, id| {
+        crate::local_path::check_layout()?;
+        publish_state(parent, name, id)
+    })
 }
 
 fn publish_import(
@@ -299,7 +318,7 @@ fn open_state_parent(path: &Path, target: Option<&File>) -> Result<File, HiveErr
     check_ancestry(&directory)?;
     let root = dir_metadata(&directory)?;
     let mut traversed = PathBuf::from("/");
-    let private_start = path.components().count() - 3; // hive/v2/workspaces
+    let private_start = path.components().count() - 2; // namespace/workspaces
     for (index, component) in path.components().enumerate() {
         let Component::Normal(name) = component else {
             continue;
@@ -424,7 +443,7 @@ mod tests {
         let root = fixture.path().join("copy");
         let id = "01900000-0000-7000-8000-000000000001";
         let registration =
-            FreshRegistration::new(&fixture.path().join("state/hive-dev/v2"), &root, id).unwrap();
+            FreshRegistration::new(&fixture.path().join("state/hive-dev"), &root, id).unwrap();
         let parent = &registration.workspaces;
         let moved = parent.with_file_name("moved");
         let replace = || {

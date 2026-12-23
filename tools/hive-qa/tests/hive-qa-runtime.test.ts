@@ -93,6 +93,24 @@ for (const cli of ["hive-qa.ts", "hive-wsl-qa.ts"]) {
   }
 }
 
+test("sandbox state uses the registered UUID and rejects legacy state before launch", async (t) => {
+  const { Sandbox } = await import("../src/sandbox/sandbox.ts");
+  const root = fs.mkdtempSync(join(tmpdir(), "hive-qa-state-"));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const qa = new Sandbox(root, "sample", "managed", async () =>
+    assert.fail("Unexpected fixture invocation"),
+  );
+  const id = "01900000-0000-7000-8000-000000000001";
+  qa.meta.workspace_id = id;
+  const state = join(root, ".local/state/hive");
+  const current = join(state, "workspaces", id);
+  fs.mkdirSync(current, { recursive: true });
+  assert.equal(qa.workspaceState(), current);
+  assert.equal(fs.existsSync(join(state, "v2")), false);
+  fs.mkdirSync(join(state, "v2"));
+  assert.throws(() => qa.workspaceState(), /Legacy Hive state/);
+});
+
 test("named diagnostics retain only bounded event fields and original stderr line numbers", async () => {
   const { diagnosticSummary } = await import("../src/platform/diagnostics.ts");
   const base = {

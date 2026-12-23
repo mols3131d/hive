@@ -12,7 +12,8 @@ Read this with the [Dolt v2 architecture](dolt-redesign.md), [MVP contract](dolt
 
 ## Contract selection and XDG layout
 
-Global user defaults live under `hive/`. The existing machine-local Resource bindings, workspace discovery, and runtime state remain under their documented `hive/v2/` XDG locations.
+Use this layout for fresh installations. Each environment has one directory
+under each XDG base, `hive/` for regular use and `hive-dev/` for development.
 
 Hive uses these Unix XDG and environment rules:
 
@@ -20,28 +21,75 @@ Hive uses these Unix XDG and environment rules:
 - Treat unset, empty, or relative values for `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` as absent and fall back to `$HOME/.config`, `$HOME/.local/share`, and `$HOME/.local/state`.
 - Never guess `HOME`. If a fallback or `~/` expansion requires `HOME` and `HOME` is unset, empty, or relative, fail closed with `INVALID_CONFIG`.
 - Never fabricate a fallback directory (such as `/tmp`) for `XDG_RUNTIME_DIR`. If `XDG_RUNTIME_DIR` is unset, empty, or relative, omit the Unix socket path and use an authenticated loopback endpoint (`127.0.0.1`).
-- Keep `XDG_CACHE_HOME/hive/v2/` reserved for future disposable caches; do not create or require it in MVP.
+- Keep `XDG_CACHE_HOME/hive/` reserved for future disposable caches; do not create or require it in MVP.
 
 | Surface | Path | Default fallback | Permissions | Shared / tracked |
 | --- | --- | --- | --- | --- |
 | Global defaults | `$XDG_CONFIG_HOME/hive/config.yml` | `$HOME/.config/hive/config.yml` | `0700` dir / `0600` file | Never |
-| Version 2 user configuration | `$XDG_CONFIG_HOME/hive/v2/config.yml` | `$HOME/.config/hive/v2/config.yml` | `0700` dir / `0600` file | Never |
-| User-local bindings | `$XDG_CONFIG_HOME/hive/v2/bindings.yml` | `$HOME/.config/hive/v2/bindings.yml` | `0700` dir / `0600` file | Never |
-| Default workspace candidate | `$XDG_DATA_HOME/hive/v2/userdata/` | `$HOME/.local/share/hive/v2/userdata/` | `0700` dir | Workspace-owned |
-| Local state and locks | `$XDG_STATE_HOME/hive/v2/` | `$HOME/.local/state/hive/v2/` | `0700` dir / `0600` file | Never |
-| Local runtime socket | `$XDG_RUNTIME_DIR/hive/v2/` | None (use loopback) | `0700` dir / `0600` sock | Never |
+| User-local bindings | `$XDG_CONFIG_HOME/hive/bindings.yml` | `$HOME/.config/hive/bindings.yml` | `0700` dir / `0600` file | Never |
+| Default workspace candidate | `$XDG_DATA_HOME/hive/userdata/` | `$HOME/.local/share/hive/userdata/` | `0700` dir | Workspace-owned |
+| Local state and locks | `$XDG_STATE_HOME/hive/` | `$HOME/.local/state/hive/` | `0700` dir / `0600` file | Never |
+| Local runtime socket | `$XDG_RUNTIME_DIR/hive/` | None (use loopback) | `0700` dir / `0600` sock | Never |
+
+### Existing installations and mixed layouts
+
+Keep the previous CLI, launcher, workspace and original environment together
+if you already use the `v2/` layout. Do not upgrade in place. Hive checks for
+an entry named `v2` under the selected namespace in the effective config,
+data, state and runtime directories. Even an empty directory, file or
+dangling link blocks operations with `INVALID_CONFIG`. Unsafe or unreadable
+paths also stop the check. This applies even with explicit selectors.
+The other environment's entries do not block this one.
+
+Hive never imports old defaults, moves data or recreates a missing lifecycle
+lock. Preserve the entire previous installation, including any interrupted
+registration, pending requests and transfer journal. Moving just the bindings
+can change the meaning of relative paths or a missing workspace field.
+Moving or recreating a registration can grant a second writer access.
+
+Use one build generation and the same HOME and XDG paths for every process
+that accesses an installation. Older binaries cannot observe the new lock
+and can create old state after a check. Hive rechecks before publishing
+authority and while verifying a launch, but cannot exclude an uncooperative
+writer. Never run both generations on the same workspace or change XDG
+paths to bypass a refusal.
+
+If old state appears while a new server is running, suspend all clients.
+With the exact new executable, original environment and canonical root from
+the launch, run `hive --json workspace stop --workspace /absolute/root`.
+For development use the matching `hive-dev` launcher. An explicit output
+format and workspace allow **only shutdown** through this conflict.
+Hive uses the new registration and existing lock, verifies the process,
+store and listener and requires `data.process_exit: pidfd_verified`.
+The old state remains untouched. Use the original build for any old server.
+If ownership or exit cannot be verified, preserve both installations and
+stop further operations. Keep both layouts offline until authority and
+pending requests have been reconciled.
+
+The path change leaves these independent compatibility rules in place.
+
+- Regular Hive keeps legacy work-root settings and local Project aliases
+  with their existing precedence and ambiguity checks. A workspace-root
+  `hive.yml` still blocks selection.
+- Fresh databases still bootstrap at schema 1. Keep schema 1 restore,
+  [slug migration](#project-slug-storage-migration) and schema 2 validation.
+  Registration versions 2 and 3 retain their separate authority checks.
+- Retain verified flag-based Dolt launches for recovery and shutdown,
+  and explicit reader endpoints for diagnostics and QA. Development
+  checks explicit reads against its own registered launch.
 
 ### Development workspaces on Linux
 
 The launcher sets `HIVE_DEV=1` for each child. A compatible build answers
-`hive dev capability` with the single line `hive-dev/1` without loading a
+`hive dev capability` with the single line `hive-dev/2` without loading a
 workspace or configuration. In development, substitute `hive-dev/` for
 `hive/` under each XDG base in this contract, including defaults, bindings,
 work-root attachments, registrations, locks and launch credentials. Use
 distinct loopback ports when both environments are running.
 
-Development workspace roots must be below `$XDG_DATA_HOME/hive-dev/v2/`,
-including explicit selections, initialization and restore targets.
+Development workspace roots must be below `$XDG_DATA_HOME/hive-dev/`,
+outside the reserved `drafts/` and `v2/` subtrees. This includes explicit
+selections, initialization and restore targets.
 Regular Hive refuses those roots. Development commands verify database
 selectors against the registered development launch and ignore inherited
 reader credentials. Installation upgrades and `sync` are disabled.
@@ -139,7 +187,7 @@ If interrupted, rerun the same command on the same stopped root. It can finish a
 
 ### User configuration (`config.yml`)
 
-Use `$XDG_CONFIG_HOME/hive/config.yml` with `version: 1`. When that file is absent, Hive reads `hive/v2/config.yml` with `version: 2` from the same XDG base. The version 2 reader retains compatibility with directory aliases in an absolute `XDG_CONFIG_HOME`. The new global file uses symlink-free traversal. The two versions accept the same default fields. Each relative workspace path resolves from its file's directory and follows the workspace path checks. A present global file replaces the older defaults as a unit. Invalid contents report an error when the file is selected. Users can leave the older files in place. Legacy Resource bindings that omit their workspace continue to use the default workspace from the version 2 file. When such a binding supplies the workspace and the CLI specifies the output format, the new global file is unused.
+Use `$XDG_CONFIG_HOME/hive/config.yml` with `version: 1`. Hive opens the file and its parent directories without following symlinks. A relative workspace path resolves from the file’s directory. A Resource binding that omits its workspace uses this default. If a binding supplies its own workspace and the CLI specifies the output format, Hive can skip reading the defaults.
 
 ```yaml
 version: 1
@@ -150,7 +198,7 @@ output:
 
 | Field | Type | Requirement |
 | --- | --- | --- |
-| `version` | integer | Required. Use `1` in `hive/config.yml` and `2` in `hive/v2/config.yml`. |
+| `version` | integer | Required. Use `1` in `hive/config.yml`. |
 | `workspace` | string | Optional local path to the default Dolt workspace root. |
 | `output.format` | string | Optional; `text` or `json`. |
 
@@ -250,9 +298,9 @@ For a different explicit workspace, supply the scope that the command needs. The
 
 ### Local Area and resource bindings
 
-Hive reads local Area and Resource bindings from the optional machine-local `$XDG_CONFIG_HOME/hive/v2/bindings.yml`. A binding maps a canonical resource directory to a registered Resource and optional scope. This also supports non-Git directories and keeps the binding file outside external projects.
+Hive reads local Area and Resource bindings from the optional machine-local `$XDG_CONFIG_HOME/hive/bindings.yml`. A binding maps a canonical resource directory to a registered Resource and optional scope. This also supports non-Git directories and keeps the binding file outside external projects.
 
-Example `$XDG_CONFIG_HOME/hive/v2/bindings.yml`:
+Example `$XDG_CONFIG_HOME/hive/bindings.yml`:
 
 ```yaml
 version: 2
@@ -286,25 +334,25 @@ Resolve workspace and scope in strict order:
 
 1. Explicit CLI flags (`--workspace`, `--area`, `--project`, `--resource`).
 2. Applicable verified local binding in `bindings.yml`.
-3. Global workspace default, with version 2 fallback as described above.
-4. Validated XDG default candidate (`$XDG_DATA_HOME/hive/v2/userdata/`).
+3. Global workspace default in `config.yml`.
+4. Validated XDG default candidate (`$XDG_DATA_HOME/hive/userdata/`).
 
 Refusal rules (fail closed):
 
 - **No fallback on explicit error:** An invalid or incompatible explicit CLI target fails immediately without consulting bindings, user defaults, or the XDG candidate.
 - **Verify the binding when used:** Reject an invalid selected binding or an incompatible bound workspace. Report the selected input source and a typed failure.
 - **Explicit workspace and scope:** A valid `--workspace` selects that workspace even when the invocation directory has a binding elsewhere. Ignore scope IDs from bindings for a different workspace. Explicit Area and Project IDs take precedence over matching-workspace defaults and must validate in the selected workspace. If the command still requires a scope and has no applicable selection, return a typed scope error.
-- **XDG candidate is read-only discovery:** Presence of `$XDG_DATA_HOME/hive/v2/userdata/` requires a valid `hive-workspace.yml` and compatible `db/`; it never authorizes initialization or policy adoption.
+- **XDG candidate is read-only discovery:** Presence of `$XDG_DATA_HOME/hive/userdata/` requires a valid `hive-workspace.yml` and compatible `db/`; it never authorizes initialization or policy adoption.
 - **Hook invocation boundary:** Optional `hook dispatch` requires an explicit or prebound target and must not fall back to the user default or XDG candidate.
 
 Every config, context, and doctor report records explicit source provenance and omits unavailable fields rather than inventing values:
 
 | Provenance field | Allowed values |
 | --- | --- |
-| `sources.workspace` | `cli`, `binding`, `work-root`, `global`, `user`, `xdg-default` |
+| `sources.workspace` | `cli`, `binding`, `work-root`, `global`, `xdg-default` |
 | `sources.area` | `cli`, `binding`, `work-root`, `issue` |
 | `sources.project` | `cli`, `binding`, `work-root` |
-| `sources.output_format` | `cli`, `global`, `user`, `default` |
+| `sources.output_format` | `cli`, `global`, `default` |
 
 Reports also include `workspace_id`, canonical `workspace_root`, `policy_revision`, and the nonsecret source file paths that contributed to resolution (`user_config`, `binding`, `descriptor`).
 
@@ -322,10 +370,10 @@ Reports also include `workspace_id`, canonical `workspace_root`, `policy_revisio
 
 ### Reserved state and runtime layout
 
-All machine-local operational state lives under `$XDG_STATE_HOME/hive/v2/` and `$XDG_RUNTIME_DIR/hive/v2/`, keyed by stable lowercase `workspace_id` so two workspaces cannot collide and a copied workspace at another path cannot silently acquire active writer authority.
+All machine-local operational state lives under `$XDG_STATE_HOME/hive/` and `$XDG_RUNTIME_DIR/hive/`, keyed by stable lowercase `workspace_id` so two workspaces cannot collide and a copied workspace at another path cannot silently acquire active writer authority.
 
 ```text
-$XDG_STATE_HOME/hive/v2/
+$XDG_STATE_HOME/hive/
 ├── workspaces/
 │   └── <workspace_id>/
 │       ├── lock                  # OS-held exclusive advisory lock (stable inode; never unlink/steal)
@@ -335,7 +383,7 @@ $XDG_STATE_HOME/hive/v2/
 │       └── server.json           # Owned Dolt SQL Server PID, start identity, nonce, endpoint ref
 └── diagnostics/                  # Optional redacted local diagnostics only
 
-$XDG_RUNTIME_DIR/hive/v2/         # Used only when XDG_RUNTIME_DIR is absolute and private
+$XDG_RUNTIME_DIR/hive/         # Used only when XDG_RUNTIME_DIR is absolute and private
 └── workspaces/
     └── <workspace_id>/
         └── dolt.sock             # Mode 0600 private Unix socket (when supported by pinned Dolt)
@@ -347,7 +395,7 @@ $XDG_RUNTIME_DIR/hive/v2/         # Used only when XDG_RUNTIME_DIR is absolute a
 
 #### Workspace status
 
-`hive --json workspace status [--workspace PATH]` uses the descriptor selector with explicit workspace, applicable local binding, user configuration, and XDG candidate precedence. It opens the versioned state directory and selected UUID directory without following symlinks. Missing state is valid. Status reports the descriptor UUID, canonical root, selection source, policy pin, and storage schema version. It makes no network connection by default.
+`hive --json workspace status [--workspace PATH]` uses the descriptor selector with explicit workspace, applicable local binding, user configuration, and XDG candidate precedence. It opens the Hive state directory and selected UUID directory without following symlinks. Missing state is valid. Status reports the descriptor UUID, canonical root, selection source, policy pin, and storage schema version. It makes no network connection by default.
 
 Status and the lifecycle commands consume strict UTF-8 JSON records, each bounded to 64 KiB, with no extra or duplicate fields. The following version 2 records apply to ordinary local installations. Linux [transfer enrollment](#enrolled-workspace-authority) replaces only the registration with version 3.
 
@@ -468,7 +516,7 @@ Frontmatter uses the same strict YAML parser rules (`deny_unknown_fields`, `<= 6
 ### Validation, atomic publication, and reads without an index
 
 - **Import (`conversation import`):**
-  1. Acquire the workspace's OS-held exclusive lock (`$XDG_STATE_HOME/hive/v2/workspaces/<workspace_id>/lock`).
+  1. Acquire the workspace's OS-held exclusive lock (`$XDG_STATE_HOME/hive/workspaces/<workspace_id>/lock`).
   2. Validate workspace identity (`hive-workspace.yml`, `active-root.json`, and `db/` `workspace_meta.workspace_id`) and verify the target Queen is registered and **active** (`bots.retired_at IS NULL`). Reject retired Queens on new imports.
   3. Validate the explicit `--file` (regular file, `O_NOFOLLOW`, no traversal/symlink escape) or `--stdin` input as UTF-8 within size bounds, compute `body_sha256`, and allocate a fresh UUIDv7 `conversation_id`.
   4. Ensure `conversations/bots/<bot_id>/` exists (`0700`, no symlink escape), write the complete frontmatter and verbatim body to a sibling temporary file (`.tmp-<conversation_id>-<nonce>`, mode `0600`), and `fsync` the temporary file.

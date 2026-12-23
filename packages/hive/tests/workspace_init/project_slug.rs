@@ -469,7 +469,7 @@ esac
         let state = device
             .fixture
             .0
-            .join("state/hive/v2/workspaces")
+            .join("state/hive/workspaces")
             .join(&workspace);
         let marker = state.join("project-slug-migration.json");
         assert!(marker.is_file(), "{phase}: {interrupted:?}");
@@ -848,13 +848,15 @@ fn register_device_fixture(device: &Device, root: &Path, workspace: &str) {
     let state = device
         .fixture
         .0
-        .join("state/hive/v2/workspaces")
+        .join("state/hive/workspaces")
         .join(workspace);
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&state)
         .unwrap();
+    fs::write(state.join("lock"), b"").unwrap();
+    fs::set_permissions(state.join("lock"), fs::Permissions::from_mode(0o600)).unwrap();
     let registration = state.join("active-root.json");
     fs::write(
         &registration,

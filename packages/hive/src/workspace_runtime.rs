@@ -46,10 +46,7 @@ where
     with_registered(
         options,
         format,
-        !matches!(
-            command,
-            WorkspaceCommand::Start { .. } | WorkspaceCommand::MigrateProjectSlugs
-        ),
+        matches!(command, WorkspaceCommand::Stop),
         |workspace, state, check_selection| {
             if matches!(command, WorkspaceCommand::MigrateProjectSlugs) {
                 return migration::run(workspace, state, check_selection);
@@ -90,6 +87,7 @@ where
                         workspace,
                         dolt_bin,
                         parse_port(port)?,
+                        check_selection,
                     )
                 }
                 WorkspaceCommand::Stop => {
@@ -109,7 +107,7 @@ where
 fn with_registered<T>(
     options: &CommonOptions,
     format: &mut Format,
-    existing_lock: bool,
+    stopping: bool,
     operation: impl FnOnce(
         &Candidate,
         &ScopedDirectory,
@@ -123,15 +121,16 @@ fn with_registered<T>(
         .ok_or_else(|| unverified("No active-root registration exists for this workspace."))?;
     require_private_dir(&state)?;
     require_local_filesystem(&state)?;
-    let held = if existing_lock {
-        lock_file(regular(&state, "lock")?, libc::LOCK_EX)?
-    } else {
-        lock(&state)?
-    };
+    // All registrations publish a stable lock. Never recreate a missing
+    // inode, which could still be held by a different process.
+    let held = lock_file(regular(&state, "lock")?, libc::LOCK_EX)?;
 
     // Resolve again after taking the lock. A moved path or replaced descriptor
     // must not give a different root or UUID access to this state.
     let check_selection = || -> Result<(), HiveError> {
+        if !stopping {
+            crate::local_path::check_layout()?;
+        }
         let selected = read_explicit(&workspace.root.path)?;
         if !same_file(&held, &regular(&state, "lock")?)?
             || workspace.root.file_identity()? != selected.root.file_identity()?
@@ -159,7 +158,7 @@ pub(super) fn backup(
     with_registered(
         options,
         format,
-        true,
+        false,
         |workspace, state, check_selection| {
             let store = recovery::Store::open(&workspace.root)?;
             let (db, native, noms) = (&store.db, &store.dolt, &store.noms);
@@ -238,6 +237,7 @@ fn start(
     workspace: &Candidate,
     executable: &Path,
     port: NonZeroU16,
+    check_selection: &dyn Fn() -> Result<(), HiveError>,
 ) -> Result<Value, HiveError> {
     let id = workspace.workspace_id();
     let root = json_path(&workspace.root.path)?;
@@ -310,6 +310,7 @@ fn start(
         require_private_file(&regular(&run, SERVER_CONFIG)?)?;
         require_private_file(&regular(&run, CONFIG_ID)?)?;
         sync(&run)?;
+        check_selection()?;
         record_launch_intent(state, &run, db, &nonce)?;
         Ok(config)
     };
@@ -354,6 +355,7 @@ fn start(
         };
         wait_for_listener(&handle, &proc, port)?;
         let identity = verify(&server, state, &run, noms, &handle)?;
+        check_selection()?;
         if identity["storage_schema_version"] != workspace.storage_schema_version() {
             return Err(schema_mismatch());
         }
@@ -653,6 +655,7 @@ fn with_selected_runtime<T>(
     }
     let lock = lock_file(regular(&state, "lock")?, lock_mode)?;
     let check_selection = || -> Result<bool, HiveError> {
+        crate::local_path::check_layout()?;
         migration::require_idle(&state)?;
         let selected = read_explicit(&workspace.root.path)?;
         let lock_now = regular(&state, "lock")?.metadata().map_err(io_error)?;
@@ -1297,19 +1300,6 @@ fn run_checked(command: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>, H
         let _ = child.wait();
     }
     result
-}
-
-fn lock(state: &ScopedDirectory) -> Result<File, HiveError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(at(state, "lock"))
-        .map_err(io_error)?;
-    lock_file(file, libc::LOCK_EX)
 }
 
 fn lock_file(file: File, mode: libc::c_int) -> Result<File, HiveError> {

@@ -423,13 +423,13 @@ export class Sandbox {
   }
 
   workspaceState(): string {
-    return canonical(
-      join(
-        this.env.XDG_STATE_HOME,
-        "hive/v2/workspaces",
-        uuid(this.meta.workspace_id),
-      ),
-    );
+    const state = canonical(join(this.env.XDG_STATE_HOME, "hive"));
+    // A retained sandbox may still pin a CLI that creates the old layout.
+    if (info(join(state, "v2")))
+      throw new QAError(
+        "Legacy Hive state detected. Preserve this sandbox and check the QA recovery instructions.",
+      );
+    return canonical(join(state, "workspaces", uuid(this.meta.workspace_id)));
   }
 
   async assertStopped(): Promise<Product> {

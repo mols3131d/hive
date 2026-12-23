@@ -707,12 +707,11 @@ fn malformed_dolt_list_project_preserves_late_and_json_options() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn configured_early_errors_use_cli_global_and_legacy_output_preferences() {
+fn configured_early_errors_use_cli_and_global_output_preferences() {
     let sandbox = Sandbox::new();
     let global = sandbox.0.join("hive/config.yml");
-    let legacy = sandbox.0.join("hive/v2/config.yml");
-    fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-    fs::write(&legacy, "version: 2\noutput:\n  format: json\n").unwrap();
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    fs::write(&global, "version: 1\noutput:\n  format: json\n").unwrap();
     let endpoint = ["issue", "list", "--port", "synthetic-invalid-port"];
     let artifact = ["artifact", "list", "--limit", "0"];
     for (args, command) in [(&endpoint, "issue list"), (&artifact, "artifact list")] {
@@ -2394,7 +2393,7 @@ fn conversation_show_rejects_default_selection_and_preserves_late_json() {
     let selectors = ["--bot", uuid, "--id", uuid];
     let late = ["--json"];
     let command = ["conversation", "show"];
-    let default = sandbox.0.join(".local/share/hive/v2/userdata");
+    let default = sandbox.0.join(".local/share/hive/userdata");
     fs::create_dir_all(&default).unwrap();
     fs::write(
         default.join("hive-workspace.yml"),
@@ -3029,7 +3028,7 @@ fn workspace_recover_keeps_the_marker_on_unavailable_evidence() {
         fs::create_dir(target).unwrap();
         fs::write(target.join("hive-workspace.yml"), &descriptor).unwrap();
     }
-    let state = sandbox.0.join(".local/state/hive/v2/workspaces").join(uuid);
+    let state = sandbox.0.join(".local/state/hive/workspaces").join(uuid);
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)

@@ -232,7 +232,10 @@ mod linux {
             .map_err(io_error)?;
         sync_tree_with_links(&payload_dir, Path::new(""), &links)?;
 
-        let publish = || target.publish(&manifest.workspace_id, &stage_dir, &payload_dir);
+        let publish = || {
+            crate::local_path::check_layout()?;
+            target.publish(&manifest.workspace_id, &stage_dir, &payload_dir)
+        };
         if import {
             crate::workspace_init::register_import(
                 &source.path,

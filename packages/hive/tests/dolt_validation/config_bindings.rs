@@ -84,7 +84,7 @@ fn verifies_resolved_binding_against_committed_scope() {
         "a".repeat(40)
     );
     fs::write(&descriptor, &descriptor_contents).unwrap();
-    let config = fixture.root.join("home/.config/hive/v2");
+    let config = fixture.root.join("home/.config/hive");
     fs::create_dir_all(&config).unwrap();
     let binding_path = config.join("bindings.yml");
     let set_binding = |resource: &str, defaults: &str| {

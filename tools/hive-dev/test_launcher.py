@@ -24,7 +24,7 @@ with open(os.environ["TRACE"], "a") as trace:
 if args == ["dev", "capability"]:
     if "REPLACE" in os.environ:
         Path(os.environ["REPLACE"]).replace(os.environ["BUILD"])
-    sys.stdout.write(os.getenv("CAPABILITY", "hive-dev/1\n"))
+    sys.stdout.write(os.getenv("CAPABILITY", "hive-dev/2\n"))
     sys.exit(int(os.getenv("PROBE_STATUS", "0")))
 if args[:5] == ["--json", "config", "show", "--scope", "work-root"]:
     root = os.environ["WORK_ROOT"]
@@ -154,6 +154,24 @@ class LauncherTest(unittest.TestCase):
         self.invoke("hive-dev", "issue", "ready", XDG_CONFIG_HOME="")
         self.invoke("hive-dev", "issue", "ready", HOME="relative", status=1)
 
+    def test_legacy_layout_or_protocol_preserves_selection(self):
+        selected = Path(self.xdg["XDG_CONFIG_HOME"]) / "hive-dev/selected"
+        before = selected.lstat()
+        replacement = executable(self.other / "new build", FAKE)
+        self.invoke("hive-dev", "--select", replacement, CAPABILITY="hive-dev/1\n", status=1)
+        for key, base in self.xdg.items():
+            if key == "XDG_CACHE_HOME":
+                continue
+            old = Path(base) / "hive-dev/v2"
+            old.mkdir(parents=True)
+            self.invoke("hive-dev", "--select", replacement, status=1)
+            old.rmdir()
+            old.symlink_to("missing")
+            self.invoke("hive-dev", "--select", replacement, status=1)
+            old.unlink()
+            self.assertTrue(os.path.samestat(before, selected.lstat()))
+            self.assertEqual(selected.readlink(), self.build)
+
     def test_config_cannot_redirect_to_regular_hive(self):
         config = self.home / ".config"
         regular = config / "hive"
@@ -185,7 +203,7 @@ class LauncherTest(unittest.TestCase):
             #include <unistd.h>
             int main(int argc, char **argv) {
                 if (argc == 3 && !strcmp(argv[1], "dev") && !strcmp(argv[2], "capability"))
-                    puts("hive-dev/1");
+                    puts("hive-dev/2");
                 else
                     printf("%ld\n", (long)getpid());
                 return 0;
@@ -211,10 +229,10 @@ class LauncherTest(unittest.TestCase):
         before = len(self.events())
         for response in (
             "",
-            "hive-dev/2\n",
-            "hive-dev/1\n\n",
-            "hive-dev/1 \n",
-            "extra\nhive-dev/1\n",
+            "hive-dev/1\n",
+            "hive-dev/2\n\n",
+            "hive-dev/2 \n",
+            "extra\nhive-dev/2\n",
         ):
             self.invoke("hive-dev", "issue", "create", CAPABILITY=response, status=1)
         self.invoke("hive-dev", "issue", "create", PROBE_STATUS="1", status=1)

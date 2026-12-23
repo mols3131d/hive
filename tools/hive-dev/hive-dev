@@ -87,8 +87,8 @@ def checked_build(path, env):
     if not stat.S_ISREG(info.st_mode) or os.path.samestat(info, os.stat(__file__)):
         fail("select a Hive executable, not a directory or the launcher")
     probe = probe_build(path, fd, env, "dev", "capability")
-    if probe.returncode != 0 or probe.stdout != b"hive-dev/1\n":
-        fail("unsupported Hive build (expected hive-dev/1)")
+    if probe.returncode != 0 or probe.stdout != b"hive-dev/2\n":
+        fail("unsupported Hive build (expected hive-dev/2)")
     return fd
 
 
@@ -122,6 +122,31 @@ def check_attachment(path, fd, env, root, args):
         check(*overrides)
 
 
+def check_layout(home):
+    # The capability probe is deliberately independent of local configuration.
+    # Check before changing the launcher or the selected executable.
+    for key, fallback in (
+        ("XDG_CONFIG_HOME", home / ".config"),
+        ("XDG_DATA_HOME", home / ".local/share"),
+        ("XDG_STATE_HOME", home / ".local/state"),
+        ("XDG_RUNTIME_DIR", None),
+    ):
+        base = Path(os.environ.get(key, ""))
+        if not base.is_absolute():
+            base = fallback
+        if base is None:
+            continue
+        root = base / "hive-dev"
+        try:
+            for parent in (*reversed(root.parents), root):
+                if not stat.S_ISDIR(parent.lstat().st_mode):
+                    fail("expected real XDG directories without symlinks")
+            (root / "v2").lstat()
+        except FileNotFoundError:
+            continue
+        fail("legacy hive-dev/v2 detected. Keep the previous launcher and build")
+
+
 def selection_file(home):
     base = Path(os.environ.get("XDG_CONFIG_HOME", ""))
     config = (base if base.is_absolute() else home / ".config") / "hive-dev"
@@ -130,11 +155,12 @@ def selection_file(home):
     return config / "selected"
 
 
-def select_build(selected, args, env):
+def select_build(home, selected, args, env):
     if len(args) != 2 or not args[1]:
         fail("usage: hive-dev --select PATH")
     path = Path(os.path.realpath(args[1], strict=True))
     os.close(checked_build(path, env))
+    check_layout(home)
     if selected.exists() and not selected.is_symlink():
         fail("refusing to replace an unrelated file at the selection path")
     selected.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -162,6 +188,7 @@ def main(args):
     if is_alias:
         root = check_project()
     elif args == ["--install"]:
+        check_layout(home)
         return install(launcher, alias)
     elif args[:1] == ["--project-exec"]:
         start_project(alias, args[1:], env)
@@ -169,7 +196,7 @@ def main(args):
     selected = selection_file(home)
     env.update(HIVE_DEV="1", _HIVE_DEV_RUNNING="1")
     if not is_alias and args[:1] == ["--select"]:
-        return select_build(selected, args, env)
+        return select_build(home, selected, args, env)
 
     try:
         path = selected.readlink()

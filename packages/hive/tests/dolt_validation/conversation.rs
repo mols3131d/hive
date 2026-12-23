@@ -586,7 +586,7 @@ fn conversation_import_requires_explicit_input_and_an_unblocked_runtime_lock() {
         descriptor(&workspace_id),
     )
     .unwrap();
-    let state = root.path().join("hive/v2/workspaces").join(&workspace_id);
+    let state = root.path().join("hive/workspaces").join(&workspace_id);
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
     let lock = fs::File::create(state.join("lock")).unwrap();
@@ -691,9 +691,11 @@ fn conversation_import_uses_the_committed_registry_of_the_owned_runtime() {
     )
     .unwrap();
     let state_home = fixture.root.join("state");
-    let state = state_home.join("hive/v2/workspaces").join(&workspace_id);
+    let state = state_home.join("hive/workspaces").join(&workspace_id);
     fs::create_dir_all(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(state.join("lock"), b"").unwrap();
+    fs::set_permissions(state.join("lock"), fs::Permissions::from_mode(0o600)).unwrap();
     fs::write(
         state.join("active-root.json"),
         serde_json::json!({

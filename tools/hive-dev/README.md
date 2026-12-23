@@ -2,6 +2,20 @@
 
 Run a trusted local Hive build across projects. The launcher sets `HIVE_DEV=1` only for Hive, which uses separate `hive-dev/` directories under the same XDG bases. Keep `HIVE_DEV` unset in your shell.
 
+## Check the launcher and build
+
+For a fresh environment use the launcher and Hive build from this checkout
+(`hive-dev/2`). A previous `hive-dev/v2/` installation requires its original
+launcher and build (`hive-dev/1`). Preserve the original executable path,
+including any selected Cargo build. A rebuild at that path can replace the
+binary behind the selection link. Each launcher rejects the other protocol.
+
+Installation and selection check the development XDG directories for old
+state. A refusal leaves the existing selection intact. If old state appears
+after a new launch, use the matching new launcher with
+`hive-dev --json workspace stop --workspace /absolute/root` and follow the
+[mixed layout procedure](../../docs/architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts).
+
 ## Install once and select a build
 
 On Linux or Ubuntu WSL2, the launcher requires `/usr/bin/python3` 3.10+, procfs and hard links under `~/.local`. Run from a reviewed Hive checkout.
@@ -15,7 +29,7 @@ cargo build --locked -p hive
 
 If needed, append `~/.local/bin` with `export PATH="$PATH:$HOME/.local/bin"` to preserve regular Hive priority. Check `command -v hive-dev` or use the absolute path above.
 
-Repeat `hive-dev --select PATH` to switch builds. Selection and each run execute `dev capability` and require a successful `hive-dev/1` response. Keep the selected executable available.
+Repeat `hive-dev --select PATH` to switch builds. Selection and each run execute `dev capability` and require a successful `hive-dev/2` response. Keep the selected executable available.
 
 ## Initialize or import a workspace
 
@@ -27,15 +41,16 @@ umask 077
 export PATH="${dolt%/*}:$PATH"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 case $data in /*) ;; *) data="$HOME/.local/share" ;; esac
-mkdir -p "$data/hive-dev/v2"
+mkdir -p "$data/hive-dev"
 ```
 
 Choose **one** option. Both register a fresh development workspace.
+Keep the `drafts/` and `v2/` subtrees reserved.
 
 ### Start empty
 
 ```sh
-workspace="$data/hive-dev/v2/trial"
+workspace="$data/hive-dev/trial"
 mkdir "$workspace"
 hive-dev workspace doctor --target "$workspace"
 hive-dev workspace init --target "$workspace" --register-runtime
@@ -47,7 +62,7 @@ Only this command imports a [verified regular Hive backup](../../docs/guides/cli
 
 ```sh
 backup=/absolute/path/to/verified-backup
-workspace="$data/hive-dev/v2/imported"
+workspace="$data/hive-dev/imported"
 hive-dev dev import --source "$backup" --target "$workspace"
 ```
 
@@ -69,7 +84,7 @@ version: 1
 workspaces:
   - alias: trial
     workspace_id: 01900000-0000-7000-8000-000000000001
-    root: /home/example/.local/share/hive-dev/v2/trial
+    root: /home/example/.local/share/hive-dev/trial
 ```
 
 From **each project root**, use the verified IDs. `--workspace-slug` saves the attachment outside the checkout. Verify the scope before writing.

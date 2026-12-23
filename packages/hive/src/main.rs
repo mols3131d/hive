@@ -85,7 +85,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     }
     #[cfg(target_os = "linux")]
     if let Command::Dev(cli::DevCommand::Capability) = &invocation.command {
-        return if writeln!(std::io::stdout().lock(), "hive-dev/1").is_ok() {
+        return if writeln!(std::io::stdout().lock(), "hive-dev/2").is_ok() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
@@ -107,6 +107,18 @@ fn dispatch(invocation: Invocation) -> ExitCode {
                 "Installation upgrades and authority transfers are unavailable in hive-dev.",
             ),
         );
+    }
+    #[cfg(unix)]
+    // If an older binary appeared after launch, the operator must still be
+    // able to stop our server. Explicit selectors bypass all config defaults.
+    if !(matches!(
+        invocation.command,
+        Command::Workspace(WorkspaceAction::Runtime(WorkspaceCommand::Stop))
+    ) && invocation.common.workspace.is_some()
+        && invocation.common.format.is_some())
+        && let Err(error) = local_path::check_layout()
+    {
+        return output::failure(format, Some(name), None, error);
     }
     diagnostics::stage(Stage::Operation);
     #[cfg(target_os = "linux")]

@@ -228,7 +228,7 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
         let id = before["data"]["workspace_id"].as_str().unwrap();
         let assets = asset_commit(device, root);
         let args = args(device, root, id, policy, assets.trim());
-        let state = device.fixture.0.join("state/hive/v2/workspaces").join(id);
+        let state = device.fixture.0.join("state/hive/workspaces").join(id);
         let guard = state.join("lock");
         let pending = state.join("pending-request.json");
         let contents = || {

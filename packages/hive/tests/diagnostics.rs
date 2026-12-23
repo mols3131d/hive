@@ -165,7 +165,7 @@ fn status_and_inconclusive_recovery_preserve_pending_evidence() {
         ),
     )
     .unwrap();
-    let state = root.join(".local/state/hive/v2/workspaces").join(WORKSPACE);
+    let state = root.join(".local/state/hive/workspaces").join(WORKSPACE);
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

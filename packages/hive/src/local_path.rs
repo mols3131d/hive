@@ -13,6 +13,39 @@ pub(crate) fn namespace() -> &'static str {
     if development() { "hive-dev" } else { "hive" }
 }
 
+#[cfg(unix)]
+fn xdg_roots() -> impl Iterator<Item = PathBuf> {
+    let home = absolute_env("HOME");
+    [
+        xdg_base("XDG_CONFIG_HOME", home.as_deref(), ".config"),
+        xdg_base("XDG_DATA_HOME", home.as_deref(), ".local/share"),
+        xdg_base("XDG_STATE_HOME", home.as_deref(), ".local/state"),
+        absolute_env("XDG_RUNTIME_DIR"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|base| base.join(namespace()))
+}
+
+// Never open a legacy entry. Even an empty directory or dangling link may
+// represent an interrupted installation with a different lifecycle lock.
+#[cfg(unix)]
+pub(crate) fn check_layout() -> Result<(), HiveError> {
+    for root in xdg_roots() {
+        let directory = match crate::config_file::ScopedDirectory::open_absolute(&root) {
+            Ok(directory) => directory,
+            Err(error) if matches!(error.code, ErrorCode::NotFound) => continue,
+            Err(error) => return Err(error),
+        };
+        if directory.contains(c"v2")? {
+            return Err(invalid(
+                "Legacy XDG v2 state detected. Keep it intact and use the previous Hive build with its original environment.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 // Compare an untrusted target to the explicit root without inspecting a
 // different workspace. An equal spelling still needs a no-follow traversal.
 #[cfg(unix)]
@@ -34,6 +67,10 @@ pub(crate) fn normalized_root(path: &Path) -> PathBuf {
 // absolute spelling before opening a descriptor or staging a new workspace.
 #[cfg(unix)]
 pub(crate) fn check_workspace_path(path: &Path) -> Result<(), HiveError> {
+    let path = normalized_root(path);
+    if xdg_roots().any(|root| path.starts_with(normalized_root(&root).join("v2"))) {
+        return Err(invalid("The legacy XDG v2 path is reserved."));
+    }
     let Some(data) = xdg_base(
         "XDG_DATA_HOME",
         absolute_env("HOME").as_deref(),
@@ -47,13 +84,14 @@ pub(crate) fn check_workspace_path(path: &Path) -> Result<(), HiveError> {
             Ok(())
         };
     };
-    let managed = data.join("hive-dev/v2");
-    let path = normalized_root(path);
-    let managed = normalized_root(&managed);
+    let managed = normalized_root(&data).join("hive-dev");
     if development() {
-        if path == managed || !path.starts_with(&managed) {
+        if path == managed
+            || !path.starts_with(&managed)
+            || path.starts_with(managed.join("drafts"))
+        {
             return Err(invalid(
-                "Select a development workspace under XDG_DATA_HOME/hive-dev/v2.",
+                "Select a development workspace below XDG_DATA_HOME/hive-dev, outside drafts and v2.",
             ));
         }
     } else if path.starts_with(&managed) {
