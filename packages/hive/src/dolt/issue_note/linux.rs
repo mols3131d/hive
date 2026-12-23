@@ -8,11 +8,11 @@ use crate::dolt::{
     context_evidence::read_evidence_bytes,
     context_workflow as workflow, is_uuid, is_uuid_v7,
     issue_note_fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
-    issue_note_receipt::{NoteEvidence, NoteResult},
+    issue_note_receipt::{NoteProof, NoteResult},
     read_error,
     scope::require_active_area,
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, WriteIdentity, digest, invalid, new_uuid_v7,
+        self, Kind, Mutation, Proof, StagedMutation, WriteIdentity, digest, invalid, new_uuid_v7,
     },
 };
 
@@ -60,7 +60,7 @@ pub(in crate::dolt) fn write_resolved(
         content: json!({"kind": args.kind, "body_sha256": request.body_sha256}),
         effect: "Append one holder note and advance the Issue revision. Keep the Claim.",
     }
-    .run(workspace, target, &args.review, |fingerprint, decision| {
+    .run_routine(workspace, target, &args.review, |fingerprint, decision| {
         let request = Request {
             fingerprint,
             ..request
@@ -122,14 +122,26 @@ impl<'a> Request<'a> {
         })
     }
 
-    fn verify_decision(
-        &self,
-        decision: &Decision<NoteEvidence>,
-        now: OffsetDateTime,
-    ) -> Result<(), HiveError> {
-        let e = &decision.evidence;
-        if decision.decision != "allow"
-            || e.version != 1
+    fn verify_decision(&self, decision: &NoteProof, now: OffsetDateTime) -> Result<(), HiveError> {
+        let e = match decision {
+            Proof::Routine { routine, scope } => {
+                return (scope.area_id == self.area
+                    && scope.issue_id == self.args.issue
+                    && scope.expected_issue_revision == self.expected
+                    && scope.claim_id == self.args.claim
+                    && routine.verifies(
+                        Kind::Note,
+                        self.workspace,
+                        &self.args.actor,
+                        &self.args.request_id,
+                        &self.fingerprint,
+                    ))
+                .then_some(())
+                .ok_or_else(workflow::unverified);
+            }
+            Proof::Reviewed(e) => e,
+        };
+        if e.version != 1
             || e.operation != KIND
             || e.workspace_id != self.workspace
             || e.request_id != self.args.request_id
@@ -233,11 +245,15 @@ fn verify_issue(
 
 struct Note<'a> {
     request: Request<'a>,
-    decision: Decision<NoteEvidence>,
+    decision: NoteProof,
 }
 
 impl Mutation for Note<'_> {
     type Guard = ();
+
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.decision.routine()
+    }
 
     fn identity(&self) -> WriteIdentity<'_> {
         let args = self.request.args;
@@ -248,7 +264,7 @@ impl Mutation for Note<'_> {
             record_id: Some(&args.issue),
             actor: &args.actor,
             fingerprint: &self.request.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
@@ -257,7 +273,7 @@ impl Mutation for Note<'_> {
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, Kind::Note)
+        writes::encode(&self.decision, Kind::Note)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {

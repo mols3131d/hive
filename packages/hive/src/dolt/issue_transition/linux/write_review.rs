@@ -1,6 +1,5 @@
-//! Operator-supplied observations for reviewable lifecycle requests.
+//! Execution and review observations for lifecycle requests.
 use super::*;
-use crate::cli::IssueAcceptArgs;
 use crate::dolt::context_resolve::observe_time;
 
 pub(super) fn observation(
@@ -26,10 +25,35 @@ pub(super) fn observation(
 }
 
 impl<'a> Request<'a> {
+    pub(super) fn review_decision(
+        &self,
+        args: &IssueReviewArgs,
+    ) -> Result<ReviewDecision, HiveError> {
+        let (Some(reviewer), Some(reviewed_at)) = (&args.reviewer_ref, &args.reviewed_at) else {
+            return Err(invalid(
+                "Supply the independent review with --reviewer-ref and --reviewed-at.",
+            ));
+        };
+        let now = observe_time()?;
+        if reviewer != self.actor || !workflow::parse_time(reviewed_at).is_some_and(|t| t <= now) {
+            return Err(workflow::unverified());
+        }
+        Ok(ReviewDecision {
+            binding: self.review.ok_or_else(workflow::unverified)?.clone(),
+            outcome: match self.operation {
+                Operation::Accept => ReviewOutcome::Accept,
+                Operation::RequestChanges => ReviewOutcome::RequestChanges,
+                _ => return Err(workflow::unverified()),
+            },
+            reviewer_ref: reviewer.clone(),
+            reviewed_at: reviewed_at.clone(),
+        })
+    }
+
     pub(super) fn for_review(
         &self,
         fingerprint: String,
-        acceptance: Option<&IssueAcceptArgs>,
+        acceptance: Option<&IssueReviewArgs>,
     ) -> Result<writes::review::Request<'a>, HiveError> {
         let mut scope = json!({
             "area_id": self.area, "issue_id": self.issue,
@@ -58,26 +82,9 @@ impl<'a> Request<'a> {
             }
             Operation::Accept => {
                 let args = acceptance.ok_or_else(workflow::unverified)?;
-                let (Some(reviewer), Some(reviewed_at)) = (&args.reviewer_ref, &args.reviewed_at)
-                else {
-                    return Err(invalid(
-                        "Supply the independent review with --reviewer-ref and --reviewed-at.",
-                    ));
-                };
-                let now = observe_time()?;
-                if reviewer != self.actor
-                    || !workflow::parse_time(reviewed_at).is_some_and(|t| t <= now)
-                {
-                    return Err(workflow::unverified());
-                }
-                scope["review"] = json!(ReviewDecision {
-                    binding: self.review.ok_or_else(workflow::unverified)?.clone(),
-                    outcome: ReviewOutcome::Accept,
-                    reviewer_ref: reviewer.clone(),
-                    reviewed_at: reviewed_at.clone(),
-                });
+                scope["review"] = json!(self.review_decision(args)?);
                 // Authorization is outside the v1 receipt fingerprint.
-                content["approval_sha256"] = json!(digest(args.review.approval.as_bytes()));
+                content["approval_sha256"] = json!(digest(args.approval.as_bytes()));
                 "Accept the exact submission and close the Issue as done. The issuer must be the independent reviewer and authorization must match --approval."
             }
             _ => return Err(invalid("This transition requires --evidence-file.")),
@@ -91,5 +98,82 @@ impl<'a> Request<'a> {
             content,
             effect,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routine_review_binds_observation_and_cannot_be_supplied_as_a_decision() {
+        let binding = ReviewBinding {
+            submission_id: "01912345-0000-7000-8000-000000000005".into(),
+            body_sha256: digest(b"synthetic outcome"),
+            cancelled_child_ids: vec![],
+        };
+        let request = Request {
+            operation: Operation::RequestChanges,
+            workspace: "01912345-0000-7000-8000-000000000001",
+            area: "01912345-0000-7000-8000-000000000002",
+            issue: "01912345-0000-7000-8000-000000000003",
+            actor: "reviewer",
+            id: "01912345-0000-7000-8000-000000000004",
+            expected: "rev",
+            holder: None,
+            stopped: None,
+            result_evidence_ref: None,
+            epic: None,
+            review: Some(&binding),
+            reason_sha256: None,
+        };
+        let at = "2026-01-02T00:00:00Z";
+        let now = workflow::parse_time(at).unwrap();
+        let fingerprint = request.fingerprint(Some(("review", at)));
+        assert_ne!(request.fingerprint(None), fingerprint);
+        assert_ne!(request.fingerprint(Some(("other", at))), fingerprint);
+        assert_ne!(
+            request.fingerprint(Some(("review", "2026-01-01T00:00:00Z"))),
+            fingerprint
+        );
+
+        let proof = |role, reviewer: &str| {
+            Proof::Routine(Box::new(RoutineTransition {
+                routine: writes::Routine::new(
+                    role,
+                    Kind::Transition(request.operation),
+                    request.workspace,
+                    request.actor,
+                    request.id,
+                    &fingerprint,
+                ),
+                approval_ref: Some("review".into()),
+                review: Some(ReviewDecision {
+                    binding: binding.clone(),
+                    outcome: ReviewOutcome::RequestChanges,
+                    reviewer_ref: reviewer.into(),
+                    reviewed_at: at.into(),
+                }),
+            }))
+        };
+        let valid = proof(AgentRole::Overlord, request.actor);
+        assert!(request.verify(&valid, &fingerprint, now).is_ok());
+        assert!(
+            request
+                .verify(&valid, &fingerprint, now - time::Duration::seconds(1))
+                .is_err()
+        );
+        assert!(
+            request
+                .verify(&proof(AgentRole::Queen, "different"), &fingerprint, now)
+                .is_err()
+        );
+        assert!(
+            request
+                .verify(&proof(AgentRole::Drone, request.actor), &fingerprint, now)
+                .is_err()
+        );
+        let supplied = json!({"decision": "allow", "evidence": valid}).to_string();
+        assert!(serde_json::from_str::<Decision<Evidence>>(&supplied).is_err());
     }
 }

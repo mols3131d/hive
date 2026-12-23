@@ -96,10 +96,11 @@ pub(in crate::dolt) fn check_receipt(
         return Err(workflow::unverified());
     }
     let result: ResultRow = receipt.decode_result()?;
-    let evidence: Evidence = receipt.decode_evidence()?;
+    let proof: LinkProof = receipt.decode_evidence()?;
     let created = workflow::parse_time(&receipt.created_at).ok_or_else(pending_commit_uncertain)?;
-    evidence
+    proof
         .verify(
+            operation,
             &snapshot.workspace_id,
             request,
             actor,
@@ -107,10 +108,16 @@ pub(in crate::dolt) fn check_receipt(
             created,
         )
         .map_err(|_| pending_commit_uncertain())?;
-    let link = evidence.link;
-    if receipt.authorization_ref != evidence.authorization_ref
-        || evidence.operation != operation
-        || result.version != 1
+    if receipt.kind != operation.name()
+        || receipt.authorization_ref != proof.authorization_ref(|e| &e.authorization_ref)
+    {
+        return Err(pending_commit_uncertain());
+    }
+    let link = match proof {
+        Proof::Reviewed(evidence) => evidence.link,
+        Proof::Routine { scope, .. } => scope.link,
+    };
+    if result.version != 1
         || area != Some(link.area_id.as_str())
         || result.area_id != link.area_id
         || result.issue_id != link.issue_id

@@ -16,7 +16,7 @@ use crate::dolt::{
     records::{self, RecordReader},
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
+        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7,
     },
 };
@@ -97,6 +97,16 @@ impl Relation<'_> {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineScope {
+    issue: Endpoint,
+    old_parent: Option<Endpoint>,
+    parent: Option<Endpoint>,
+}
+
+type RelationProof = Proof<Evidence, RoutineScope>;
+
 struct Request<'a> {
     workspace: &'a str,
     request: &'a str,
@@ -123,10 +133,34 @@ impl Request<'_> {
 
     fn verify(
         &self,
-        evidence: &Evidence,
+        proof: &RelationProof,
         fingerprint: &str,
         now: OffsetDateTime,
     ) -> Result<(), HiveError> {
+        let evidence = match proof {
+            Proof::Routine { routine, scope } => {
+                // A cross-Area edit still needs explicit decisions for every endpoint.
+                return (self.relation.valid()
+                    && self
+                        .relation
+                        .endpoints()
+                        .all(|e| e.valid() && e.area_id == scope.issue.area_id)
+                    && &scope.issue == self.relation.issue
+                    && scope.old_parent.as_ref() == self.relation.old_parent
+                    && scope.parent.as_ref() == self.relation.parent
+                    && routine.verifies(
+                        KIND,
+                        self.workspace,
+                        self.actor,
+                        self.request,
+                        fingerprint,
+                    ))
+                .then_some(())
+                .ok_or_else(workflow::unverified);
+            }
+            Proof::Reviewed(e) => e,
+        };
+
         let allows = |grant: Option<&Grant>, endpoint: Option<&Endpoint>| match (grant, endpoint) {
             (None, None) => true,
             (Some(grant), Some(endpoint)) => grant.allows(endpoint, now),
@@ -153,7 +187,7 @@ impl Request<'_> {
 struct SetParent<'a> {
     request: Request<'a>,
     fingerprint: String,
-    decision: Decision<Evidence>,
+    decision: RelationProof,
 }
 
 pub(super) fn write(
@@ -230,9 +264,30 @@ fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
         actor: &args.actor,
         relation,
     };
+    let fingerprint = request.fingerprint();
+    let decision = if let Some(path) = &args.evidence_file {
+        Proof::reviewed(writes::read_decision(path)?)?
+    } else {
+        let role = args.role.ok_or_else(workflow::unverified)?;
+        Proof::Routine {
+            routine: writes::Routine::new(
+                role,
+                KIND,
+                request.workspace,
+                request.actor,
+                request.request,
+                &fingerprint,
+            ),
+            scope: RoutineScope {
+                issue: issue.clone(),
+                old_parent: old_parent.clone(),
+                parent: parent.clone(),
+            },
+        }
+    };
     let mutation = SetParent {
-        fingerprint: request.fingerprint(),
-        decision: writes::read_decision(&args.evidence_file)?,
+        fingerprint,
+        decision,
         request,
     };
     writes::execute(workspace, target, &mutation)
@@ -240,6 +295,10 @@ fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
 
 impl Mutation for SetParent<'_> {
     type Guard = ();
+
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.decision.routine()
+    }
 
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
@@ -249,20 +308,16 @@ impl Mutation for SetParent<'_> {
             record_id: Some(&self.request.relation.issue.issue_id),
             actor: self.request.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision != "allow" {
-            return Err(workflow::unverified());
-        }
-        self.request
-            .verify(&self.decision.evidence, &self.fingerprint, now)
+        self.request.verify(&self.decision, &self.fingerprint, now)
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, KIND)
+        writes::encode(&self.decision, KIND)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -364,18 +419,25 @@ fn check_endpoint(
     Ok(row)
 }
 
-impl Evidence {
+impl RelationProof {
     fn relation(&self) -> Relation<'_> {
-        Relation {
-            issue: &self.issue.endpoint,
-            old_parent: self.old_parent.as_ref().map(|grant| &grant.endpoint),
-            parent: self.parent.as_ref().map(|grant| &grant.endpoint),
+        match self {
+            Self::Reviewed(e) => Relation {
+                issue: &e.issue.endpoint,
+                old_parent: e.old_parent.as_ref().map(|grant| &grant.endpoint),
+                parent: e.parent.as_ref().map(|grant| &grant.endpoint),
+            },
+            Self::Routine { scope, .. } => Relation {
+                issue: &scope.issue,
+                old_parent: scope.old_parent.as_ref(),
+                parent: scope.parent.as_ref(),
+            },
         }
     }
 }
 
 pub(in crate::dolt) struct ScopedParent {
-    evidence: Evidence,
+    evidence: RelationProof,
     result: ParentResult,
 }
 
@@ -387,7 +449,7 @@ pub(in crate::dolt) fn check_receipt(
     actor: &str,
     receipt: &HistoricalReceipt,
 ) -> Result<ScopedParent, HiveError> {
-    let evidence: Evidence =
+    let evidence: RelationProof =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
     let result: ParentResult =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
@@ -403,7 +465,7 @@ pub(in crate::dolt) fn check_receipt(
         || result.issue.area_id != area
         || result.issue.issue_id != issue
         || !result.issue.matches(request.relation.issue)
-        || receipt.authorization_ref != evidence.authorization_ref
+        || receipt.authorization_ref != evidence.authorization_ref(|e| &e.authorization_ref)
         || receipt.fingerprint != request.fingerprint()
     {
         return Err(workflow::unverified());

@@ -11,7 +11,7 @@ use super::{
     issue_note::HOLDER_NOTE_KINDS,
     issue_note_fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
     receipt_history::{HistoricalReceipt, valid_sha256},
-    writes::VerifiedReceipt,
+    writes::{Kind, Proof, VerifiedReceipt, valid_revision},
 };
 use crate::error::{HiveError, pending_commit_uncertain};
 
@@ -49,9 +49,22 @@ pub(super) struct NoteEvidence {
     pub(super) withdrawn: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NoteScope {
+    pub(super) area_id: String,
+    pub(super) issue_id: String,
+    pub(super) expected_issue_revision: String,
+    pub(super) claim_id: String,
+}
+
+pub(super) type NoteProof = Proof<NoteEvidence, NoteScope>;
+
 pub(super) struct ScopedNote {
     pub(super) result: NoteResult,
-    pub(super) evidence: NoteEvidence,
+    claim_id: Option<String>,
+    expected_issue_revision: String,
+    has_bot: bool,
 }
 
 impl ScopedNote {
@@ -61,7 +74,7 @@ impl ScopedNote {
         introduced: &str,
         receipt: &HistoricalReceipt,
     ) -> Result<VerifiedReceipt, HiveError> {
-        if self.evidence.claim_id.is_none() || self.evidence.bot_id.is_some() {
+        if self.claim_id.is_none() || self.has_bot {
             return Err(pending_commit_uncertain());
         }
         verify_effect(snapshot, introduced, receipt, self, Some(HOLDER_NOTE_KINDS))?;
@@ -85,14 +98,44 @@ pub(super) fn check_scope(
     }
     let result: NoteResult =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
-    let evidence: NoteEvidence =
+    let proof: NoteProof =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
     if result.version != 1
         || result.area_id != area
         || result.issue_id != issue
         || !is_uuid_v7(&result.note_id)
         || !workflow::valid_ref(&result.issue_revision)
-        || evidence.version != 1
+    {
+        return Err(workflow::unverified());
+    }
+    let evidence = match proof {
+        Proof::Routine { routine, scope } => {
+            if !routine.verifies(
+                Kind::Note,
+                &snapshot.workspace_id,
+                actor,
+                request,
+                &receipt.fingerprint,
+            ) || routine.authorization_ref() != receipt.authorization_ref
+                || scope.area_id != area
+                || scope.issue_id != issue
+                || !is_uuid_v7(&scope.claim_id)
+                || !valid_revision(&scope.expected_issue_revision)
+                || scope.expected_issue_revision == result.issue_revision
+                || workflow::parse_time(&receipt.created_at).is_none()
+            {
+                return Err(workflow::unverified());
+            }
+            return Ok(ScopedNote {
+                result,
+                claim_id: Some(scope.claim_id),
+                expected_issue_revision: scope.expected_issue_revision,
+                has_bot: false,
+            });
+        }
+        Proof::Reviewed(e) => e,
+    };
+    if evidence.version != 1
         || evidence.operation != KIND
         || evidence.workspace_id != snapshot.workspace_id
         || evidence.request_id != request
@@ -127,7 +170,12 @@ pub(super) fn check_scope(
     {
         return Err(workflow::unverified());
     }
-    Ok(ScopedNote { result, evidence })
+    Ok(ScopedNote {
+        result,
+        claim_id: evidence.claim_id,
+        expected_issue_revision: evidence.expected_issue_revision,
+        has_bot: evidence.bot_id.is_some(),
+    })
 }
 
 pub(super) fn verify_effect(
@@ -171,7 +219,7 @@ pub(super) fn verify_effect(
         return Err(workflow::unverified());
     };
     if !matches!(before.as_slice(), [(area, revision)]
-        if area == &result.area_id && revision == &note.evidence.expected_issue_revision)
+        if area == &result.area_id && revision == &note.expected_issue_revision)
         || !matches!(after.as_slice(), [(area, revision)]
             if area == &result.area_id && revision == &result.issue_revision)
         || !base_notes.is_empty()
@@ -187,18 +235,18 @@ pub(super) fn verify_effect(
         return Err(workflow::unverified());
     }
     let fingerprint = NoteFingerprint {
-        workspace_id: &note.evidence.workspace_id,
+        workspace_id: &snapshot.workspace_id,
         area_id: &result.area_id,
         issue_id: issue,
         actor_ref: author,
-        claim_id: note.evidence.claim_id.as_deref(),
-        expected_issue_revision: &note.evidence.expected_issue_revision,
+        claim_id: note.claim_id.as_deref(),
+        expected_issue_revision: &note.expected_issue_revision,
         note_kind: kind,
     };
     if fingerprint.with_body_digest(body_sha256) != receipt.fingerprint {
         return Err(workflow::unverified());
     }
-    if let Some(claim) = &note.evidence.claim_id {
+    if let Some(claim) = &note.claim_id {
         let holders: Vec<String> = snapshot.exec_rows(
             |_| format!("SELECT holder_ref FROM issue_claims AS OF '{}'
                          WHERE CAST(issue_id AS BINARY) = ? AND CAST(claim_id AS BINARY) = ? LIMIT 2", receipt.base_commit),

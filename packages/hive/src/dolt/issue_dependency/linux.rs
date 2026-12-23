@@ -17,7 +17,7 @@ use crate::dolt::{
     records::{self, IssueStatus, RecordReader},
     scope::{require_active_area, require_active_area_at},
     writes::{
-        self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
+        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7,
     },
 };
@@ -50,6 +50,24 @@ struct DependencyResult {
     prerequisite_revision: String,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineScope {
+    issue: Endpoint,
+    prerequisite: Endpoint,
+}
+
+type RelationProof = Proof<Evidence, RoutineScope>;
+
+impl RelationProof {
+    fn endpoints(&self) -> (&Endpoint, &Endpoint) {
+        match self {
+            Self::Reviewed(e) => (&e.issue.endpoint, &e.prerequisite.endpoint),
+            Self::Routine { scope, .. } => (&scope.issue, &scope.prerequisite),
+        }
+    }
+}
+
 struct Request<'a> {
     kind: Kind,
     workspace: &'a str,
@@ -77,10 +95,32 @@ impl Request<'_> {
 
     fn verify(
         &self,
-        evidence: &Evidence,
+        proof: &RelationProof,
         fingerprint: &str,
         now: OffsetDateTime,
     ) -> Result<(), HiveError> {
+        let evidence = match proof {
+            Proof::Routine { routine, scope } => {
+                // A cross-Area edit still needs explicit decisions for every endpoint.
+                return (self.issue.valid()
+                    && self.prerequisite.valid()
+                    && self.issue.issue_id != self.prerequisite.issue_id
+                    && self.issue.area_id == self.prerequisite.area_id
+                    && &scope.issue == self.issue
+                    && &scope.prerequisite == self.prerequisite
+                    && routine.verifies(
+                        self.kind,
+                        self.workspace,
+                        self.actor,
+                        self.request,
+                        fingerprint,
+                    ))
+                .then_some(())
+                .ok_or_else(workflow::unverified);
+            }
+            Proof::Reviewed(e) => e,
+        };
+
         if evidence.version != 1
             || evidence.operation != self.kind.name()
             || evidence.workspace_id != self.workspace
@@ -105,7 +145,7 @@ impl Request<'_> {
 struct Dependency<'a> {
     request: Request<'a>,
     fingerprint: String,
-    decision: Decision<Evidence>,
+    decision: RelationProof,
 }
 
 pub(super) fn write(
@@ -170,9 +210,29 @@ fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
         issue: &issue,
         prerequisite: &prerequisite,
     };
+    let fingerprint = request.fingerprint();
+    let decision = if let Some(path) = &args.evidence_file {
+        Proof::reviewed(writes::read_decision(path)?)?
+    } else {
+        let role = args.role.ok_or_else(workflow::unverified)?;
+        Proof::Routine {
+            routine: writes::Routine::new(
+                role,
+                request.kind,
+                request.workspace,
+                request.actor,
+                request.request,
+                &fingerprint,
+            ),
+            scope: RoutineScope {
+                issue: issue.clone(),
+                prerequisite: prerequisite.clone(),
+            },
+        }
+    };
     let mutation = Dependency {
-        fingerprint: request.fingerprint(),
-        decision: writes::read_decision(&args.evidence_file)?,
+        fingerprint,
+        decision,
         request,
     };
     writes::execute(workspace, target, &mutation)
@@ -180,6 +240,10 @@ fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
 
 impl Mutation for Dependency<'_> {
     type Guard = ();
+
+    fn routine(&self) -> Option<&writes::Routine> {
+        self.decision.routine()
+    }
 
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
@@ -189,20 +253,16 @@ impl Mutation for Dependency<'_> {
             record_id: Some(&self.request.issue.issue_id),
             actor: self.request.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision != "allow" {
-            return Err(workflow::unverified());
-        }
-        self.request
-            .verify(&self.decision.evidence, &self.fingerprint, now)
+        self.request.verify(&self.decision, &self.fingerprint, now)
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, self.request.kind)
+        writes::encode(&self.decision, self.request.kind)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -316,7 +376,7 @@ fn check_endpoints(
 
 pub(in crate::dolt) struct ScopedDependency {
     add: bool,
-    evidence: Evidence,
+    evidence: RelationProof,
     result: DependencyResult,
 }
 
@@ -329,7 +389,7 @@ pub(in crate::dolt) fn check_receipt(
     actor: &str,
     receipt: &HistoricalReceipt,
 ) -> Result<ScopedDependency, HiveError> {
-    let evidence: Evidence =
+    let evidence: RelationProof =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
     let result: DependencyResult =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
@@ -338,8 +398,8 @@ pub(in crate::dolt) fn check_receipt(
         workspace: &snapshot.workspace_id,
         request: request_id,
         actor,
-        issue: &evidence.issue.endpoint,
-        prerequisite: &evidence.prerequisite.endpoint,
+        issue: evidence.endpoints().0,
+        prerequisite: evidence.endpoints().1,
     };
     if receipt.kind != kind.name()
         || receipt.actor_ref != actor
@@ -352,7 +412,7 @@ pub(in crate::dolt) fn check_receipt(
         || result.prerequisite_id != request.prerequisite.issue_id
         || !is_uuid_v7(&result.issue_revision)
         || !is_uuid_v7(&result.prerequisite_revision)
-        || receipt.authorization_ref != evidence.authorization_ref
+        || receipt.authorization_ref != evidence.authorization_ref(|e| &e.authorization_ref)
         || receipt.fingerprint != request.fingerprint()
     {
         return Err(workflow::unverified());
@@ -375,8 +435,7 @@ impl ScopedDependency {
     ) -> Result<VerifiedReceipt, HiveError> {
         let base = &receipt.base_commit;
         let db = &mut snapshot.connection;
-        let issue = &self.evidence.issue.endpoint;
-        let prerequisite = &self.evidence.prerequisite.endpoint;
+        let (issue, prerequisite) = self.evidence.endpoints();
         let before = check_endpoints(db, issue, prerequisite, Some(base))?;
         for ((endpoint, expected), before) in [
             (issue, &self.result.issue_revision),

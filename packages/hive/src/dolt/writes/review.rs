@@ -49,6 +49,30 @@ struct Evidence<'a> {
 }
 
 impl Request<'_> {
+    pub(in crate::dolt) fn run_routine<E: DeserializeOwned, S: DeserializeOwned>(
+        self,
+        workspace: &Candidate,
+        target: RuntimeTarget<'_>,
+        input: &WriteReview,
+        execute: impl FnOnce(String, super::Proof<E, S>) -> Result<DoltSuccess, HiveError>,
+    ) -> Result<DoltSuccess, HiveError> {
+        if let Some(role) = input.routine_role() {
+            let routine = super::Routine::new(
+                role,
+                self.kind,
+                workspace.workspace_id(),
+                self.actor,
+                self.request_id,
+                &self.fingerprint,
+            );
+            let scope = serde_json::from_value(self.scope).map_err(|_| workflow::unverified())?;
+            return execute(self.fingerprint, super::Proof::Routine { routine, scope });
+        }
+        self.run(workspace, target, input, |fingerprint, decision| {
+            execute(fingerprint, super::Proof::reviewed(decision)?)
+        })
+    }
+
     pub(in crate::dolt) fn run<E: DeserializeOwned>(
         self,
         workspace: &Candidate,
@@ -76,7 +100,7 @@ impl Request<'_> {
             "binding": binding, "content": self.content, "expected_effect": self.effect,
         });
         if input.draft_preview {
-            // Only a request-bound evidence file can authorize a draft.
+            // Status never authorizes applying a draft.
             // The caller supplies the surrounding snapshot and presentation.
             return Ok(DoltSuccess {
                 context: Value::Null,

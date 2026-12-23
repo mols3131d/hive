@@ -170,6 +170,115 @@ impl Kind {
     }
 }
 
+// Only the CLI can construct routine authority for a new mutation. Deserialization
+// is reserved for historical receipts. It never substitutes for a decision file.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Routine {
+    version: u8,
+    pub(super) role: crate::cli::AgentRole,
+    workspace_id: String,
+    operation: String,
+    actor_ref: String,
+    request_id: String,
+    fingerprint: String,
+}
+
+impl Routine {
+    pub(super) fn new(
+        role: crate::cli::AgentRole,
+        kind: Kind,
+        workspace: &str,
+        actor: &str,
+        request_id: &str,
+        fingerprint: &str,
+    ) -> Self {
+        Self {
+            version: 2,
+            role,
+            workspace_id: workspace.into(),
+            operation: kind.name().into(),
+            actor_ref: actor.into(),
+            request_id: request_id.into(),
+            fingerprint: fingerprint.into(),
+        }
+    }
+
+    pub(super) fn authorization_ref(&self) -> &'static str {
+        self.role.authorization_ref()
+    }
+
+    pub(super) fn verifies(
+        &self,
+        kind: Kind,
+        workspace: &str,
+        actor: &str,
+        request_id: &str,
+        fingerprint: &str,
+    ) -> bool {
+        let permitted = match kind {
+            Kind::ArtifactCreate
+            | Kind::ArtifactUpdate
+            | Kind::Linked(linked::Operation::LinkArea | linked::Operation::UpdateForIssue) => true,
+            Kind::Transition(issue_transition::Operation::Recover) => false,
+            Kind::Create
+            | Kind::Update
+            | Kind::Note
+            | Kind::Transition(_)
+            | Kind::DependencyAdd
+            | Kind::DependencyRemove
+            | Kind::SetParent
+            | Kind::Linked(linked::Operation::CreateForIssue | linked::Operation::LinkIssue) => {
+                self.role.issue_write()
+            }
+            _ => false,
+        };
+        permitted
+            && self.version == 2
+            && self.workspace_id == workspace
+            && self.actor_ref == actor
+            && self.request_id == request_id
+            && self.operation == kind.name()
+            && self.fingerprint == fingerprint
+            && workflow::valid_ref(actor)
+            && is_uuid(request_id)
+            && valid_sha256(fingerprint)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Proof<E, S> {
+    Reviewed(Box<E>),
+    Routine { routine: Routine, scope: S },
+}
+
+impl<E, S> Proof<E, S> {
+    pub(super) fn reviewed(decision: Decision<E>) -> Result<Self, HiveError> {
+        if decision.decision != "allow" {
+            return Err(workflow::unverified());
+        }
+        Ok(Self::Reviewed(Box::new(decision.evidence)))
+    }
+
+    pub(super) fn routine(&self) -> Option<&Routine> {
+        match self {
+            Self::Reviewed(_) => None,
+            Self::Routine { routine, .. } => Some(routine),
+        }
+    }
+
+    pub(super) fn authorization_ref<'a>(
+        &'a self,
+        reviewed: impl FnOnce(&'a E) -> &'a str,
+    ) -> &'a str {
+        match self {
+            Self::Reviewed(evidence) => reviewed(evidence),
+            Self::Routine { routine, .. } => routine.authorization_ref(),
+        }
+    }
+}
+
 pub(super) struct WriteIdentity<'a> {
     pub(super) kind: Kind,
     pub(super) request_id: &'a str,
@@ -188,6 +297,9 @@ pub(super) struct StagedMutation {
 pub(super) trait Mutation {
     type Guard;
 
+    fn routine(&self) -> Option<&Routine> {
+        None
+    }
     fn identity(&self) -> WriteIdentity<'_>;
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError>;
     fn evidence(&self) -> Result<String, HiveError>;
@@ -650,6 +762,13 @@ pub(super) fn execute<'a>(
             let result = scoped
                 .verify(snapshot, &introduced, &receipt)
                 .map_err(|_| uncertain())?;
+            // A fresh role assignment cannot replay a revoked delegation or
+            // change the original role. Legacy decisions keep their own checks.
+            let stored: Value =
+                serde_json::from_str(&receipt.workflow_evidence).map_err(|_| uncertain())?;
+            if stored.get("routine") != mutation.routine().map(|binding| json!(binding)).as_ref() {
+                return Err(workflow::unverified());
+            }
             mutation.verify_replay_decision(snapshot, &receipt.base_commit)?;
             require_clean(&mut snapshot.connection, &commit)?;
             runtime.check()?;

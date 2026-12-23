@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::cli::{
-    Command, CommonOptions, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs, IssueSubmitArgs,
-    IssueSubmitEpicArgs, IssueTransitionArgs,
+    AgentRole, Command, CommonOptions, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs,
+    IssueSubmitArgs, IssueSubmitEpicArgs, IssueTransitionArgs,
 };
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace_config::Candidate;
@@ -157,12 +157,22 @@ impl Operation {
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct EvidenceRefs {
-    authorization_ref: String,
-    evidence_id: String,
-    revision: String,
-    source_ref: String,
-    issuer_ref: String,
+#[serde(untagged)]
+enum EvidenceRefs {
+    Reviewed {
+        authorization_ref: String,
+        evidence_id: String,
+        revision: String,
+        source_ref: String,
+        issuer_ref: String,
+    },
+    Routine {
+        role: AgentRole,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        approval_ref: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reviewed_at: Option<String>,
+    },
 }
 
 const MAX_REASON_BYTES: usize = 1024;
@@ -306,14 +316,73 @@ fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
         .transpose()
 }
 
-impl Evidence {
+// Only historical receipts support both formats. External decisions always
+// deserialize as v1 Evidence, even when the caller also declares an agent role.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Proof {
+    Reviewed(Box<Evidence>),
+    Routine(Box<RoutineTransition>),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineTransition {
+    routine: writes::Routine,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewDecision>,
+}
+
+impl Proof {
+    fn decode(version: u8, receipt: &HistoricalReceipt) -> Result<Self, HiveError> {
+        match version {
+            1 => receipt.decode_evidence().map(Self::Reviewed),
+            2 => receipt.decode_evidence().map(Self::Routine),
+            _ => return Err(workflow::unverified()),
+        }
+        .map_err(|_| workflow::unverified())
+    }
+
+    fn version(&self) -> u8 {
+        match self {
+            Self::Reviewed(_) => 1,
+            Self::Routine(_) => 2,
+        }
+    }
+
+    fn authorization_ref(&self) -> &str {
+        match self {
+            Self::Reviewed(evidence) => &evidence.authorization_ref,
+            Self::Routine(evidence) => evidence.routine.authorization_ref(),
+        }
+    }
+
+    fn review(&self) -> Option<&ReviewDecision> {
+        match self {
+            Self::Reviewed(evidence) => evidence.review.as_ref(),
+            Self::Routine(evidence) => evidence.review.as_ref(),
+        }
+    }
+
     fn references(&self) -> EvidenceRefs {
-        EvidenceRefs {
-            authorization_ref: self.authorization_ref.clone(),
-            evidence_id: self.evidence_id.clone(),
-            revision: self.revision.clone(),
-            source_ref: self.source_ref.clone(),
-            issuer_ref: self.issuer_ref.clone(),
+        match self {
+            Self::Reviewed(evidence) => EvidenceRefs::Reviewed {
+                authorization_ref: evidence.authorization_ref.clone(),
+                evidence_id: evidence.evidence_id.clone(),
+                revision: evidence.revision.clone(),
+                source_ref: evidence.source_ref.clone(),
+                issuer_ref: evidence.issuer_ref.clone(),
+            },
+            Self::Routine(evidence) => EvidenceRefs::Routine {
+                role: evidence.routine.role,
+                approval_ref: evidence.approval_ref.clone(),
+                reviewed_at: evidence
+                    .review
+                    .as_ref()
+                    .map(|review| review.reviewed_at.clone()),
+            },
         }
     }
 }
@@ -437,7 +506,7 @@ struct Request<'a> {
 }
 
 impl Request<'_> {
-    fn fingerprint(&self) -> String {
+    fn fingerprint(&self, routine_review: Option<(&str, &str)>) -> String {
         let mut fields = vec![
             json!(1),
             json!(self.operation),
@@ -464,15 +533,45 @@ impl Request<'_> {
         } else {
             fields.push(json!(self.holder.or(self.reason_sha256)));
         }
-        digest(Value::Array(fields).to_string().as_bytes())
+        let original = digest(Value::Array(fields).to_string().as_bytes());
+        // Reviewed v1 writes allow refreshed evidence. On a routine review
+        // the observation itself is an explicit part of the request.
+        match routine_review {
+            Some((approval, at)) => {
+                digest(json!([2, original, approval, at]).to_string().as_bytes())
+            }
+            None => original,
+        }
     }
 
     fn verify(
         &self,
-        evidence: &Evidence,
+        proof: &Proof,
         fingerprint: &str,
         now: OffsetDateTime,
     ) -> Result<(), HiveError> {
+        let evidence = match proof {
+            Proof::Routine(evidence) => {
+                if self.operation == Operation::Recover
+                    || !evidence.routine.verifies(
+                        Kind::Transition(self.operation),
+                        self.workspace,
+                        self.actor,
+                        self.id,
+                        fingerprint,
+                    )
+                    || evidence.approval_ref.is_some() != self.review.is_some()
+                    || evidence
+                        .approval_ref
+                        .as_deref()
+                        .is_some_and(|value| !workflow::valid_ref(value))
+                {
+                    return Err(workflow::unverified());
+                }
+                return self.verify_actions(self.actor, evidence.review.as_ref(), None, now);
+            }
+            Proof::Reviewed(evidence) => evidence,
+        };
         if evidence.version != 1
             || evidence.operation != self.operation
             || evidence.workspace_id != self.workspace
@@ -485,6 +584,7 @@ impl Request<'_> {
             || evidence.fingerprint != fingerprint
             || evidence.bot_id.is_some()
             || evidence.withdrawn
+            || self.stopped.map(|stopped| &stopped.stop) != evidence.stop.as_ref()
             || ![
                 &evidence.authorization_ref,
                 &evidence.evidence_id,
@@ -499,12 +599,27 @@ impl Request<'_> {
         {
             return Err(workflow::unverified());
         }
+        self.verify_actions(
+            &evidence.issuer_ref,
+            evidence.review.as_ref(),
+            evidence.recovery_review.as_ref(),
+            now,
+        )
+    }
+
+    fn verify_actions(
+        &self,
+        issuer: &str,
+        review: Option<&ReviewDecision>,
+        recovery: Option<&RecoveryReview>,
+        now: OffsetDateTime,
+    ) -> Result<(), HiveError> {
         if let Some(epic) = self.epic
             && (!workflow::valid_ref(&epic.result_evidence_ref) || !valid_sha256(&epic.body_sha256))
         {
             return Err(workflow::unverified());
         }
-        match (self.review, &evidence.review, self.operation) {
+        match (self.review, review, self.operation) {
             (Some(binding), Some(review), Operation::RequestChanges | Operation::Accept)
                 if binding.valid()
                     && binding == &review.binding
@@ -513,27 +628,24 @@ impl Request<'_> {
                     && (self.operation == Operation::Accept
                         || binding.cancelled_child_ids.is_empty())
                     && review.reviewer_ref == self.actor
-                    && review.reviewer_ref == evidence.issuer_ref
+                    && review.reviewer_ref == issuer
                     && workflow::parse_time(&review.reviewed_at)
                         .is_some_and(|time| time <= now) => {}
             (None, None, _) => {}
             _ => return Err(workflow::unverified()),
         }
-        if self.stopped.map(|stopped| &stopped.stop) != evidence.stop.as_ref() {
-            return Err(workflow::unverified());
-        }
         if let Some(stopped) = self.stopped {
             let observed = self.verify_observation(stopped, now)?;
-            match (self.operation, &evidence.recovery_review) {
+            match (self.operation, recovery) {
                 (Operation::Recover, Some(review))
-                    if review.reviewer_ref == evidence.issuer_ref
+                    if review.reviewer_ref == issuer
                         && workflow::parse_time(&review.reviewed_at)
                             .is_some_and(|time| observed <= time && time <= now) => {}
                 (Operation::Release | Operation::Submit, None)
                     if self.actor == stopped.stop.holder_ref => {}
                 _ => return Err(workflow::unverified()),
             }
-        } else if evidence.recovery_review.is_some() {
+        } else if recovery.is_some() {
             return Err(workflow::unverified());
         }
         Ok(())
@@ -572,7 +684,7 @@ struct Transition<'a> {
     area_source: Option<&'static str>,
     request: Request<'a>,
     fingerprint: String,
-    decision: Decision<Evidence>,
+    proof: Proof,
     body: String,
 }
 
@@ -640,8 +752,7 @@ enum Input<'a> {
     Review {
         body: String,
         binding: ReviewBinding,
-        approval: &'a str,
-        acceptance: Option<&'a crate::cli::IssueAcceptArgs>,
+        args: &'a IssueReviewArgs,
     },
 }
 
@@ -702,8 +813,7 @@ fn review(
         Input::Review {
             body,
             binding,
-            approval: &args.approval,
-            acceptance,
+            args,
         },
     )
 }
@@ -830,8 +940,7 @@ fn execute(
         .as_deref()
         .map(writes::read_decision)
         .transpose()?;
-    let mut acceptance = None;
-    let mut required_approval = None;
+    let mut review_args = None;
     let mut stopped = None;
     let mut result_evidence_ref = None;
     let mut epic = None;
@@ -880,11 +989,9 @@ fn execute(
         Input::Review {
             body,
             binding,
-            approval,
-            acceptance: reviewed,
+            args,
         } => {
-            acceptance = reviewed;
-            required_approval = Some(approval);
+            review_args = Some(args);
             review = Some(binding);
             body
         }
@@ -904,27 +1011,55 @@ fn execute(
         review: review.as_ref(),
         reason_sha256: reason_sha256.as_deref(),
     };
-    let fingerprint = request.fingerprint();
-    let execute = |fingerprint, decision: Decision<Evidence>| {
-        if required_approval.is_some_and(|approval| approval != decision.evidence.authorization_ref)
-        {
-            return Err(workflow::unverified());
-        }
+    let execute = |fingerprint, proof| {
         let transition = Transition {
             area_source,
             fingerprint,
             request,
-            decision,
+            proof,
             body,
         };
         writes::execute(workspace, target, &transition)
     };
+    if let Some(role) = args.review.routine_role() {
+        let review = review_args
+            .map(|args| request.review_decision(args))
+            .transpose()?;
+        let approval_ref = review_args.map(|args| args.approval.clone());
+        let fingerprint = request.fingerprint(
+            approval_ref
+                .as_deref()
+                .zip(review.as_ref().map(|review| review.reviewed_at.as_str())),
+        );
+        let proof = Proof::Routine(Box::new(RoutineTransition {
+            routine: writes::Routine::new(
+                role,
+                Kind::Transition(operation),
+                request.workspace,
+                request.actor,
+                request.id,
+                &fingerprint,
+            ),
+            approval_ref,
+            review,
+        }));
+        return execute(fingerprint, proof);
+    }
+    let reviewed = |fingerprint, decision: Decision<Evidence>| {
+        if decision.decision != "allow"
+            || review_args.is_some_and(|args| args.approval != decision.evidence.authorization_ref)
+        {
+            return Err(workflow::unverified());
+        }
+        execute(fingerprint, Proof::Reviewed(Box::new(decision.evidence)))
+    };
+    let fingerprint = request.fingerprint(None);
     if let Some(decision) = decision {
-        return execute(fingerprint, decision);
+        return reviewed(fingerprint, decision);
     }
     request
-        .for_review(fingerprint, acceptance)?
-        .run(workspace, target, &args.review, execute)
+        .for_review(fingerprint, review_args)?
+        .run(workspace, target, &args.review, reviewed)
 }
 
 impl Transition<'_> {
@@ -933,7 +1068,7 @@ impl Transition<'_> {
         snapshot: &mut Snapshot,
         base: &str,
     ) -> Result<(), HiveError> {
-        if let Some(review) = &self.decision.evidence.review {
+        if let Some(review) = self.proof.review() {
             submission_history::verify(snapshot, base, &self.request, review)?;
         }
         Ok(())
@@ -951,20 +1086,23 @@ impl Mutation for Transition<'_> {
             record_id: Some(self.request.issue),
             actor: self.request.actor,
             fingerprint: &self.fingerprint,
-            authorization_ref: &self.decision.evidence.authorization_ref,
+            authorization_ref: self.proof.authorization_ref(),
+        }
+    }
+
+    fn routine(&self) -> Option<&writes::Routine> {
+        match &self.proof {
+            Proof::Reviewed(_) => None,
+            Proof::Routine(evidence) => Some(&evidence.routine),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        if self.decision.decision != "allow" {
-            return Err(workflow::unverified());
-        }
-        self.request
-            .verify(&self.decision.evidence, &self.fingerprint, now)
+        self.request.verify(&self.proof, &self.fingerprint, now)
     }
 
     fn evidence(&self) -> Result<String, HiveError> {
-        writes::encode(&self.decision.evidence, self.identity().kind)
+        writes::encode(&self.proof, self.identity().kind)
     }
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
@@ -1071,7 +1209,7 @@ impl Mutation for Transition<'_> {
             Effect::Select {}
         };
         let record = Record {
-            version: 1,
+            version: self.proof.version(),
             transition_id: new_uuid_v7(now)?,
             request_id: request.id.to_owned(),
             area_id: request.area.to_owned(),
@@ -1081,7 +1219,7 @@ impl Mutation for Transition<'_> {
             previous_status: previous_status.to_owned(),
             status: status.to_owned(),
             actor_ref: request.actor.to_owned(),
-            evidence: self.decision.evidence.references(),
+            evidence: self.proof.references(),
             effect,
         };
         record.require_new_ids(db, None)?;
@@ -1643,11 +1781,9 @@ pub(in crate::dolt) fn check_scope(
 ) -> Result<Record, HiveError> {
     let record: Record =
         serde_json::from_str(&receipt.result).map_err(|_| workflow::unverified())?;
-    let evidence: Evidence =
-        serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
+    let evidence = Proof::decode(record.version, receipt)?;
     if receipt.kind != operation.name()
         || receipt.actor_ref != actor
-        || record.version != 1
         || record.effect.operation() != operation
         || record.request_id != request
         || record.area_id != area
@@ -1656,18 +1792,26 @@ pub(in crate::dolt) fn check_scope(
         || operation.next_status(&record.previous_status) != Some(record.status.as_str())
         || !record.valid_ids()
         || !valid_revision(&record.previous_issue_revision)
-        || evidence.authorization_ref != receipt.authorization_ref
+        || evidence.authorization_ref() != receipt.authorization_ref
         || record.evidence != evidence.references()
     {
         return Err(workflow::unverified());
     }
     let binding = record.request(&snapshot.workspace_id);
-    if binding.fingerprint() != receipt.fingerprint {
+    let routine_review = match &record.evidence {
+        EvidenceRefs::Routine {
+            approval_ref,
+            reviewed_at,
+            ..
+        } => approval_ref.as_deref().zip(reviewed_at.as_deref()),
+        EvidenceRefs::Reviewed { .. } => None,
+    };
+    if binding.fingerprint(routine_review) != receipt.fingerprint {
         return Err(workflow::unverified());
     }
     let created = workflow::parse_time(&receipt.created_at).ok_or_else(workflow::unverified)?;
     binding.verify(&evidence, &receipt.fingerprint, created)?;
-    if operation.is_reconciliation()
+    if (operation.is_reconciliation() || record.version == 2)
         && (writes::encode(&record, Kind::Transition(operation))? != receipt.result
             || writes::encode(&evidence, Kind::Transition(operation))? != receipt.workflow_evidence)
     {
@@ -1684,9 +1828,8 @@ pub(in crate::dolt) fn verify_effect(
 ) -> Result<Value, HiveError> {
     let binding = record.request(&snapshot.workspace_id);
     if binding.review.is_some() {
-        let evidence: Evidence =
-            serde_json::from_str(&receipt.workflow_evidence).map_err(|_| workflow::unverified())?;
-        let review = evidence.review.as_ref().ok_or_else(workflow::unverified)?;
+        let evidence = Proof::decode(record.version, receipt)?;
+        let review = evidence.review().ok_or_else(workflow::unverified)?;
         let workspace = snapshot.workspace_id.clone();
         let binding = record.request(&workspace);
         submission_history::verify(snapshot, &receipt.base_commit, &binding, review)?;

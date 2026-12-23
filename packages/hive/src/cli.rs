@@ -256,7 +256,7 @@ pub(crate) enum OperationCommand {
 pub(crate) struct OperationShowArgs {
     #[arg(value_name = "REQUEST_ID")]
     pub(crate) request_id: Option<String>,
-    /// Inspect a planning receipt as the workspace operator.
+    /// Inspect a planning receipt as the workspace operator or assigned Queen.
     #[arg(long, value_enum, conflicts_with_all = ["invocation_id", "evidence_file"])]
     pub(crate) planning: Option<PlanningOperation>,
     /// Exact destination of an inspected Project membership request.
@@ -788,7 +788,7 @@ pub(crate) struct AreaCreateArgs {
     pub(crate) actor: String,
     #[arg(long)]
     pub(crate) request_id: String,
-    /// Create directly as the local workspace operator.
+    /// Create directly (the default for an assigned Queen).
     #[arg(long, conflicts_with_all = ["evidence_file", "preview", "inline_decision"])]
     pub(crate) direct: bool,
     #[command(flatten)]
@@ -1047,8 +1047,10 @@ pub(crate) struct IssueDependencyArgs {
     #[arg(long)]
     pub(crate) request_id: String,
     /// Fresh, request-bound decision file covering both endpoints.
-    #[arg(long)]
-    pub(crate) evidence_file: PathBuf,
+    #[arg(long, required = true)]
+    pub(crate) evidence_file: Option<PathBuf>,
+    #[arg(skip)]
+    pub(crate) role: Option<AgentRole>,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
 }
@@ -1086,8 +1088,10 @@ pub(crate) struct IssueParentArgs {
     #[arg(long)]
     pub(crate) request_id: String,
     /// Fresh, request-bound decision file covering every endpoint.
-    #[arg(long)]
-    pub(crate) evidence_file: PathBuf,
+    #[arg(long, required = true)]
+    pub(crate) evidence_file: Option<PathBuf>,
+    #[arg(skip)]
+    pub(crate) role: Option<AgentRole>,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
 }
@@ -1168,24 +1172,24 @@ pub(crate) struct IssueReviewArgs {
     /// Exact current submission transition UUIDv7.
     #[arg(long)]
     pub(crate) submission: String,
-    /// Authorization reference in the reviewed decision.
+    /// Reference for this independent review or the authorization in the decision file.
     #[arg(long)]
     pub(crate) approval: String,
     /// UTF-8 Markdown review outcome.
     #[arg(long)]
     pub(crate) file: PathBuf,
-}
-
-#[derive(Args)]
-pub(crate) struct IssueAcceptArgs {
-    #[command(flatten)]
-    pub(crate) review: IssueReviewArgs,
     /// Independent reviewer of this submission. Must match actor and issuer.
     #[arg(long, conflicts_with = "evidence_file", requires = "reviewed_at")]
     pub(crate) reviewer_ref: Option<String>,
     /// Actual RFC 3339 time of the independent review.
     #[arg(long, conflicts_with = "evidence_file", requires = "reviewer_ref")]
     pub(crate) reviewed_at: Option<String>,
+}
+
+#[derive(Args)]
+pub(crate) struct IssueAcceptArgs {
+    #[command(flatten)]
+    pub(crate) review: IssueReviewArgs,
     /// Exact cancelled immediate child acknowledged in this scope change. Repeat for each.
     #[arg(long)]
     pub(crate) ack_cancelled_child: Vec<String>,
@@ -1314,13 +1318,10 @@ fn issue_commands(cli: clap::Command) -> clap::Command {
                     .about("Append a scoped progress note, evidence note, or handoff."),
             )))
             .subcommand(add_leaf_options(IssueCreateArgs::augment_args(
-                clap::Command::new("create").about(
-                    "Create a backlog Issue under an exact Area with a current operator decision.",
-                ),
+                clap::Command::new("create").about("Create a backlog Issue under an exact Area."),
             )))
             .subcommand(add_leaf_options(IssueUpdateArgs::augment_args(
-                clap::Command::new("update")
-                    .about("Edit an Issue with a current operator decision."),
+                clap::Command::new("update").about("Edit an Issue at an exact revision."),
             )))
             .subcommand(add_leaf_options(IssueTransitionArgs::augment_args(
                 clap::Command::new("select").about("Select a backlog Issue for planning."),
@@ -1387,7 +1388,7 @@ pub(crate) fn parse() -> Result<Invocation, ParseFailure> {
 pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, ParseFailure> {
     // Global clap arguments propagate values across levels. Separate declarations
     // retain every occurrence at the root and at the selected leaf.
-    let mut cli = command_tree();
+    let mut cli = role::configure(command_tree(), &args);
     if let Some(result) = parse_dolt_artifact(&cli, &args) {
         return result;
     }
@@ -1514,7 +1515,7 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
         let leaf_options =
             CommonArgs::from_arg_matches(leaf).map_err(|error| safe_parse_message(error.kind()))?;
         let common = root.resolve(leaf_options)?;
-        let command = match matches.subcommand() {
+        let mut command = match matches.subcommand() {
             Some(("bot", bot)) if bot.subcommand_name() == Some("register") => {
                 Command::Bot(BotCommand::Register(
                     BotRegisterArgs::from_arg_matches(leaf)
@@ -1645,15 +1646,16 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
                     .command
             }
         };
-        if command
-            .issue_transition_args()
-            .is_some_and(|args| args.review.evidence_file.is_none())
-            && review::inline_command(&matches).is_none()
+        let role = role::resolve(&matches)?;
+        command.assign_role(role);
+        if command.issue_transition_args().is_some_and(|args| {
+            args.review.evidence_file.is_none() && args.review.routine_role().is_none()
+        }) && review::inline_command(&matches).is_none()
         {
             return Err("This Issue transition requires --evidence-file.");
         }
         command.validate(&common)?;
-        Ok((common, command, role::resolve(&matches)?))
+        Ok((common, command, role))
     };
     match parsed() {
         Ok((common, command, role)) => Ok(Invocation {
@@ -1871,10 +1873,13 @@ fn parse_dolt_artifact(
                 "Use Artifact --scope or --area instead of --project.",
             ));
         }
+        let role = role::resolve(&matches).map_err(invalid)?;
+        let mut command = Command::DoltArtifact(command);
+        command.assign_role(role);
         Ok(Invocation {
-            role: role::resolve(&matches).map_err(invalid)?,
+            role,
             common,
-            command: Command::DoltArtifact(command),
+            command,
             command_name: command_name.clone(),
         })
     })())

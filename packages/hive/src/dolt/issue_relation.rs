@@ -14,7 +14,7 @@ use super::{
     writes::{invalid, valid_revision},
 };
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Endpoint {
     pub(super) area_id: String,
@@ -44,7 +44,7 @@ impl Endpoint {
         Ok(())
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         is_uuid_v7(&self.area_id)
             && is_uuid_v7(&self.issue_id)
             && valid_revision(&self.expected_issue_revision)

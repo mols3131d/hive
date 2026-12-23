@@ -696,8 +696,8 @@ fn check_endpoint_output(dev: &Device, endpoint: &[&str]) {
         "AMBIGUOUS_SCOPE"
     );
     assert_eq!(
-        response(run(&["--agent", "area", "list"]), 6)["error"]["code"],
-        "UNAUTHORIZED"
+        response(run(&["--agent", "area", "list"]), 0),
+        response(run(&["area", "list"]), 0)
     );
     let text = run(&["issue", "list", "--all", "--format", "text"]);
     assert!(text.status.success() && text.stdout.starts_with(b"issue list\n"));
