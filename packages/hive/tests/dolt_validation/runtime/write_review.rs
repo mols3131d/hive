@@ -897,3 +897,534 @@ impl Trial {
         assert_eq!(result["data"]["artifact"]["body"], body);
     }
 }
+
+const QUEEN: &[&str] = &["--agent", "--agent-role", "queen"];
+const OVERLORD: &[&str] = &["--agent", "--agent-role", "overlord"];
+
+impl Trial {
+    // No host decisions, approval files or grants. Closed stdin also catches
+    // any unexpected prompt that would prevent autonomous completion.
+    fn routine(&self, role: &[&str], actor: &str, number: u32, args: &[&str]) -> Value {
+        let result = self.run(
+            &[role, args, &["--actor", actor, "--request-id", &id(number)]].concat(),
+            0,
+        );
+        assert_eq!(result["data"]["outcome"], "confirmed");
+        assert!(result["data"]["confirmed_commit"].is_string());
+        result["data"]["result"].clone()
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, local TCP and Linux pidfds"]
+fn routine_queen_plans_twenty_one_writes_without_decisions() {
+    let trial = Trial::start();
+    let mut reader = trial.reader();
+    let write = |n, args: &[&str]| trial.routine(QUEEN, "planner", n, args);
+    let brief = "Compare synthetic totals and document discrepancies.";
+    fs::write(trial.fixture.root.join("work/brief.md"), brief).unwrap();
+    trial.run(&[QUEEN, &["area", "list"]].concat(), 0);
+    trial.run(&[QUEEN, &["project", "list"]].concat(), 0);
+    let area = write(
+        100,
+        &["area", "create", "--slug", "checks", "--name", "Checks"],
+    );
+    let project = write(101, &["project", "create", "--name", "Compare totals"]);
+    let area_id = area["area_id"].as_str().unwrap();
+    let project_id = project["project_id"].as_str().unwrap();
+    let mut latest = area.clone();
+    for (n, title) in ["Brief", "Plan", "Review checklist"]
+        .into_iter()
+        .enumerate()
+    {
+        latest = write(
+            102 + n as u32,
+            &[
+                "artifact",
+                "create",
+                "--kind",
+                "report",
+                "--title",
+                title,
+                "--file",
+                "brief.md",
+                "--area",
+                area_id,
+                "--if-match",
+                &format!("{area_id}={}", latest["area_revision"].as_str().unwrap()),
+            ],
+        );
+        trial.read_artifact(latest["artifact_id"].as_str().unwrap(), area_id, brief);
+    }
+    let mut membership = project.clone();
+    for n in 0..9 {
+        let issue = write(
+            105 + 2 * n,
+            &[
+                "issue",
+                "create",
+                "--area",
+                area_id,
+                "--type",
+                "task",
+                "--title",
+                &format!("Compare partition {n}"),
+            ],
+        );
+        let issue_id = issue["issue_id"].as_str().unwrap();
+        let request = 106 + 2 * n;
+        membership = write(
+            request,
+            &[
+                "project",
+                "add-issue",
+                project_id,
+                issue_id,
+                "--area",
+                area_id,
+                "--if-match",
+                &format!(
+                    "{project_id}={}",
+                    membership["project_revision"].as_str().unwrap()
+                ),
+                "--if-match",
+                &expected(issue_id, &issue),
+            ],
+        );
+        let found = trial.run(
+            &[
+                QUEEN,
+                &[
+                    "operation",
+                    "show",
+                    &id(request),
+                    "--planning",
+                    "project-add-issue",
+                    "--actor",
+                    "planner",
+                    "--area",
+                    area_id,
+                    "--issue",
+                    issue_id,
+                    "--target-project",
+                    project_id,
+                ],
+            ]
+            .concat(),
+            0,
+        );
+        assert_eq!(found["data"]["result"], membership);
+    }
+    let counts: (u64,u64,u64,u64) = reader.exec_first(
+        "SELECT (SELECT COUNT(*) FROM artifact_areas WHERE area_id = ?),
+         (SELECT COUNT(*) FROM issues WHERE area_id = ? AND status = 'backlog'),
+         (SELECT COUNT(*) FROM project_issues WHERE project_id = ?),
+         (SELECT COUNT(*) FROM operation_receipts WHERE actor_ref = 'planner' AND authorization_ref = 'routine:queen'
+          AND kind IN ('issue.create','artifact.create','project.add-issue'))",
+         (area_id,area_id,project_id)).unwrap().unwrap();
+    assert_eq!(counts, (3, 9, 9, 21));
+    trial.run(
+        &[
+            QUEEN,
+            &[
+                "validate",
+                "--all",
+                "--workspace-id",
+                &id(1),
+                "--database",
+                "db",
+                "--port",
+                &trial.port,
+            ],
+        ]
+        .concat(),
+        0,
+    );
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, local TCP and Linux pidfds"]
+fn routine_coordination_handoff_and_independent_review() {
+    let trial = Trial::start();
+    let mut reader = trial.reader();
+    let planner = |n, args: &[&str]| trial.routine(QUEEN, "planner", n, args);
+    let lead = |n, args: &[&str]| trial.routine(OVERLORD, "lead", n, args);
+    let area = planner(
+        200,
+        &["area", "create", "--slug", "checks", "--name", "Checks"],
+    );
+    let area_id = area["area_id"].as_str().unwrap();
+    let document = trial.fixture.root.join("work/input.md");
+    fs::write(&document, "Both totals must match").unwrap();
+    let task = |n, title: &str| {
+        lead(
+            n,
+            &[
+                "issue", "create", "--area", area_id, "--type", "task", "--title", title,
+            ],
+        )
+    };
+    let first = task(201, "Compare totals");
+    let later = task(202, "Publish internal report");
+    let issue = first["issue_id"].as_str().unwrap();
+    let dependent = later["issue_id"].as_str().unwrap();
+    let edit = |action: &str, revision: &str, extra: &[&str], actor: &str, n, exit| {
+        let role = if actor == "planner" { QUEEN } else { OVERLORD };
+        let result = trial.run(
+            &[
+                role,
+                &[
+                    "issue",
+                    action,
+                    issue,
+                    "--area",
+                    area_id,
+                    "--actor",
+                    actor,
+                    "--request-id",
+                    &id(n),
+                    "--if-match",
+                    revision,
+                ],
+                extra,
+            ]
+            .concat(),
+            exit,
+        );
+        if exit == 0 {
+            assert_eq!(result["data"]["outcome"], "confirmed");
+            result["data"]["result"].clone()
+        } else {
+            result["error"].clone()
+        }
+    };
+    let links = lead(
+        203,
+        &[
+            "issue",
+            "add-dependency",
+            dependent,
+            issue,
+            "--area",
+            area_id,
+            "--prerequisite-area",
+            area_id,
+            "--if-match",
+            &expected(dependent, &later),
+            "--if-match",
+            &expected(issue, &first),
+        ],
+    );
+    let current = format!(
+        "{issue}={}",
+        links["prerequisite_revision"].as_str().unwrap()
+    );
+    let criteria = ["--acceptance-file", "input.md"];
+    let before = storage_state(&mut reader);
+    assert_eq!(
+        edit(
+            "update",
+            &expected(issue, &first),
+            &criteria,
+            "lead",
+            204,
+            5
+        )["code"],
+        "STALE_REVISION"
+    );
+    assert_eq!(storage_state(&mut reader), before);
+    let updated = edit("update", &current, &criteria, "lead", 205, 0);
+    let selected = edit("select", &expected(issue, &updated), &[], "lead", 206, 0);
+    let claim = edit(
+        "claim",
+        &expected(issue, &selected),
+        &["--holder", "first"],
+        "lead",
+        207,
+        0,
+    );
+    let before = storage_state(&mut reader);
+    assert_eq!(
+        edit(
+            "claim",
+            &expected(issue, &claim),
+            &["--holder", "other"],
+            "lead",
+            208,
+            5
+        )["code"],
+        "CLAIM_CONFLICT"
+    );
+    assert_eq!(storage_state(&mut reader), before);
+    let holder = claim["claim_id"].as_str().unwrap();
+    let next = "Left total verified. Compare the right total next.";
+    fs::write(&document, next).unwrap();
+    let note = edit(
+        "note",
+        &expected(issue, &claim),
+        &[
+            "--claim", holder, "--kind", "progress", "--file", "input.md",
+        ],
+        "first",
+        209,
+        0,
+    );
+    let handoff = lead(
+        210,
+        &[
+            "artifact",
+            "create",
+            "--kind",
+            "handoff",
+            "--title",
+            "Compare totals",
+            "--area",
+            area_id,
+            "--if-match",
+            &format!("{area_id}={}", area["area_revision"].as_str().unwrap()),
+            "--file",
+            "input.md",
+        ],
+    );
+    edit(
+        "release",
+        &expected(issue, &note),
+        &[
+            "--holder",
+            "first",
+            "--claim",
+            holder,
+            "--reason",
+            "Shift change",
+            "--stop-evidence",
+            "first-stop",
+            "--stop-source-ref",
+            "host",
+            "--stopped-at",
+            &observed_now(),
+        ],
+        "first",
+        211,
+        0,
+    );
+    // A replacement gets only the Area and Issue. Discover the handoff and
+    // current revision in fresh CLI processes after removing the scratch file.
+    fs::remove_file(&document).unwrap();
+    let scope = format!("area:{area_id}");
+    let found = trial.run(
+        &[OVERLORD, &["artifact", "list", "--scope", &scope]].concat(),
+        0,
+    );
+    let report = &found["data"]["items"][0];
+    assert_eq!(report["id"], handoff["artifact_id"]);
+    let body = trial.run(
+        &[
+            OVERLORD,
+            &[
+                "artifact",
+                "show",
+                report["id"].as_str().unwrap(),
+                "--scope",
+                &scope,
+            ],
+        ]
+        .concat(),
+        0,
+    );
+    assert_eq!(body["data"]["artifact"]["body"], next);
+    let shown = trial.run(&[OVERLORD, &["issue", "show", issue]].concat(), 0);
+    let fresh = format!(
+        "{issue}={}",
+        shown["data"]["issue"]["revision"].as_str().unwrap()
+    );
+    let replacement = edit("claim", &fresh, &["--holder", "second"], "second", 212, 0);
+    assert_ne!(replacement["claim_id"], holder);
+    fs::write(&document, "Both totals match.").unwrap();
+    let submitted = edit(
+        "submit",
+        &expected(issue, &replacement),
+        &[
+            "--holder",
+            "second",
+            "--claim",
+            replacement["claim_id"].as_str().unwrap(),
+            "--stop-evidence",
+            "second-stop",
+            "--stop-source-ref",
+            "host",
+            "--stopped-at",
+            &observed_now(),
+            "--evidence",
+            "comparison",
+            "--file",
+            "input.md",
+        ],
+        "second",
+        213,
+        0,
+    );
+    fs::write(&document, "Compared independently. Totals agree.").unwrap();
+    let accept = |actor, rev: &str, n, exit| {
+        edit(
+            "accept",
+            rev,
+            &[
+                "--submission",
+                submitted["transition_id"].as_str().unwrap(),
+                "--approval",
+                "comparison-check",
+                "--reviewer-ref",
+                actor,
+                "--reviewed-at",
+                &observed_now(),
+                "--file",
+                "input.md",
+            ],
+            actor,
+            n,
+            exit,
+        )
+    };
+    let before = storage_state(&mut reader);
+    let revision = expected(issue, &submitted);
+    assert_eq!(
+        accept("second", &revision, 214, 7)["code"],
+        "AUTHORITY_UNVERIFIED"
+    );
+    assert_eq!(
+        accept("planner", &expected(issue, &replacement), 215, 5)["code"],
+        "STALE_REVISION"
+    );
+    assert_eq!(storage_state(&mut reader), before);
+    assert_eq!(accept("planner", &revision, 216, 0)["status"], "done");
+    let counts: (u64, u64) = reader
+        .query_first(
+            "SELECT (SELECT COUNT(*) FROM issue_claims), (SELECT COUNT(*) FROM operation_receipts)",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(counts, (0, 13));
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, local TCP and Linux pidfds"]
+fn routine_relationship_removals_can_be_reversed() {
+    let trial = Trial::start();
+    let mut reader = trial.reader();
+    let area = |n, slug| {
+        trial.routine(
+            QUEEN,
+            "planner",
+            n,
+            &["area", "create", "--name", slug, "--slug", slug],
+        )
+    };
+    let home = area(300, "home");
+    let other = area(301, "other");
+    let own = home["area_id"].as_str().unwrap();
+    let outside = other["area_id"].as_str().unwrap();
+    let create = |n, area, kind| {
+        trial.routine(
+            OVERLORD,
+            "lead",
+            n,
+            &[
+                "issue", "create", "--area", area, "--type", kind, "--title", "Scope",
+            ],
+        )
+    };
+    let child = create(302, own, "task");
+    let dependency = create(303, own, "task");
+    let parent = create(304, own, "epic");
+    let remote = create(305, outside, "task");
+    let task = child["issue_id"].as_str().unwrap();
+    let required = dependency["issue_id"].as_str().unwrap();
+    let group = parent["issue_id"].as_str().unwrap();
+    let external = remote["issue_id"].as_str().unwrap();
+    let before = storage_state(&mut reader);
+    let refused = trial.run(
+        &[
+            OVERLORD,
+            &[
+                "issue",
+                "add-dependency",
+                task,
+                external,
+                "--area",
+                own,
+                "--prerequisite-area",
+                outside,
+                "--actor",
+                "lead",
+                "--request-id",
+                &id(306),
+                "--if-match",
+                &expected(task, &child),
+                "--if-match",
+                &expected(external, &remote),
+            ],
+        ]
+        .concat(),
+        7,
+    );
+    assert_eq!(refused["error"]["code"], "AUTHORITY_UNVERIFIED");
+    assert_eq!(before, storage_state(&mut reader));
+
+    let show =
+        |issue: &str| trial.run(&[OVERLORD, &["issue", "show", issue]].concat(), 0)["data"].clone();
+    let revision = |issue: &str| {
+        format!(
+            "{issue}={}",
+            show(issue)["issue"]["revision"].as_str().unwrap()
+        )
+    };
+    let change = |n, action, endpoint, options: &[&str]| {
+        trial.routine(
+            OVERLORD,
+            "lead",
+            n,
+            &[
+                &[
+                    "issue",
+                    action,
+                    task,
+                    "--area",
+                    own,
+                    "--if-match",
+                    &revision(task),
+                    "--if-match",
+                    &revision(endpoint),
+                ][..],
+                options,
+            ]
+            .concat(),
+        );
+        show(task)
+    };
+    for n in 307..310 {
+        let remove = n == 308;
+        let action = if remove {
+            "remove-dependency"
+        } else {
+            "add-dependency"
+        };
+        let data = change(n, action, required, &[required, "--prerequisite-area", own]);
+        assert_eq!(
+            data["prerequisites"]["items"],
+            if remove { json!([]) } else { json!([required]) }
+        );
+    }
+    for n in 310..313 {
+        let clear = n == 311;
+        let options = if clear {
+            &["--old-parent", group, "--old-parent-area", own, "--clear"][..]
+        } else {
+            &["--parent", group, "--parent-area", own][..]
+        };
+        let data = change(n, "set-parent", group, options);
+        assert_eq!(
+            data["issue"]["parent_id"],
+            if clear { Value::Null } else { json!(group) }
+        );
+    }
+}
