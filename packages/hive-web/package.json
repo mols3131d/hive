@@ -29,7 +29,7 @@
     "@streamdown/cjk": "1.0.7",
     "@streamdown/code": "2.0.1",
     "@streamdown/math": "1.1.0",
-    "@streamdown/mermaid": "1.0.6",
+    "@streamdown/mermaid": "2.0.0",
     "katex": "0.19.1",
     "lucide-react": "1.94.0",
     "react": "19.3.1",
