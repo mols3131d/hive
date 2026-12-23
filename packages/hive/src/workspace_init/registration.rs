@@ -31,7 +31,20 @@ impl FreshRegistration {
             absolute_env("HOME").as_deref(),
             ".local/state",
         )?;
-        Self::new(&state, root, id)
+        let registration = Self::new(&state, root, id)?;
+        // Reject an unsafe existing namespace before init stages or moves
+        // any payload. Publication checks the opened directories again.
+        match ScopedDirectory::open_absolute(&state) {
+            Ok(namespace) => {
+                require_private_directory(namespace.handle())?;
+                if let Some(parent) = namespace.open_child_directory(OsStr::new("workspaces"))? {
+                    require_private_directory(parent.handle())?;
+                }
+            }
+            Err(error) if matches!(error.code, ErrorCode::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(registration)
     }
 
     pub(super) fn new(state: &Path, root: &Path, id: &str) -> Result<Self, HiveError> {

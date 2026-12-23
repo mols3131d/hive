@@ -768,6 +768,35 @@ fn failing_child_leaves_only_private_marked_staging() {
 }
 
 #[test]
+fn nonprivate_registration_directories_block_init_before_staging() {
+    let fixture = Fixture::new();
+    let target = fixture.dir("empty");
+    let state = fixture.dir("state");
+    for name in ["hive", "hive/workspaces"] {
+        let directory = state.join(name);
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        let result = response(
+            fixture
+                .init(&target)
+                .arg("--register-runtime")
+                .env_clear()
+                .env("HOME", &fixture.0)
+                .env("XDG_STATE_HOME", &state)
+                .output()
+                .unwrap(),
+            7,
+        );
+        assert_eq!(result["error"]["code"], "AUTHORITY_UNVERIFIED");
+        assert!(fixture.stages().is_empty());
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+        assert_eq!(directory.metadata().unwrap().mode() & 0o777, 0o755);
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[test]
 fn registration_refuses_copied_descriptors_and_state_inside_the_target() {
     let fixture = Fixture::new();
     let copy = fixture.dir("copy");
