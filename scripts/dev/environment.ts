@@ -44,20 +44,19 @@ export function directory(path: string, create: boolean) {
   return true;
 }
 
-function base(key: string, fallback: string) {
-  const value = process.env[key];
-  return value && isAbsolute(value) ? resolve(value) : fallback;
-}
-
-export function environment() {
-  const home = process.env.HOME ?? "";
+export function environment(caller: NodeJS.ProcessEnv = process.env) {
+  function base(key: string, fallback: string) {
+    const value = caller[key];
+    return value && isAbsolute(value) ? resolve(value) : fallback;
+  }
+  const home = caller.HOME ?? "";
   if (process.platform !== "linux" || !home || !isAbsolute(home)) {
     throw new Error("Use Linux or WSL2 with an absolute HOME.");
   }
   const data = base("XDG_DATA_HOME", join(home, ".local/share"));
   const root = join(data, "hive-dev/checkouts", digest(checkout).slice(0, 20));
   const workspace = join(root, "data/hive-dev/workspace");
-  const path = (process.env.PATH ?? "").split(":").filter(isAbsolute);
+  const path = (caller.PATH ?? "").split(":").filter(isAbsolute);
   // Pass an allowlist to Hive and Web. In particular, inherited reader
   // credentials, browser actors and Git overrides have no role here.
   const env = {
@@ -93,7 +92,7 @@ export function environment() {
   }
 
   function selectDolt() {
-    const explicit = process.env.HIVE_DOLT_BIN;
+    const explicit = caller.HIVE_DOLT_BIN;
     const candidates =
       explicit !== undefined
         ? [explicit]
