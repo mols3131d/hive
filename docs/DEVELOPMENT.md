@@ -22,8 +22,9 @@ For local installs, replace the old `--path .` with `--path packages/hive`.
 [Git installs](guides/install-cli.md) still select the package by name.
 
 The [npm workspace](../package.json) registers [`hive-web`](../packages/hive-web/package.json).
-Use `npm ci --ignore-scripts` at the root and `npm ls --workspace hive-web --depth=0`
-to check the local link. Add web dependencies with `npm install -w hive-web PACKAGE`.
+For Web-only work, `npm ci --ignore-scripts` at the root installs the locked
+dependencies. `mise run check:repo` verifies the local workspace link.
+Add web dependencies with `npm install -w hive-web PACKAGE`.
 The root owns `package-lock.json`, documentation scripts, QA tools and
 [shared test fixtures](../tests/fixtures/).
 
@@ -34,8 +35,8 @@ workspace dependencies.
 
 ```sh
 npm run dev -w hive-web
-npm test -w hive-web
-npm run build -w hive-web
+mise run test:web
+mise run build:web
 npm run preview -w hive-web -- --port 4173 --strictPort
 ```
 
@@ -49,8 +50,7 @@ checkout and run the web launcher in the same local operator environment.
 Give the launcher the workspace's path and the compatible Hive executable.
 
 ```sh
-cargo build --locked -p hive
-npm run build -w hive-web
+mise run build
 npm run start -w hive-web -- \
   --workspace /path/to/workspace --hive-bin /absolute/path/to/hive
 ```
@@ -98,25 +98,42 @@ An empty scan alone does not verify a screen.
 
 ## Getting started
 
-Use existing tools where possible; provision only missing prerequisites for the task, with authorization. Git, Rustup and mise are installed separately.
+Start with Git, Rustup, mise and the [Linux prerequisites](guides/wsl2.md#prepare-the-linux-tools)
+on Linux or Ubuntu WSL2. Use existing tools and provision missing ones with
+authorization. From the repository root, run `mise tasks` to discover the
+[commands and their effects](../mise.toml).
 
-The [WSL2 runbook](guides/wsl2.md) covers Linux prerequisites and isolated CLI
-installation. Run these [mise tasks](../mise.toml) from the repository.
+Run `mise run setup` on first checkout and when mise tool requests change.
+It installs missing project tools, then runs `mise run deps` (alias `sync`).
+Repeat `deps` after changes to Rust pins or dependency locks. It installs
+the pinned Rust tools, fetches locked crates and recreates `node_modules`
+with lifecycle scripts disabled. Missing or inconsistent `Cargo.lock` or
+`package-lock.json` fails the task. Restore the matching manifests and locks
+or review a deliberate dependency update before retrying.
 
-| Command | Purpose |
+### Daily tasks
+
+Run `mise run ci` before a PR. It stops on the first failed step.
+
+| Step | Scope and shortcuts |
 | --- | --- |
-| `mise run setup` | Install mise-managed tools and sync dependencies for a fresh checkout. |
-| `mise run upgrade` | Update project mise tools within their configured version ranges. |
-| `mise run sync` | Install the requested Rust tools, fetch locked crates and recreate `node_modules` from the npm lockfile. |
-| `mise run check` | Check Rust, dependencies, scripts, documentation and hook configuration. |
-| `mise run format` | Format Rust, Markdown and Biome-supported files in place. |
-| `mise run test` | Run Rust, documentation and reader tests. |
+| `mise run check` | Read-only source checks, including `fmt:check`, `lint`, dependency policy, configuration and docs. Use `mise run fmt` (alias `format`) separately for Rust, Markdown and safe Biome fixes. |
+| `mise run test` | `test:cli`, `test:web`, `test:qa`, task, reader, launcher and documentation tests. [QA tool tests](../tools/hive-qa/README.md) use Node 26.1+ with experimental FFI. [Dolt integration](#rust-checks) is opt-in. |
+| `mise run build` | `build:cli` produces the debug binary and `build:web` produces the production bundle. `mise run build:release` combines an optimized CLI with the Web bundle without installing or publishing. |
 
-Run the full Hive QA suite separately with `npm run test:hive-qa`. See the
-[Hive QA runtime requirements](../tools/hive-qa/README.md).
+The [repository job](../.github/workflows/repo-checks.yml) shares
+`check:repo`, `test:repo` and `build:web`. [Rust CI](../.github/workflows/rust.yml)
+shares `test:cli`, `check:cli` and `build:cli`. It also verifies the source
+revision, upgrade locking, migration and an isolated install.
+[Documentation CI](../.github/workflows/docs-index.yml) runs the same npm
+checks on relevant changes and handles index repair separately. Only its
+same-repository PR repair job can commit a regenerated index.
 
-Run sync after pulling changes to the Rust tool pins or Cargo and npm lockfiles.
-Run setup when the mise tool requests change.
+`mise run clean` removes ignored CLI binaries and their `.d` files from
+`target/debug` and `target/release`, plus the Web entry page and hashed
+assets under `packages/hive-web/dist`. It keeps Cargo caches, custom target
+directories and installed dependencies.
+
 To enable the repository's commit template, run
 `git config --local commit.template .gitmessage`. See [Agent Assets](#agent-assets)
 for Rulesync operations.
@@ -125,7 +142,8 @@ for Rulesync operations.
 
 - Keep component responsibilities, dependencies and data flow visible. Preserve independent change and verification boundaries; address root causes with the smallest sufficient change. Avoid speculative abstractions.
 - Keep source and test paths predictably related without duplicating tests solely to mirror a tree.
-- Prefer native commands or short tasks to custom scripts. Define automation interfaces and side effects; keep validation read-only and preserve existing consumers. See [scripts/](../scripts/README.md).
+- Automate repeatable steps with intuitive commands. Document the context, decisions and constraints the tools cannot express.
+- Prefer native commands or short tasks to custom scripts. Make side effects explicit, keep validation read-only and preserve existing consumers. See [scripts/](../scripts/README.md).
 - Verify affected behavior using the relevant checks. For installed CLI verification, use reviewed Hive/Dolt binaries and disposable synthetic workspaces. See [CLI verification](guides/cli-verification.md), [WSL2](guides/wsl2.md) and the [Hive QA tool](../tools/hive-qa/README.md).
 - Before editing Hive QA, read its [scoped instructions](../tools/hive-qa/AGENTS.md) and follow [Start a change](../tools/hive-qa/README.md#start-a-change) to find the contracts and checks for the affected paths.
 
@@ -140,29 +158,21 @@ for Rulesync operations.
 ### Rust checks
 
 The [rustup toolchain file](../rust-toolchain.toml) pins Rust, rustfmt and Clippy.
-The setup and sync tasks install the same nextest and cargo-deny versions as
-[Rust CI](../.github/workflows/rust.yml). To install only the Cargo extensions,
-use the aliases in [Cargo config](../.cargo/config.toml). Keep Cargo's bin
-directory on your PATH.
+For Rust-only work, install the pinned extensions with `cargo install-nextest`
+and `cargo install-deny` from [Cargo config](../.cargo/config.toml).
+Keep Cargo's bin directory on PATH. `mise run check:cli`, `mise run test:cli`
+and `mise run build:cli` work without Node.js.
+
+Nextest skips ignored tests by default. To run them serially on disposable
+fixtures, supply an absolute path to reviewed Dolt 2.7.6. Use native Git,
+GnuPG, Python 3, Bash, local TCP, Linux pidfds and a local Linux filesystem.
+The checkout needs the pinned policy commit for handoff tests. See
+[CLI verification](guides/cli-verification.md) and the
+[WSL2 runbook](guides/wsl2.md) for prerequisites and narrower runs.
 
 ```sh
-cargo install-nextest
-cargo install-deny
+HIVE_DOLT_BIN=/absolute/path/to/dolt mise run test:integration
 ```
-
-Run the same checks as CI before submitting a Rust change.
-
-```sh
-cargo nextest run --locked --all-targets
-cargo deny --locked check
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo build --locked
-```
-
-Nextest skips tests marked ignored by default. To opt into the Dolt integration
-tests, follow [CLI verification](guides/cli-verification.md) and the
-[WSL2 runbook](guides/wsl2.md) for the required binaries and runtime.
 
 Cargo-deny checks RustSec advisories, duplicate versions, dependency sources
 and the license allowlist in [deny.toml](../deny.toml). Advisory checks use
@@ -193,7 +203,18 @@ runs of the same build. The default is five samples per command.
 
 ### Tool versions
 
-Major-prefix requests can drift. Review release changes and generated or lint diffs on Rulesync, rumdl and Biome upgrades; check compatibility for Node.js and Lefthook. Use a reviewed `mise.lock` when exact tool reproducibility matters.
+Hive tracks Cargo and npm locks. We leave `mise.lock` untracked to allow
+compatible Node.js, rumdl and Lefthook releases within the requested majors.
+Fresh installations can differ. Biome and Rulesync have exact version
+requests. Run `mise run upgrade` explicitly to update project tools within
+their requests while retaining older installs. Review compatibility, lint
+and generated diffs. For exact tool resolution, review a platform-specific
+mise lock before requiring locked installation.
+
+[Rulesync](../rulesync.jsonc) has no remote sources, so Hive does not track
+`rulesync.lock`. Review source revisions and a lock before relying on frozen
+installs if sources are added. Setup and checks leave agent assets and Git
+hooks alone. See [Agent Assets](#agent-assets) for explicit changes.
 
 ### Agent Assets
 
@@ -238,7 +259,7 @@ mise exec -- rulesync generate &&
   mise exec -- rulesync gitignore --targets antigravity-ide,antigravity-cli,codexcli,copilot --features rules,commands,subagents,skills,hooks
 ```
 
-CI validates the configuration with `mise exec -- rulesync doctor --strict`.
+`mise run check:repo` runs `rulesync doctor --strict` locally and in CI.
 
 Generation removes stale managed outputs. `preserveUnownedSkills` keeps
 skills without a current source, including Impeccable and previously
