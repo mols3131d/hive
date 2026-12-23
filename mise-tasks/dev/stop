@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+//MISE description="Stop only services owned by this checkout launch"
+import { main } from "../../scripts/dev/main.ts";
+
+await main("stop", process.argv.slice(2));
