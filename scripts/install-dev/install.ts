@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   createReadStream,
   linkSync,
   lstatSync,
@@ -92,34 +93,47 @@ async function digest(path: string) {
   return hash.digest("hex");
 }
 
-async function build(stage: string, library: string) {
+function build() {
   // Keep Cargo away from ordinary installs and previously selected debug builds.
-  execFileSync(
+  const messages = execFileSync(
     "cargo",
     [
-      "install",
+      "build",
       "--locked",
-      "--path",
-      "packages/hive",
+      "-p",
+      "hive",
       "--bin",
       "hive",
-      "--debug",
-      "--no-track",
-      "--quiet",
       "--target-dir",
       "target/install-dev",
-      "--root",
-      stage,
+      "--message-format=json-render-diagnostics",
     ],
     {
       cwd: checkout,
-      stdio: "inherit",
+      stdio: ["ignore", "pipe", "inherit"],
+      encoding: "utf8",
       env: { CARGO_PROFILE_DEV_DEBUG: "0", ...process.env },
     },
   );
-  const candidate = join(stage, "bin/hive");
-  if (!stat(candidate)?.isFile())
-    throw new Error("Missing staged Hive executable");
+  // A configured target triple changes the output path. Never fall back to
+  // a stale executable from an earlier build at the default path.
+  for (const line of messages.trim().split("\n")) {
+    const artifact = JSON.parse(line);
+    if (
+      artifact.reason === "compiler-artifact" &&
+      artifact.target.name === "hive" &&
+      artifact.target.kind.includes("bin") &&
+      typeof artifact.executable === "string" &&
+      isAbsolute(artifact.executable)
+    )
+      return artifact.executable;
+  }
+  throw new Error("Cargo did not report a Hive executable");
+}
+
+async function stageBuild(stage: string, library: string) {
+  const candidate = join(stage, "hive");
+  copyFileSync(build(), candidate);
   chmodSync(candidate, 0o500);
 
   // Smoke-test selection in the staging area before publishing any command.
@@ -179,7 +193,7 @@ export async function install() {
   const stage = mkdtempSync(join(local, ".install-hive-dev-"));
   try {
     const selection = stageLauncher(home, stage);
-    const { snapshot, version } = await build(stage, library);
+    const { snapshot, version } = await stageBuild(stage, library);
     checkCommands(home);
     mkdirSync(dirname(command), { recursive: true, mode: 0o700 });
     mkdirSync(dirname(shim), { recursive: true, mode: 0o700 });

@@ -28,7 +28,10 @@ mise run install:dev
 ```
 
 Check the reported checkout, launcher, selection link, executable and version.
-Cargo builds with the lockfile in a separate `target/install-dev/` directory.
+Always invoke the **launcher**. Running the selected executable directly
+skips the launcher's development environment and credential cleanup.
+
+Cargo uses the workspace lockfile and builds in `target/install-dev/`.
 The task keeps a private copy of each distinct build under
 `~/.local/lib/hive-dev/<sha256>/hive-dev`. Cleaning the checkout leaves that
 copy available. The task leaves ordinary `hive`, PATH, shell files and
