@@ -967,11 +967,7 @@ fn routine_drafts_enforce_roles_and_recover_lost_acknowledgment() {
         let final_result = apply(&d, cwd, OVERLORD, &[&final_task.request], 0);
         (final_result[0].clone(), final_task.request)
     });
-    let state = d
-        .fixture
-        .0
-        .join("state/hive/v2/workspaces")
-        .join(&workspace);
+    let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let intent = lost_ack(&d, &root, &request);
     with_running(&d, &root, |_| {
         place_marker(&state, &intent);
