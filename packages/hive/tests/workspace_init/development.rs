@@ -371,6 +371,54 @@ fn development_workspace() -> (Device, PathBuf, String) {
 
 #[test]
 #[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
+fn complete_development_reads_use_the_launch_without_an_attachment() {
+    let (dev, workspace, id) = development_workspace();
+    let config = dev.fixture.0.join("config/hive-dev");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.yml"),
+        "version: 1\noutput: {format: json}\n",
+    )
+    .unwrap();
+    with_running(&dev, &workspace, |port| {
+        let run = |args: &[&str], database: &str| {
+            dev.command(&dev.binary, &dev.repo)
+                .args(args)
+                .args([
+                    "--workspace-id",
+                    &id,
+                    "--database",
+                    database,
+                    "--port",
+                    port,
+                ])
+                .output()
+                .unwrap()
+        };
+        for args in [
+            &["area", "list"][..],
+            &["project", "list"],
+            &["validate", "--all"],
+            &["resource", "list", "--all"],
+            &["label", "list", "--all"],
+            &["directive", "list", "--workspace-scope"],
+            &["bot", "list"],
+        ] {
+            let report = response(run(args, "db"), 0);
+            assert_eq!(report["context"]["workspace_id"], id, "{args:?}");
+        }
+        let areas = ["area", "list"];
+        assert_eq!(
+            response(run(&areas, "other"), 7)["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
+        );
+        let text = run(&["area", "list", "--format", "text"], "db");
+        assert!(text.status.success() && text.stdout.starts_with(b"area list\n"));
+    });
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
 fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment() {
     let (dev, workspace, id) = development_workspace();
     dev.sql(&workspace, &format!(
@@ -395,6 +443,13 @@ fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment()
             )
         };
         let check_explicit = || {
+            for args in [
+                &["issue", "show", ISSUE][..],
+                &["artifact", "list", "--scope", &format!("area:{AREA}")],
+            ] {
+                let result = dev.hive(&dev.repo, &[args, &endpoint].concat(), 0);
+                assert_eq!(result["context"]["workspace_id"], id);
+            }
             for (view, count) in [("list", 2), ("ready", 1), ("blocked", 1)] {
                 let reply = query(view, &["--workspace", path(&workspace), "--area", AREA], 0);
                 assert_eq!(reply, query(view, &["--area", AREA], 0));

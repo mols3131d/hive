@@ -269,15 +269,11 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             Err(error) => output::failure(format, Some(name), None, error),
         };
     }
+    let mut format = format;
+    if let Some(result) =
+        dolt::configured::dispatch(&invocation.command, &invocation.common, &mut format)
     {
-        let mut selected_format = format;
-        if let Some(result) = dolt::configured::dispatch(
-            &invocation.command,
-            &invocation.common,
-            &mut selected_format,
-        ) {
-            return finish_dolt(selected_format, name, result);
-        }
+        return finish_dolt(format, name, result);
     }
     let result = match invocation.command {
         Command::DoltArtifact(DoltArtifactCommand::List(args)) => dolt::artifact::list(&args),

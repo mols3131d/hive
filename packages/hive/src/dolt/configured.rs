@@ -21,7 +21,7 @@ mod records;
 enum Selection<'a> {
     Records(&'a crate::cli::DoltTargetArgs, Option<&'a str>, ScopeNeeds),
     #[cfg(target_os = "linux")]
-    ExplicitIssues(&'a IssueListArgs, IssueView),
+    ExplicitRead,
 }
 
 fn issue_view(command: &Command) -> Option<(&IssueListArgs, IssueView)> {
@@ -68,31 +68,22 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
         Command::Issue(IssueCommand::Show(args)) => {
             (&args.target, None, ScopeNeeds::default(), read)
         }
-        command if let Some((args, view)) = issue_view(command) => {
+        command if let Some((args, _)) = issue_view(command) => {
             let scoped = args.all || args.area.is_some() || common.project.is_some();
-            if scoped && args.target.has_all() && common.work_root.is_none() {
-                if read {
-                    // Apply development output preferences without resolving saved
-                    // scopes. The explicit reader verifies the launch by UUID.
-                    #[cfg(target_os = "linux")]
-                    if crate::local_path::development() {
-                        return Some(Selection::ExplicitIssues(args, view));
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    let _ = view;
-                    return None;
-                }
-                if crate::local_path::development()
-                    && (args.area.is_none() || common.project.is_none())
-                {
-                    // Resolve only the named root. A complete single-scope query
-                    // must not acquire the other half of a saved intersection.
-                    return Some(Selection::Records(
-                        &args.target,
-                        None,
-                        ScopeNeeds::default(),
-                    ));
-                }
+            if crate::local_path::development()
+                && common.workspace.is_some()
+                && common.work_root.is_none()
+                && scoped
+                && args.target.has_all()
+                && (args.area.is_none() || common.project.is_none())
+            {
+                // Resolve only the named root. A complete single-scope query
+                // must not acquire the other half of a saved intersection.
+                return Some(Selection::Records(
+                    &args.target,
+                    None,
+                    ScopeNeeds::default(),
+                ));
             }
             (
                 &args.target,
@@ -101,7 +92,7 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
                     area: (!args.all && !args.project_only).then_some("--area"),
                     project: (!args.all).then_some("--project"),
                 },
-                false,
+                read && scoped,
             )
         }
         Command::IssueCreate(args) => (
@@ -187,9 +178,16 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
             (target, area, needs, read)
         }
     };
-    (crate::local_path::development()
-        || !(explicit && args.has_all() && common.work_root.is_none()))
-    .then_some(Selection::Records(args, area, needs))
+    if explicit && args.has_all() && common.work_root.is_none() {
+        if !crate::local_path::development() {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if read {
+            return Some(Selection::ExplicitRead);
+        }
+    }
+    Some(Selection::Records(args, area, needs))
 }
 
 #[cfg(target_os = "linux")]
@@ -227,17 +225,23 @@ pub(crate) fn dispatch(
         ))))
     }
     #[cfg(target_os = "linux")]
-    Some((|| {
+    let (args, area, needs) = {
         use crate::diagnostics::{self, Stage};
         diagnostics::stage(Stage::Configuration);
-        record_output_preferences(common, format).map_err(DoltFailure::without_context)?;
+        if let Err(error) = record_output_preferences(common, format) {
+            return Some(Err(DoltFailure::without_context(error)));
+        }
         diagnostics::stage(Stage::Validation);
-        let (args, area, needs) = match selection {
-            Selection::ExplicitIssues(args, view) => {
-                return issue_list::list(args, common.project.as_ref(), view);
-            }
+        match selection {
+            // The explicit reader verifies the development launch by UUID.
+            // Keep output preferences, but never resolve a saved workspace.
+            Selection::ExplicitRead => return None,
             Selection::Records(args, area, needs) => (args, area, needs),
-        };
+        }
+    };
+    #[cfg(target_os = "linux")]
+    Some((|| {
+        use crate::diagnostics::{self, Stage};
         if let Command::DoltArtifact(List(args)) = command {
             artifact::validate_list(args).map_err(DoltFailure::without_context)?;
         }
