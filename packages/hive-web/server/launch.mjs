@@ -18,7 +18,6 @@ import { connectHive, ReadError } from "./hive.mjs";
 import { openJournal } from "./journal.mjs";
 
 const bind = "127.0.0.1";
-const dist = new URL("../dist/", import.meta.url);
 const mime = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -27,7 +26,6 @@ const mime = {
   ".ttf": "font/ttf",
   ".svg": "image/svg+xml",
 };
-const index = new URL("index.html", dist);
 const additionalScopes = z.array(additionalScope).max(maxAdditionalScopes);
 const contentPolicy = [
   "default-src 'self'",
@@ -81,6 +79,7 @@ async function main() {
     options: {
       workspace: { type: "string" },
       "hive-bin": { type: "string" },
+      "dev-bundle": { type: "string" },
       actor: { type: "string" },
       port: { type: "string", default: "4174" },
     },
@@ -110,7 +109,25 @@ async function main() {
     throw new Error(
       "Set a nonempty operator reference of up to 255 UTF-8 bytes with --actor.",
     );
-  const html = (await readFile(index, "utf8")).replace(
+  // A dev launch may select its own Vite output, never a caller-supplied
+  // filesystem path. Ordinary connected launches still use the package build.
+  const bundle = values["dev-bundle"];
+  if (bundle !== undefined && !/^web-[a-zA-Z0-9]{6}$/.test(bundle)) {
+    throw new Error("Invalid development bundle.");
+  }
+  const dist = new URL(
+    bundle ? `../../../target/mise-dev/${bundle}/` : "../dist/",
+    import.meta.url,
+  );
+  if (bundle) {
+    for (const entry of ["index.html", "assets"]) {
+      const path = fileURLToPath(new URL(entry, dist));
+      if ((await realpath(path)) !== path) {
+        throw new Error("Refusing a redirected development bundle.");
+      }
+    }
+  }
+  const html = (await readFile(new URL("index.html", dist), "utf8")).replace(
     "</head>",
     '<meta name="hive-web-mode" content="connected"></head>',
   );
@@ -119,6 +136,9 @@ async function main() {
     realpath(hiveInput),
   ]);
   const hive = await connectHive(binary, workspace, actor?.trim());
+  if (bundle && !hive.development) {
+    throw new Error("Development bundles require a development workspace.");
+  }
   const journal = actor ? await openJournal(hive, actor.trim()) : null;
   const token = randomUUID();
   const host = `${bind}:${port}`;

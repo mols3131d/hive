@@ -23,6 +23,7 @@ export async function checkPort(port: number) {
 
 export function web(
   { workspace, env }: Environment,
+  bundle: string,
   port: number,
   actor?: string,
 ) {
@@ -34,6 +35,8 @@ export function web(
       workspace,
       "--hive-bin",
       binary,
+      "--dev-bundle",
+      basename(bundle),
       "--port",
       String(port),
       ...(actor ? [`--actor=${actor}`] : []),
