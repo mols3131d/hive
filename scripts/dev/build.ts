@@ -1,16 +1,18 @@
-import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import {
   createReadStream,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempDisposableSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
 } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import {
   binary,
   checkout,
@@ -75,22 +77,37 @@ export async function artifacts(bundle: string) {
 
 async function compile(command: string, args: string[]) {
   console.error(`Building with ${command} ${args.join(" ")}`);
-  const child = spawn(command, args, {
-    cwd: checkout,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let diagnostics = "";
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.setEncoding("utf8").on("data", (chunk) => {
-      diagnostics = (diagnostics + chunk).slice(-8192);
+  try {
+    const { stdout } = await promisify(execFile)(command, args, {
+      cwd: checkout,
+      maxBuffer: 16 * 1024 * 1024,
     });
-  }
-  const [exit] = await once(child, "close");
-  if (exit !== 0) {
+    return stdout;
+  } catch (error) {
+    const { stdout, stderr } = error as { stdout?: string; stderr?: string };
     throw new Error(
-      `${command} build failed. Check mise run setup.\n${diagnostics}`,
+      `${command} build failed. Check mise run setup.\n${(stderr || stdout || String(error)).slice(-8192)}`,
     );
   }
+}
+
+function reportedHive(messages: string) {
+  for (const line of messages.split("\n").filter(Boolean)) {
+    const { reason, target: artifact, executable } = JSON.parse(line);
+    if (
+      reason === "compiler-artifact" &&
+      artifact?.name === "hive" &&
+      artifact.kind?.includes("bin") &&
+      typeof executable === "string" &&
+      executable.startsWith(`${target}/`) &&
+      realpathSync(executable) === executable
+    ) {
+      return executable;
+    }
+  }
+  throw new Error(
+    "Cargo did not report a Hive executable under the development target.",
+  );
 }
 
 export async function build(
@@ -99,18 +116,26 @@ export async function build(
   signal: AbortSignal,
 ) {
   const source = sources();
-  await compile("cargo", [
+  const messages = await compile("cargo", [
     "build",
     "--locked",
     "-p",
+    "hive",
+    "--bin",
     "hive",
     "--jobs",
     "2",
     "--target-dir",
     target,
+    "--message-format=json-render-diagnostics",
   ]);
   signal.throwIfAborted();
-  await checkBinary(context);
+  // A target triple can move the executable. Pin the actual Cargo output,
+  // including across a subsequent rebuild or interrupted dev launch.
+  using stage = mkdtempDisposableSync(join(target, "cli-"));
+  const candidate = join(stage.path, "hive");
+  linkSync(reportedHive(messages), candidate);
+  await checkBinary(context, candidate);
   await compile("npm", [
     "run",
     "build",
@@ -123,5 +148,6 @@ export async function build(
   signal.throwIfAborted();
   if (source !== sources())
     throw new Error("Source changed while building. Run mise run dev again.");
+  renameSync(candidate, binary);
   return { source, ...(await artifacts(bundle)) };
 }

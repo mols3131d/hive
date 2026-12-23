@@ -13,9 +13,9 @@ import { binary, digest, directory, type Environment } from "./environment.ts";
 
 // Let init/start/stop finish under Hive's lifecycle lock even if the terminal
 // interrupts the supervisor. In particular never kill a publishing init.
-function run({ env, root }: Environment, args: string[]) {
+function run({ env, root }: Environment, args: string[], executable = binary) {
   return new Promise<string>((resolve, reject) => {
-    const child = spawn(binary, args, {
+    const child = spawn(executable, args, {
       cwd: root,
       env,
       detached: true,
@@ -40,10 +40,10 @@ function run({ env, root }: Environment, args: string[]) {
   });
 }
 
-export async function checkBinary(context: Environment) {
+export async function checkBinary(context: Environment, executable = binary) {
   if (
-    !lstatSync(binary).isFile() ||
-    (await run(context, ["dev", "capability"])) !== "hive-dev/2\n"
+    !lstatSync(executable).isFile() ||
+    (await run(context, ["dev", "capability"], executable)) !== "hive-dev/2\n"
   ) {
     throw new Error("Unsupported Hive build. Expected hive-dev/2.");
   }

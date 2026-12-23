@@ -250,3 +250,86 @@ console.log(JSON.stringify({ok:true,data:{development:true,workspace_id:"0190000
     }
   }
 });
+
+test("a target-specific Cargo build never runs a leftover compatible default binary", () => {
+  using fixture = mkdtempDisposableSync(join(tmpdir(), "dev-cargo-"));
+  const root = fixture.path;
+  for (const file of [
+    ".cargo",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "package.json",
+    "package-lock.json",
+    "scripts/dev",
+    "packages/hive",
+    "packages/hive-web",
+  ]) {
+    cpSync(join(checkout, file), join(root, file), {
+      recursive: true,
+      filter: (name) =>
+        !name.endsWith("/node_modules") && !name.endsWith("/dist"),
+    });
+  }
+  const target = join(root, "target/mise-dev");
+  const stale = join(target, "debug/hive");
+  const current = join(target, "synthetic-host/debug/hive");
+  const marker = join(root, "stale-ran");
+  const command = (file: string, body: string) => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, { mode: 0o700 });
+  };
+  command(
+    stale,
+    `import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "bad"); console.log("hive-dev/2");`,
+  );
+  command(
+    join(root, "bin/cargo"),
+    `
+    if (!process.argv.includes("--locked") || !process.argv.includes("--message-format=json-render-diagnostics")) process.exit(1);
+    if (process.env.ARTIFACT) console.log(JSON.stringify({reason:"compiler-artifact", target:{name:"hive",kind:["bin"]},executable:process.env.ARTIFACT}));
+    console.log(JSON.stringify({reason:"build-finished",success:true}));
+  `,
+  );
+  command(join(root, "bin/npm"), "process.exit(0);");
+  function run(artifact?: string) {
+    return spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+      import { build, createBundle } from "./scripts/dev/build.ts";
+      import { directory, environment } from "./scripts/dev/environment.ts";
+      const context = environment();
+      directory(context.root, true);
+      using bundle=createBundle();
+      await build(context,bundle.path,new AbortController().signal);
+    `,
+      ],
+      {
+        cwd: root,
+        env: {
+          HOME: root,
+          PATH: [join(root, "bin"), dirname(process.execPath), "/usr/bin"].join(
+            ":",
+          ),
+          ARTIFACT: artifact,
+        },
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+  }
+  command(current, 'console.log("hive-dev/1");');
+  assert.match(run(current).stderr, /Unsupported Hive build/);
+  assert.match(run().stderr, /did not report/);
+  command(current, 'console.log("hive-dev/2");');
+  const result = run(current);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    readFileSync(join(target, "hive"), "utf8"),
+    readFileSync(current, "utf8"),
+  );
+  assert.equal(existsSync(marker), false);
+});

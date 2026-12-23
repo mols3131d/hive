@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export const checkout = resolve(import.meta.dirname, "../..");
 export const target = join(checkout, "target/mise-dev");
-export const binary = join(target, "debug/hive");
+export const binary = join(target, "hive");
 
 export function digest(input: string | Buffer) {
   return createHash("sha256").update(input).digest("hex");
