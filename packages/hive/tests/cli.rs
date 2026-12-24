@@ -3745,7 +3745,20 @@ fn issue_set_parent_keeps_late_errors_and_literal_argument_boundaries() {
         assert!(report.get("data").is_none());
         assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-"));
     }
+    let unknown = [
+        "--unknown=--json",
+        "--clear",
+        "--evidence-file",
+        "fixture.json",
+    ];
+    let early = sandbox.run(&[&["--json"][..], &command, &unknown].concat());
+    let late = sandbox.run(&[&command[..], &unknown, &["--json"]].concat());
+    for output in [&early, &late] {
+        assert_json_failure(output, &command, "issue set-parent", "INVALID_ARGUMENT", 2);
+    }
+    assert_eq!(early.stdout, late.stdout);
     for suffix in [
+        &unknown[..],
         &[
             "--parent",
             parent,

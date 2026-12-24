@@ -2037,17 +2037,7 @@ fn recover_unknown_long(
         ("project", "add-issue" | "set-slug")
             | (
                 "issue",
-                "add-dependency"
-                    | "remove-dependency"
-                    | "select"
-                    | "claim"
-                    | "release"
-                    | "recover"
-                    | "submit"
-                    | "submit-epic"
-                    | "request-changes"
-                    | "accept"
-                    | "set-parent"
+                "add-dependency" | "remove-dependency" | "select" | "claim"
             )
             | ("bot", "retire")
     );
