@@ -330,3 +330,79 @@ fn checkpoint_keeps_the_offer_at_the_page_boundary_for_the_next_read() {
     assert_eq!(current.anchor.generation, 64);
     assert_eq!(current.anchor.owner, Device::Source);
 }
+
+// Digests from b98b100, including the outer registration and the exact approval inputs.
+#[test]
+fn v3_registrations_and_approvals_match_existing_installations() {
+    use crate::sync::{Journal, Phase, transfer};
+    let pair = pair();
+    let pins = transfer::Pins {
+        workspace_id: pair.workspace_id.clone(),
+        policy_revision: "b".repeat(40),
+        dolt_commit: "a".repeat(32),
+        asset_git_commit: "d".repeat(40),
+        projects: vec![],
+        conversations_sha256: None,
+    };
+    let published = Published {
+        offer: offer(),
+        oid: "b".repeat(40),
+    };
+    let root = "/synthetic/루트";
+    let mut registrations = Vec::new();
+    for phase in [
+        Phase::Owned {
+            nonce: "01900000-0000-4000-8000-000000000010".into(),
+        },
+        Phase::Waiting,
+        Phase::Frozen(offer().attempt),
+        Phase::Uploading(offer().attempt),
+        Phase::Publishing(offer()),
+        Phase::Offered(published.clone()),
+        Phase::Received(published.clone()),
+        Phase::Accepting(published.clone()),
+    ] {
+        let device = match phase {
+            Phase::Waiting | Phase::Received(_) | Phase::Accepting(_) => Device::Receiver,
+            _ => Device::Source,
+        };
+        let journal = Journal {
+            pair: pair.clone(),
+            anchor: start().anchor,
+            device,
+            root: (!matches!(phase, Phase::Waiting)).then(|| root.into()),
+            phase,
+        };
+        registrations.extend(transfer::registration_fixture(
+            &pins,
+            root,
+            &journal.encode().unwrap(),
+            journal.phase.required_access(),
+        ));
+        match journal.phase {
+            Phase::Owned { .. } => {
+                assert_eq!(
+                    journal
+                        .offer_approval(&pins, "synthetic-stop", false)
+                        .unwrap(),
+                    "5ab648c94937b093ad80f39049faa5f76ee2e8baca67b8d002f0c37301072701"
+                );
+                assert_eq!(
+                    journal
+                        .readme_approval("#1", &pins.dolt_commit, &pair.seed, "sample")
+                        .unwrap(),
+                    "8383feccac7186b2a22ae9694b1b505bf5a265dfd4fe74ac409555dd3da74251"
+                );
+            }
+            Phase::Received(_) | Phase::Accepting(_) => assert_eq!(
+                journal.activation_approval(&published).unwrap(),
+                "eafad42e0ae9ff79f8761f82163c9b24f34db96bccfc175b7e639934350785a8"
+            ),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        digest(&registrations),
+        "ba4963bd0d619b3e5785b0259cf7fe9ef540a689421c67dc60c4bd1d3313794a"
+    );
+}

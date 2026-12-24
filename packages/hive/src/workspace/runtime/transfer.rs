@@ -857,4 +857,6 @@ fn grant(root: &Path, expected: &str, next: &str, incoming: bool) -> Result<(), 
 }
 
 #[cfg(test)]
+pub(crate) use tests::registration_fixture;
+#[cfg(test)]
 mod tests;

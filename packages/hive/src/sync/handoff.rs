@@ -102,7 +102,7 @@ impl Journal {
         if pins.workspace_id != pair.workspace_id {
             return Err(unverified());
         }
-        let approval = digest(&bytes(&("offer", self, &pins, evidence, include))?);
+        let approval = self.offer_approval(&pins, evidence, include)?;
         let Some(token) = approved else {
             return Ok(json!({
                 "scope":"All Projects, committed Dolt history including receipts, and committed Soul Git history.",

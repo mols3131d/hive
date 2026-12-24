@@ -272,6 +272,27 @@ impl Journal {
         next.status(None)
     }
 
+    fn offer_approval(
+        &self,
+        pins: &transfer::Pins,
+        evidence: &str,
+        include: bool,
+    ) -> Result<String, HiveError> {
+        Ok(digest(&bytes(&("offer", self, pins, evidence, include))?))
+    }
+
+    fn readme_approval(
+        &self,
+        issue: &str,
+        commit: &str,
+        parent: &str,
+        markdown: &str,
+    ) -> Result<String, HiveError> {
+        Ok(digest(&bytes(&(
+            "readme", self, issue, commit, parent, markdown,
+        ))?))
+    }
+
     fn activation_approval(&self, offer: &Published) -> Result<String, HiveError> {
         Ok(digest(&bytes(&(
             "activate",
@@ -402,14 +423,7 @@ impl Journal {
         )?;
         let github = &self.pair.github;
         let (parent, markdown) = github.preview_readme(&snippet)?;
-        let approval = digest(&bytes(&(
-            "readme",
-            self,
-            &args.issue,
-            &read.commit,
-            &parent,
-            &markdown,
-        ))?);
+        let approval = self.readme_approval(&args.issue, &read.commit, &parent, &markdown)?;
         if let Some(token) = &args.approve {
             approve(&approval, token)?;
             let oid = github.publish_readme(&parent, &markdown)?;

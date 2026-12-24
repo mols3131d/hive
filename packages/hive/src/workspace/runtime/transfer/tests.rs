@@ -620,3 +620,26 @@ fn typed_receipts_before_enrollment() {
         }
     });
 }
+
+pub(crate) fn registration_fixture(
+    pins: &Pins,
+    root: &str,
+    journal: &str,
+    mode: RequiredAccess,
+) -> Vec<u8> {
+    let copy = Copy {
+        root: root.into(),
+        inode: 42,
+        pins: pins.clone(),
+    };
+    let access = match mode {
+        RequiredAccess::Active => Access::Active(copy),
+        RequiredAccess::Waiting => Access::Reserved,
+        RequiredAccess::Incoming => Access::Incoming(copy),
+        RequiredAccess::Frozen => Access::Frozen(copy),
+    };
+    Enrolled::new(&pins.workspace_id, access, journal)
+        .unwrap()
+        .bytes()
+        .unwrap()
+}
