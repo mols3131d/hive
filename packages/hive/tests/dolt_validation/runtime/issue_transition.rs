@@ -1283,16 +1283,28 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
             &override_request,
             &revision,
         );
-        let overridden = select_issue(
-            &override_issue,
-            &override_request,
-            None,
-            &[root_args[0], root_args[1], "--area", &override_area],
-            0,
-        );
+        let select_override = || {
+            select_issue(
+                &override_issue,
+                &override_request,
+                None,
+                &[root_args[0], root_args[1], "--area", &override_area],
+                0,
+            )
+        };
+        let overridden = select_override();
         assert_eq!(overridden["data"]["outcome"], "confirmed");
         assert_eq!(overridden["data"]["result"]["area_id"], override_area);
-        assert_eq!(inspect()[1], explicit_state[1]);
+        let override_state = inspect();
+        assert_eq!(override_state[1], explicit_state[1]);
+        let replay = select_override();
+        assert_eq!(replay["data"]["outcome"], "replayed");
+        assert_eq!(replay["data"]["result"], overridden["data"]["result"]);
+        assert_eq!(
+            replay["data"]["confirmed_commit"],
+            overridden["data"]["confirmed_commit"]
+        );
+        assert_eq!(inspect(), override_state);
     }));
     if started_second {
         invoke(Some(1), &["workspace", "stop"], 0);
