@@ -134,10 +134,7 @@ pub(crate) fn observe(
     args: &ReadinessArgs,
 ) -> Result<Value, Box<DoltFailure>> {
     let (at, stop) = match assess(common, args) {
-        Ok((at, stopped)) => (
-            Some(super::context_workflow::format_observed_at(at)),
-            stopped,
-        ),
+        Ok((at, stopped)) => (Some(super::workflow::format_observed_at(at)), stopped),
         Err(stop) => (None, Some(stop)),
     };
     let mut reached = true;

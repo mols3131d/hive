@@ -104,7 +104,7 @@ impl Readiness {
             if references.len() != count
                 || references.iter().any(|(revision, reviewer)| {
                     !super::writes::valid_revision(revision)
-                        || !super::context_workflow::valid_ref(reviewer)
+                        || !super::workflow::valid_ref(reviewer)
                 })
             {
                 return Err(HiveError::new(

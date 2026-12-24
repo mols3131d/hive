@@ -5,9 +5,9 @@ use time::OffsetDateTime;
 
 use crate::cli::{BotRetireArgs, CommonOptions};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_commit_hash, is_uuid,
-    is_uuid_v7, read_error,
+    DoltSuccess, DoltTarget, Snapshot, is_commit_hash, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
+    workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7,

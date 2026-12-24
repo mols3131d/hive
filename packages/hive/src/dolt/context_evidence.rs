@@ -8,9 +8,7 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::context_workflow::{
-    self as workflow, CurrentBinding, Declaration, Operation, RecordKind,
-};
+use super::workflow::{self, CurrentBinding, Declaration, Operation, RecordKind};
 use super::{is_uuid, is_uuid_v7};
 use crate::config_file::ScopedDirectory;
 use crate::error::{ErrorCode, HiveError};

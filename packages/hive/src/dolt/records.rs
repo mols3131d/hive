@@ -205,7 +205,7 @@ impl RecordReader<'_> {
             #[cfg(target_os = "linux")]
             Self::Historical { connection, commit } => {
                 if !super::is_commit_hash(commit) {
-                    return Err(super::context_workflow::unverified());
+                    return Err(super::workflow::unverified());
                 }
                 super::query_rows(
                     connection,

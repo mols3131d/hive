@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use crate::dolt::{
-    Snapshot, context_evidence::read_evidence_bytes, context_workflow as workflow, writes::invalid,
-};
+use crate::dolt::{Snapshot, context_evidence::read_evidence_bytes, workflow, writes::invalid};
 use crate::error::{ErrorCode, HiveError};
 
 use super::{MAX_BODY_BYTES, ScopeKind};

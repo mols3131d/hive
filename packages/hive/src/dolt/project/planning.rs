@@ -10,8 +10,8 @@ use time::OffsetDateTime;
 
 use crate::cli::{CommonOptions, ProjectCaller, ProjectWrite, WriteReview};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, context_workflow as workflow,
-    is_uuid, is_uuid_v7, read_error, valid_project_slug,
+    DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, is_uuid, is_uuid_v7,
+    read_error, valid_project_slug, workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, WriteIdentity, digest, invalid,
         new_uuid_v7, valid_revision, valid_title,

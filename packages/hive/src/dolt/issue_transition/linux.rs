@@ -22,12 +22,13 @@ use crate::workspace_runtime::RuntimeTarget;
 use super::super::{
     DoltSuccess, DoltTarget, MAX_ROWS_PER_TABLE, Snapshot,
     context_evidence::read_evidence_bytes,
-    context_workflow as workflow, is_commit_hash, is_uuid, is_uuid_v7,
+    is_commit_hash, is_uuid, is_uuid_v7,
     issue_readiness::{Blocker, NON_WHITESPACE},
     read_error,
     receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     records::{IssueStatus, is_issue_type},
     scope::{ScopeRef, require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_revision,

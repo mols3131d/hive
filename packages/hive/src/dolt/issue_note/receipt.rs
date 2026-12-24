@@ -11,8 +11,9 @@ use super::{
     fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
 };
 use crate::dolt::{
-    Snapshot, context_workflow as workflow, is_uuid_v7,
+    Snapshot, is_uuid_v7,
     receipt_history::{HistoricalReceipt, valid_sha256},
+    workflow,
     writes::{Kind, Proof, VerifiedReceipt, valid_revision},
 };
 use crate::error::{HiveError, pending_commit_uncertain};

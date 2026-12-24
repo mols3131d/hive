@@ -8,9 +8,9 @@ use time::OffsetDateTime;
 use crate::cli::{BotRegisterArgs, CommonOptions, is_slug};
 use crate::config_git::{PinnedAssets, is_full_lowercase_oid};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
-    read_error,
+    DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
+    workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_title,

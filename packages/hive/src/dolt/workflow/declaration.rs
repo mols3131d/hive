@@ -1,21 +1,18 @@
-//! Proposed v1 read declaration for the draft resolver. The entry point must
-//! identify a fresh operator request or re-resolve the selected host source on
-//! each invocation. Receipt JSON and cached sources are historical inputs.
+//! Bind a fresh read declaration to one invocation and the exact record.
 
-use serde::{Deserialize, Deserializer, de};
+use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
+use super::{MAX_DECLARATION_BYTES, parse_json_object, parse_time, unverified, valid_ref};
 use crate::dolt::{is_commit_hash, is_uuid, is_uuid_v7};
 use crate::error::{ErrorCode, HiveError};
 
-pub(super) const MAX_DECLARATION_BYTES: usize = 16 * 1024;
-const MAX_REF_BYTES: usize = 255;
 const MAX_OPERATIONS: usize = 2;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Operation {
+pub(in crate::dolt) enum Operation {
     #[cfg(any(test, target_os = "linux"))]
     InspectOperationReceipt,
     ReadHandoffBody,
@@ -24,7 +21,7 @@ pub(super) enum Operation {
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum RecordKind {
+pub(in crate::dolt) enum RecordKind {
     #[cfg(any(test, target_os = "linux"))]
     OperationReceipt,
     IssueUpdate,
@@ -33,15 +30,15 @@ pub(super) enum RecordKind {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ExactRecord {
-    pub(super) kind: RecordKind,
-    pub(super) id: String,
+pub(in crate::dolt) struct ExactRecord {
+    pub(in crate::dolt) kind: RecordKind,
+    pub(in crate::dolt) id: String,
     revision: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Declaration {
+pub(in crate::dolt) struct Declaration {
     version: u8,
     evidence_id: String,
     revision: String,
@@ -50,11 +47,11 @@ pub(super) struct Declaration {
     workspace_id: String,
     actor_ref: String,
     bot_id: Option<String>,
-    pub(super) area_id: String,
-    pub(super) issue_id: String,
+    pub(in crate::dolt) area_id: String,
+    pub(in crate::dolt) issue_id: String,
     operations: Vec<Operation>,
     #[serde(deserialize_with = "deserialize_record")]
-    pub(super) record: ExactRecord,
+    pub(in crate::dolt) record: ExactRecord,
     invocation_id: String,
     db_commit: String,
     valid_from: String,
@@ -66,28 +63,18 @@ fn deserialize_record<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Exac
     parse_json_object(<&RawValue>::deserialize(deserializer)?)
 }
 
-pub(super) fn parse_json_object<'de, T: Deserialize<'de>, E: de::Error>(
-    value: &'de RawValue,
-) -> Result<T, E> {
-    if !value.get().trim_start().starts_with('{') {
-        return Err(E::custom("Expected a JSON object."));
-    }
-    // Parse the original JSON so the derived types still reject duplicate and unknown keys.
-    serde_json::from_str(value.get()).map_err(E::custom)
-}
-
 #[cfg(test)]
 #[derive(Clone, Copy)]
-pub(super) struct Locator<'a> {
-    pub(super) evidence_id: &'a str,
-    pub(super) revision: &'a str,
-    pub(super) source_ref: &'a str,
-    pub(super) issuer_ref: &'a str,
+pub(in crate::dolt) struct Locator<'a> {
+    pub(in crate::dolt) evidence_id: &'a str,
+    pub(in crate::dolt) revision: &'a str,
+    pub(in crate::dolt) source_ref: &'a str,
+    pub(in crate::dolt) issuer_ref: &'a str,
 }
 
 #[cfg(any(test, target_os = "linux"))]
 #[derive(Clone, Copy)]
-pub(super) enum CurrentInput<'a> {
+pub(in crate::dolt) enum CurrentInput<'a> {
     /// A one-invocation declaration supplied through the explicit operator path.
     OperatorRequest(&'a [u8]),
     /// Bytes returned by the current state of the explicitly selected source.
@@ -100,28 +87,31 @@ pub(super) enum CurrentInput<'a> {
 
 #[cfg(any(test, target_os = "linux"))]
 #[derive(Clone, Copy)]
-pub(super) struct Request<'a> {
-    pub(super) actor_ref: &'a str,
-    pub(super) bot_id: Option<&'a str>,
-    pub(super) invocation_id: &'a str,
-    pub(super) observed_at: OffsetDateTime,
-    pub(super) input: Option<CurrentInput<'a>>,
+pub(in crate::dolt) struct Request<'a> {
+    pub(in crate::dolt) actor_ref: &'a str,
+    pub(in crate::dolt) bot_id: Option<&'a str>,
+    pub(in crate::dolt) invocation_id: &'a str,
+    pub(in crate::dolt) observed_at: OffsetDateTime,
+    pub(in crate::dolt) input: Option<CurrentInput<'a>>,
 }
 
 #[cfg(any(test, target_os = "linux"))]
-pub(super) struct Expected<'a> {
-    pub(super) workspace_id: &'a str,
-    pub(super) db_commit: &'a str,
-    pub(super) area_id: &'a str,
-    pub(super) issue_id: &'a str,
-    pub(super) operation: Operation,
-    pub(super) record_kind: RecordKind,
-    pub(super) record_id: &'a str,
-    pub(super) record_revision: &'a str,
+pub(in crate::dolt) struct Expected<'a> {
+    pub(in crate::dolt) workspace_id: &'a str,
+    pub(in crate::dolt) db_commit: &'a str,
+    pub(in crate::dolt) area_id: &'a str,
+    pub(in crate::dolt) issue_id: &'a str,
+    pub(in crate::dolt) operation: Operation,
+    pub(in crate::dolt) record_kind: RecordKind,
+    pub(in crate::dolt) record_id: &'a str,
+    pub(in crate::dolt) record_revision: &'a str,
 }
 
 #[cfg(any(test, target_os = "linux"))]
-pub(super) fn verify(request: &Request<'_>, expected: &Expected<'_>) -> Result<(), HiveError> {
+pub(in crate::dolt) fn verify(
+    request: &Request<'_>,
+    expected: &Expected<'_>,
+) -> Result<(), HiveError> {
     let input = request.input.as_ref().ok_or_else(unverified)?;
     let bytes = match input {
         CurrentInput::OperatorRequest(bytes) => *bytes,
@@ -162,15 +152,15 @@ pub(super) fn verify(request: &Request<'_>, expected: &Expected<'_>) -> Result<(
     Ok(())
 }
 
-pub(super) struct CurrentBinding<'a> {
-    pub(super) workspace_id: &'a str,
-    pub(super) actor_ref: &'a str,
-    pub(super) bot_id: Option<&'a str>,
-    pub(super) invocation_id: &'a str,
+pub(in crate::dolt) struct CurrentBinding<'a> {
+    pub(in crate::dolt) workspace_id: &'a str,
+    pub(in crate::dolt) actor_ref: &'a str,
+    pub(in crate::dolt) bot_id: Option<&'a str>,
+    pub(in crate::dolt) invocation_id: &'a str,
 }
 
 impl Declaration {
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, HiveError> {
+    pub(in crate::dolt) fn parse(bytes: &[u8]) -> Result<Self, HiveError> {
         if bytes.len() > MAX_DECLARATION_BYTES {
             return Err(HiveError::new(
                 ErrorCode::ContextLimit,
@@ -221,7 +211,10 @@ impl Declaration {
         Ok(evidence)
     }
 
-    pub(super) fn check_valid_at(&self, observed_at: OffsetDateTime) -> Result<(), HiveError> {
+    pub(in crate::dolt) fn check_valid_at(
+        &self,
+        observed_at: OffsetDateTime,
+    ) -> Result<(), HiveError> {
         let starts = parse_time(&self.valid_from).ok_or_else(malformed)?;
         let expires = parse_time(&self.expires_at).ok_or_else(malformed)?;
         if self.withdrawn || observed_at < starts || observed_at >= expires {
@@ -230,7 +223,10 @@ impl Declaration {
         Ok(())
     }
 
-    pub(super) fn check_binding(&self, request: &CurrentBinding<'_>) -> Result<(), HiveError> {
+    pub(in crate::dolt) fn check_binding(
+        &self,
+        request: &CurrentBinding<'_>,
+    ) -> Result<(), HiveError> {
         if self.workspace_id != request.workspace_id
             || self.actor_ref != request.actor_ref
             || self.bot_id.as_deref() != request.bot_id
@@ -244,50 +240,14 @@ impl Declaration {
         Ok(())
     }
 
-    pub(super) fn covers(&self, kind: RecordKind, operation: Operation) -> bool {
+    pub(in crate::dolt) fn covers(&self, kind: RecordKind, operation: Operation) -> bool {
         self.record.kind == kind && self.operations.contains(&operation)
     }
-}
-
-#[cfg(any(test, target_os = "linux"))]
-pub(super) fn format_observed_at(observed: OffsetDateTime) -> String {
-    let observed = observed.to_offset(time::UtcOffset::UTC);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:09}Z",
-        observed.year(),
-        u8::from(observed.month()),
-        observed.day(),
-        observed.hour(),
-        observed.minute(),
-        observed.second(),
-        observed.nanosecond()
-    )
-}
-
-pub(super) fn parse_time(value: &str) -> Option<OffsetDateTime> {
-    if value.len() > 35 {
-        return None;
-    }
-    OffsetDateTime::parse(value, &Rfc3339).ok()
-}
-
-pub(super) fn valid_ref(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_REF_BYTES
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }
 
 fn malformed() -> HiveError {
     HiveError::new(
         ErrorCode::InvalidArgument,
         "The workflow read declaration is malformed.",
-    )
-}
-
-pub(super) fn unverified() -> HiveError {
-    HiveError::new(
-        ErrorCode::AuthorityUnverified,
-        "The current workflow evidence is unavailable, stale, or withdrawn.",
     )
 }

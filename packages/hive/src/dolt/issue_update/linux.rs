@@ -9,9 +9,10 @@ use super::{CommonOptions, DoltSuccess, IssueUpdateArgs, MAX_TEXT_BYTES, valid_t
 use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
-    context_workflow as workflow, is_commit_hash, is_uuid, is_uuid_v7, read_error,
+    is_commit_hash, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     scope::{require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_revision, valid_title,

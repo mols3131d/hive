@@ -2,7 +2,7 @@
 
 use mysql::prelude::Queryable;
 
-use super::{Snapshot, context_workflow as workflow, is_commit_hash, is_uuid, read_error};
+use super::{Snapshot, is_commit_hash, is_uuid, read_error, workflow};
 use crate::error::{ErrorCode, HiveError};
 
 const MAX_RECEIPT_BYTES: usize = 256 * 1024;

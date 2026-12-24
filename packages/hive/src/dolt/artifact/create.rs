@@ -9,10 +9,11 @@ use crate::cli::{ArtifactCreateArgs, CommonOptions};
 use crate::dolt::{
     DoltSuccess, DoltTarget, Snapshot,
     context_resolve::observe_time,
-    context_workflow as workflow, is_uuid, is_uuid_v7, read_error,
+    is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     records::is_artifact_kind,
     scope::{require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_revision, valid_title,

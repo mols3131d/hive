@@ -10,10 +10,11 @@ use std::path::Path;
 use super::{
     DoltFailure, DoltSuccess, Snapshot,
     artifact::writes::verify_direct,
-    context_workflow as workflow, is_uuid, is_uuid_v7,
+    is_uuid, is_uuid_v7,
     issue::SelectedIssue,
     receipt_history::receipt_at,
     scope::{require_active_area_at, verify_scope_at},
+    workflow,
     writes::invalid,
 };
 use crate::cli::{

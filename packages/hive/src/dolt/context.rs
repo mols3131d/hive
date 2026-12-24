@@ -7,7 +7,7 @@ mod assembly;
 mod directives;
 mod references;
 mod resume;
-use crate::dolt::context_workflow as workflow;
+use crate::dolt::workflow;
 #[cfg(target_os = "linux")]
 pub(super) use directives::verify_activation_history;
 

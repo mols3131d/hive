@@ -12,11 +12,12 @@ use time::OffsetDateTime;
 use super::{MAX_BODY_BYTES, ScopeKind, writes::verify_direct};
 use crate::cli::WriteReview;
 use crate::dolt::{
-    DoltSuccess, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
+    DoltSuccess, Snapshot, is_uuid, is_uuid_v7,
     issue_relation::{Endpoint, Issue},
     read_error,
     records::is_artifact_kind,
     scope::require_active_area,
+    workflow,
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, WriteIdentity, digest, invalid, new_uuid_v7,
         valid_revision, valid_title,

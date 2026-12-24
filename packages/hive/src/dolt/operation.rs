@@ -79,7 +79,7 @@ fn show_inner(
     #[cfg(target_os = "linux")]
     {
         use super::context_evidence::read_evidence_bytes;
-        use super::context_workflow as workflow;
+        use super::workflow;
 
         let target = match registered {
             Some((_, target)) => target,
@@ -228,7 +228,7 @@ fn exact_id<'a>(
 }
 
 #[cfg(target_os = "linux")]
-use super::{Snapshot, context_workflow as workflow, receipt_history};
+use super::{Snapshot, receipt_history, workflow};
 #[cfg(target_os = "linux")]
 use serde_json::{Value, json};
 

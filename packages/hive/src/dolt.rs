@@ -7,9 +7,6 @@ mod context;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod context_evidence;
 pub(crate) mod context_resolve;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-#[path = "dolt/context/workflow.rs"]
-mod context_workflow;
 #[cfg(unix)]
 mod conversation;
 #[cfg(target_os = "linux")]
@@ -44,6 +41,8 @@ mod records;
 pub(crate) mod resource;
 #[cfg(unix)]
 mod scope;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+mod workflow;
 #[cfg(target_os = "linux")]
 pub(crate) mod writes;
 

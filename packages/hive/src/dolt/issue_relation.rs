@@ -7,10 +7,11 @@ use time::OffsetDateTime;
 use crate::error::{ErrorCode, HiveError};
 
 use super::{
-    Snapshot, context_workflow as workflow, is_commit_hash, is_uuid_v7,
+    Snapshot, is_commit_hash, is_uuid_v7,
     issue_readiness::NON_WHITESPACE,
     read_error,
     records::{self, IssueStatus},
+    workflow,
     writes::{invalid, valid_revision},
 };
 

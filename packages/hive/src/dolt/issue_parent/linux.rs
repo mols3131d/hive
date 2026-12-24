@@ -9,12 +9,13 @@ use crate::{error::HiveError, workspace_config};
 
 use super::{CommonOptions, DoltSuccess, IssueParentArgs};
 use crate::dolt::{
-    DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
+    DoltTarget, Snapshot, is_uuid, is_uuid_v7,
     issue_relation::{Endpoint, Grant, Issue, bind_revisions, stale},
     read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
     records::{self, RecordReader},
     scope::{require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7,

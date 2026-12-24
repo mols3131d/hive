@@ -5,10 +5,10 @@ use time::OffsetDateTime;
 
 use crate::cli::{AgentRole, AreaCreateArgs, CommonOptions, is_slug};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
-    read_error,
+    DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
     scope::{require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest, invalid,
         new_uuid_v7, valid_revision, valid_title,

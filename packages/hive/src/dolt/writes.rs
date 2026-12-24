@@ -20,14 +20,15 @@ use super::{
     bot::{register as bot_register, retire as bot_retire},
     context_evidence::read_evidence_bytes,
     context_resolve::observe_time,
-    context_workflow as workflow, is_uuid, is_uuid_v7, issue_create, issue_dependency, issue_note,
-    issue_parent, issue_transition, issue_update,
+    is_uuid, is_uuid_v7, issue_create, issue_dependency, issue_note, issue_parent,
+    issue_transition, issue_update,
     project::planning::{self, add_issue},
     read_error,
     receipt_history::{
         HistoricalReceipt, has_receipt_history, original_for_refusal, receipt_at,
         receipt_introduction, typed_write_receipt_at, valid_sha256,
     },
+    workflow,
 };
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain as uncertain};
