@@ -775,6 +775,47 @@ fn configured_early_errors_use_cli_and_global_output_preferences() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn dedicated_parsers_preserve_work_root_at_root_and_leaf() {
+    let sandbox = Sandbox::new();
+    let options = ["--work-root", sandbox.0.to_str().unwrap(), "--json"];
+    let id = "01900000-0000-7000-8000-000000000001";
+    for command in [
+        &["project", "list"][..],
+        &[
+            "project",
+            "create",
+            "--name",
+            "Synthetic",
+            "--actor",
+            "fixture",
+            "--request-id",
+            id,
+            "--evidence-file",
+            FILE,
+        ],
+        &["artifact", "list"],
+        &["conversation", "list", "--bot", id],
+    ] {
+        let name = command[..2].join(" ");
+        for args in [
+            [&options[..], command].concat(),
+            [command, &options].concat(),
+        ] {
+            let output = sandbox.run(&args);
+            assert_json_failure(&output, &args, &name, "INVALID_CONFIG", 2);
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                report["error"]["input"],
+                serde_json::json!({"kind": "work_root", "source": "cli"}),
+                "{args:?}"
+            );
+        }
+    }
+    sandbox.assert_empty();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn configured_diagnostics_identify_invalid_ancestor_settings() {
     let sandbox = Sandbox::new();
     let root = sandbox.0.join("work root's");
@@ -3558,6 +3599,45 @@ fn dolt_artifact_update_requires_one_explicit_body_and_revision() {
     assert_eq!(output.status.code(), Some(3), "{report}");
     assert_eq!(report["command"], "artifact update");
     assert_eq!(report["error"]["code"], "NOT_FOUND");
+    sandbox.assert_empty();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn issue_select_requires_workspace_and_area_for_explicit_dispatch() {
+    let sandbox = Sandbox::new();
+    let workspace = sandbox.0.to_str().unwrap();
+    let id = "01900000-0000-7000-8000-000000000001";
+    let revision = format!("{id}={id}");
+    let command = [
+        "issue",
+        "select",
+        id,
+        "--actor",
+        "fixture",
+        "--request-id",
+        id,
+        "--if-match",
+        &revision,
+        "--evidence-file",
+        FILE,
+        "--json",
+        "--workspace-id",
+        id,
+        "--database",
+        "fixture_db",
+        "--port",
+        "3307",
+    ];
+    // Only a complete selection reaches the missing workspace descriptor.
+    for (options, code, status) in [
+        (&["--workspace", workspace][..], "INVALID_CONFIG", 2),
+        (&["--area", id], "INVALID_CONFIG", 2),
+        (&["--workspace", workspace, "--area", id], "NOT_FOUND", 3),
+    ] {
+        let args = [command.as_slice(), options].concat();
+        assert_json_failure(&sandbox.run(&args), &args, "issue select", code, status);
+    }
     sandbox.assert_empty();
 }
 
