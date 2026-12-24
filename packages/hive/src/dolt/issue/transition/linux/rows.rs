@@ -46,6 +46,8 @@ impl Issue {
         commit: Option<&str>,
     ) -> Result<Self, HiveError> {
         let at = as_of(commit)?;
+        // Dolt 2.7.6 cannot put out-of-line TEXT directly in JSON_ARRAY.
+        // Compare the unchanged text by byte digest, keeping NULL distinct.
         let (area, kind, status, revision, updated_at, acceptance, hold, claimed, valid_metadata,
             open_fields, unchanged_fields, closure): (_, _, _, _, _, _, _, _, _, _, _, String) =
             db.exec_first(
@@ -58,7 +60,8 @@ impl Issue {
                          AND (i.priority IS NULL OR i.priority BETWEEN 0 AND 3),
                      i.closed_at IS NULL AND i.closed_by_ref IS NULL AND i.resolution_note IS NULL,
                      JSON_ARRAY(i.number, i.parent_id, i.title, LOWER(SHA2(CAST(i.body AS BINARY), 256)),
-                                i.acceptance_criteria, i.priority, i.hold_reason, i.created_at),
+                                LOWER(SHA2(CAST(i.acceptance_criteria AS BINARY), 256)), i.priority,
+                                LOWER(SHA2(CAST(i.hold_reason AS BINARY), 256)), i.created_at),
                      JSON_ARRAY(DATE_FORMAT(i.closed_at, '%Y-%m-%dT%H:%i:%s.%fZ'), i.closed_by_ref,
                                 LOWER(SHA2(CAST(i.resolution_note AS BINARY), 256)))
                      FROM issues{at} i WHERE CAST(i.id AS BINARY) = ?"
