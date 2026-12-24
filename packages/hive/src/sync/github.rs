@@ -8,9 +8,9 @@ mod release;
 mod tests;
 
 use file::File;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::{Commit, Github};
 use crate::error::{ErrorCode, HiveError};
 
 type Result<T> = std::result::Result<T, HiveError>;
@@ -19,24 +19,6 @@ const MAIN: &str = "main";
 const MAX_CONTROL: usize = 64 * 1024;
 const MAX_README: usize = 128 * 1024;
 const MAX_CHAIN: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Github {
-    pub(crate) repo: String,
-    pub(crate) repo_id: u64,
-    pub(crate) node_id: String,
-    pub(crate) account: String,
-    pub(crate) release_id: u64,
-    pub(crate) control_branch: String,
-}
-
-#[derive(Debug)]
-pub(crate) struct Commit {
-    pub(crate) oid: String,
-    pub(crate) parent: String,
-    pub(crate) body: Vec<u8>,
-}
 
 fn unverified() -> HiveError {
     HiveError::new(

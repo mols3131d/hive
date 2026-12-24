@@ -20,8 +20,28 @@ use crate::workspace::runtime::{token as nonce, transfer};
 
 pub(crate) use args::SyncCommand;
 use args::{Device, Enrollment};
-use control::{Anchor, Attempt, Chain, Offer, Outcome, Pair, Published};
+use control::{Anchor, Attempt, Chain, Decision, Offer, Outcome, Pair, Published};
 use package::digest;
+
+// Field order is part of the v1 signed pair and the persisted journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Github {
+    repo: String,
+    repo_id: u64,
+    node_id: String,
+    account: String,
+    release_id: u64,
+    control_branch: String,
+}
+
+// A single-parent commit still needs its signature and transition verified.
+#[derive(Debug, Clone)]
+struct Commit {
+    oid: String,
+    parent: String,
+    body: Vec<u8>,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -141,7 +161,7 @@ impl Journal {
         }
         let pair = Pair {
             workspace_id: id.to_owned(),
-            github: github::Github {
+            github: Github {
                 repo: args.repo.clone(),
                 repo_id: args.repo_id,
                 node_id: args.node_id.clone(),
@@ -196,7 +216,13 @@ impl Journal {
     }
 
     fn chain(&self) -> Result<Chain, HiveError> {
-        Chain::read(&self.pair, &self.anchor)
+        let commits = self.pair.github.chain(&self.anchor.tip)?;
+        Chain::verify(&self.pair, &self.anchor, commits, |_, _| Ok(()))
+    }
+
+    fn publish_decision(&self, chain: &Chain, decision: Decision) -> Result<String, HiveError> {
+        let (parent, body) = chain.signed_decision(&self.pair, self.device, decision)?;
+        self.pair.github.publish(parent, &body)
     }
 
     // A checkpoint can only move a blocked installation into waiting.
@@ -208,7 +234,8 @@ impl Journal {
         ) {
             return Err(unverified());
         }
-        let anchor = Chain::checkpoint(&self.pair, &self.anchor, |anchor, outcome| {
+        let prefix = self.pair.github.checkpoint_prefix(&self.anchor.tip)?;
+        let chain = Chain::verify(&self.pair, &self.anchor, prefix, |anchor, outcome| {
             let first = self.anchor.generation.checked_add(1) == Some(anchor.generation);
             let phase = if first { &self.phase } else { &Phase::Waiting };
             if anchor.owner == self.device || !phase.can_retire(outcome) {
@@ -216,8 +243,12 @@ impl Journal {
             }
             Ok(())
         })?;
+        // A page can end with an offer. Leave that edge for the next read.
+        if chain.anchor.generation == self.anchor.generation {
+            return Err(unverified());
+        }
         let next = Self {
-            anchor,
+            anchor: chain.anchor,
             phase: Phase::Waiting,
             ..self.clone()
         };

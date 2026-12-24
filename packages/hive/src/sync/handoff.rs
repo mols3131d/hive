@@ -108,7 +108,7 @@ impl Journal {
         let sending = uploading.advance(Phase::Publishing(offer.clone()))?;
         diagnostics::stage(Stage::Commit);
         let chain = Chain::new(self.anchor.clone());
-        chain.send(pair, self.device, Decision::Offer(offer.clone()))?;
+        self.publish_decision(&chain, Decision::Offer(offer.clone()))?;
         diagnostics::stage(Stage::Confirmation);
         let published = self
             .chain()?
@@ -215,11 +215,7 @@ impl Journal {
         let intent = self.advance(Phase::Accepting(p.clone()))?;
         if chain.pending.as_ref() == Some(p) {
             diagnostics::stage(Stage::Commit);
-            chain.send(
-                &self.pair,
-                self.device,
-                Decision::Accept(p.offer.attempt.id.clone()),
-            )?;
+            self.publish_decision(&chain, Decision::Accept(p.offer.attempt.id.clone()))?;
             chain = self.chain()?;
         }
         diagnostics::stage(Stage::Confirmation);
@@ -268,7 +264,7 @@ impl Journal {
             };
             if let Some(decision) = decision {
                 self.advance(self.phase.clone())?;
-                chain.send(&self.pair, self.device, decision)?;
+                self.publish_decision(&chain, decision)?;
                 chain = self.chain()?;
             }
             let won = match &chain.outcome {

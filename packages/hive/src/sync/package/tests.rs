@@ -193,8 +193,7 @@ fn generate(home: &Path, uid: &str) -> String {
     key.to_owned()
 }
 
-#[test]
-fn signed_package_and_control_require_exact_keys_and_context() {
+pub(in crate::sync) fn isolated_keys() -> Option<[String; 3]> {
     // Isolate GNUPGHOME in a child, never mutate the test runner's environment.
     // Give it all three secret keys so decryptability alone proves nothing.
     let Ok(keys) = std::env::var("HIVE_TEST_PACKAGE_KEYS") else {
@@ -224,13 +223,23 @@ fn signed_package_and_control_require_exact_keys_and_context() {
                 .unwrap()
                 .contains("1 passed")
         );
-        return;
+        return None;
     };
-    let [a, b, c]: [&str; 3] = keys
+    let keys = keys
         .split_ascii_whitespace()
+        .map(str::to_owned)
         .collect::<Vec<_>>()
         .try_into()
         .unwrap();
+    Some(keys)
+}
+
+#[test]
+fn signed_package_and_control_require_exact_keys_and_context() {
+    let Some(keys) = isolated_keys() else {
+        return;
+    };
+    let [a, b, c] = keys.each_ref().map(String::as_str);
     check_keys(a, b).unwrap();
     assert!(check_keys(a, a).is_err());
     assert!(check_keys(a, &b[24..]).is_err());

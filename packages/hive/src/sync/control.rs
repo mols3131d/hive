@@ -2,8 +2,7 @@
 //! single-parent edges after it. A release asset alone never changes the owner.
 use serde::{Deserialize, Serialize};
 
-use super::github::Commit;
-use super::{HiveError, args::Device, bytes, digest, github::Github, package, unverified};
+use super::{Commit, Github, HiveError, args::Device, bytes, digest, package, unverified};
 use crate::dolt::is_uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -87,25 +86,9 @@ pub(super) struct Chain {
 }
 
 impl Chain {
-    pub fn read(pair: &Pair, anchor: &Anchor) -> Result<Self, HiveError> {
-        Self::verify(pair, anchor, pair.github.chain(&anchor.tip)?, |_, _| Ok(()))
-    }
-
-    pub fn checkpoint(
-        pair: &Pair,
-        anchor: &Anchor,
-        check: impl FnMut(&Anchor, &Outcome) -> Result<(), HiveError>,
-    ) -> Result<Anchor, HiveError> {
-        let prefix = pair.github.checkpoint_prefix(&anchor.tip)?;
-        let chain = Self::verify(pair, anchor, prefix, check)?;
-        // A page can end with an offer. Leave that edge for the next read.
-        if chain.anchor.generation == anchor.generation {
-            return Err(unverified());
-        }
-        Ok(chain.anchor)
-    }
-
-    fn verify(
+    /// Replay oldest first and check each completed generation, including
+    /// those followed by a still-pending offer.
+    pub fn verify(
         pair: &Pair,
         anchor: &Anchor,
         commits: Vec<Commit>,
@@ -166,7 +149,12 @@ impl Chain {
         ))
     }
 
-    pub fn send(&self, pair: &Pair, local: Device, decision: Decision) -> Result<(), HiveError> {
+    pub fn signed_decision(
+        &self,
+        pair: &Pair,
+        local: Device,
+        decision: Decision,
+    ) -> Result<(&str, Vec<u8>), HiveError> {
         if self.signer(&decision) != local {
             return Err(unverified());
         }
@@ -175,8 +163,7 @@ impl Chain {
             decision,
             signature,
         })?;
-        pair.github.publish(self.tip(), &body)?;
-        Ok(())
+        Ok((self.tip(), body))
     }
 
     fn apply(&mut self, decision: Decision, oid: String) -> Result<(), HiveError> {
@@ -352,9 +339,8 @@ mod tests {
         assert!(Phase::Offered(p).can_retire(&accepted));
     }
 
-    #[test]
-    fn signed_control_binds_private_pair_and_exact_offer_parent() {
-        let mut pair = Pair {
+    fn pair() -> Pair {
+        Pair {
             workspace_id: "01900000-0000-7000-8000-000000000001".to_owned(),
             github: Github {
                 repo: "example/transfer".to_owned(),
@@ -367,32 +353,37 @@ mod tests {
             source_key: "1".repeat(40),
             receiver_key: "2".repeat(40),
             seed: "a".repeat(40),
-        };
+        }
+    }
+
+    #[test]
+    fn v1_control_and_backup_keep_the_original_serialized_pair() {
+        let pair = pair();
+        let mut chain = start();
+        let offer = offer();
+        let backup = context(&pair, &chain.anchor, &offer.attempt, &offer.manifest_sha256).unwrap();
+        let accept = Decision::Accept(offer.attempt.id.clone());
+        chain.apply(Decision::Offer(offer), "b".repeat(40)).unwrap();
+        // Fingerprints of the synthetic v1 inputs before separating transport.
+        assert_eq!(
+            digest(&backup),
+            "33bc8b03d6bfd3f8b0b6789348afb372548d1daaed852beac242627c3b010ae9"
+        );
+        assert_eq!(
+            digest(&chain.message(&pair, &accept).unwrap()),
+            "2d065fe19fb68abc9216ef6c149c58c8b3c96276ac4235550605dcfedd4de129"
+        );
+    }
+
+    #[test]
+    fn signed_control_binds_private_pair_and_exact_offer_parent() {
+        let mut pair = pair();
         let mut chain = start();
         chain
             .apply(Decision::Offer(offer()), "b".repeat(40))
             .unwrap();
         let accept = Decision::Accept(offer().attempt.id);
         let original = chain.message(&pair, &accept).unwrap();
-        // Existing signatures and encrypted backups depend on these exact v1
-        // bytes, including field order in the private destination and offer.
-        assert_eq!(
-            digest(&original),
-            "2d065fe19fb68abc9216ef6c149c58c8b3c96276ac4235550605dcfedd4de129"
-        );
-        let offered = offer();
-        let backup = context(
-            &pair,
-            &chain.anchor,
-            &offered.attempt,
-            &offered.manifest_sha256,
-        )
-        .unwrap();
-        assert_eq!(
-            digest(&backup),
-            "33bc8b03d6bfd3f8b0b6789348afb372548d1daaed852beac242627c3b010ae9"
-        );
-
         let changed = |p: &Pair, c: &Chain| assert_ne!(original, c.message(p, &accept).unwrap());
         pair.github.control_branch.push_str("-other");
         changed(&pair, &chain);
@@ -402,5 +393,92 @@ mod tests {
         pair.receiver_key = "2".repeat(40);
         chain.pending.as_mut().unwrap().oid = "d".repeat(40);
         changed(&pair, &chain);
+    }
+
+    #[test]
+    fn replay_checks_parents_signers_and_completed_generations() {
+        let Some([source_key, receiver_key, unrelated_key]) = package::isolated_keys() else {
+            return;
+        };
+        let pair = Pair {
+            source_key,
+            receiver_key,
+            ..pair()
+        };
+        let signed = |chain: &Chain, device, decision, oid| {
+            let (parent, body) = chain.signed_decision(&pair, device, decision).unwrap();
+            Commit {
+                oid,
+                parent: parent.to_owned(),
+                body,
+            }
+        };
+        let initial = start();
+        let offered = signed(
+            &initial,
+            Device::Source,
+            Decision::Offer(offer()),
+            "b".repeat(40),
+        );
+        assert_eq!(offered.parent, pair.seed);
+        let pending = Chain::verify(&pair, &initial.anchor, vec![offered.clone()], |_, _| {
+            panic!("a pending offer cannot advance a checkpoint")
+        })
+        .unwrap();
+        let accept = || Decision::Accept(offer().attempt.id);
+        assert!(
+            pending
+                .signed_decision(&pair, Device::Source, accept())
+                .is_err()
+        );
+        let accepted = signed(&pending, Device::Receiver, accept(), "c".repeat(40));
+        assert_eq!(accepted.parent, offered.oid);
+        let replay = |second| {
+            Chain::verify(
+                &pair,
+                &initial.anchor,
+                vec![offered.clone(), second],
+                |_, _| Ok(()),
+            )
+        };
+        let mut wrong_parent = accepted.clone();
+        wrong_parent.parent = pair.seed.clone();
+        assert!(replay(wrong_parent).is_err());
+
+        let mut wrong_signer = accepted.clone();
+        let message = pending.message(&pair, &accept()).unwrap();
+        wrong_signer.body = bytes(&Signed {
+            decision: accept(),
+            signature: package::sign(&message, &unrelated_key).unwrap(),
+        })
+        .unwrap();
+        assert!(replay(wrong_signer).is_err());
+
+        let completed = replay(accepted.clone()).unwrap();
+        assert_eq!(completed.anchor.owner, Device::Receiver);
+        let mut next = offer();
+        next.attempt.id = "01900000-0000-4000-8000-000000000009".to_owned();
+        next.attempt.generation = 2;
+        let last = signed(
+            &completed,
+            Device::Receiver,
+            Decision::Offer(next),
+            "d".repeat(40),
+        );
+        let mut checkpoints = Vec::new();
+        let chain = Chain::verify(
+            &pair,
+            &initial.anchor,
+            vec![offered.clone(), accepted.clone(), last],
+            |anchor, outcome| {
+                assert!(matches!(outcome, Outcome::Accepted(p) if p.oid == offered.oid));
+                checkpoints.push((anchor.generation, anchor.tip.clone()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(chain.anchor.tip, accepted.oid);
+        assert_eq!(checkpoints, [(1, accepted.oid)]);
+        assert_eq!(chain.tip(), "d".repeat(40));
     }
 }
