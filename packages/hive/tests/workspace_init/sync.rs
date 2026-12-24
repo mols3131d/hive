@@ -60,6 +60,10 @@ impl Installation {
     }
 
     fn sync(&self, id: &str, op: &str, args: &[&str], exit: i32) -> Value {
+        self.sync_response(id, op, args, exit)["data"].clone()
+    }
+
+    fn sync_response(&self, id: &str, op: &str, args: &[&str], exit: i32) -> Value {
         let result = self
             .command(&self.device.binary)
             .args(["--json", "sync", op, "--workspace-id", id])
@@ -67,7 +71,7 @@ impl Installation {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(exit), "{op}: {result:?}");
-        response(result, exit)["data"].clone()
+        response(result, exit)
     }
 
     fn enroll(&self, peer: &Self, id: &str, source: Option<&Path>) {
@@ -338,12 +342,13 @@ exit "$code"
         let updated = edit(&b.device, &laptop, &area, &issue["result"], "Second title");
         // A private title edit changes the source revision even though the
         // reviewed text and public status stay the same.
-        b.sync(
+        let refused = b.sync_response(
             &id,
             "view",
             &[&args[..], &["--approve", text(&before_edit["approval"])]].concat(),
             5,
         );
+        assert_eq!(refused["error"]["code"], "STALE_REVISION");
         let preview = b.sync(&id, "view", &args, 0);
         assert_eq!(preview["parent"], before_edit["parent"]);
         assert_ne!(preview["readme"], before_edit["readme"]);
