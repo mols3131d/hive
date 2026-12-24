@@ -664,6 +664,31 @@ fn issue_queries_preserve_explicit_scopes_and_guide_missing_setup() {
 }
 
 #[test]
+fn issue_queries_recover_only_actual_output_options_after_unknown_flags() {
+    let sandbox = Sandbox::new();
+    for view in ["list", "ready", "blocked"] {
+        let command = format!("issue {view}");
+        for options in [
+            &["--json", "--all", "--bogus"][..],
+            &["--all", "--bogus", "--json"],
+            &["--all", "--bogus", "--format", "json"],
+        ] {
+            let args = [&["issue", view][..], options].concat();
+            let output = sandbox.run(&args);
+            assert_json_failure(&output, &args, &command, "INVALID_ARGUMENT", 2);
+            assert!(output.stderr.is_empty(), "{args:?}");
+        }
+
+        let args = ["issue", view, "--all", "--bogus=--json"];
+        let output = sandbox.run(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(!output.stderr.is_empty(), "{args:?}");
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
 fn malformed_dolt_list_project_preserves_late_and_json_options() {
     let sandbox = Sandbox::new();
     let target = [

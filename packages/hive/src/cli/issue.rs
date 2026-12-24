@@ -9,6 +9,8 @@ use super::{
 };
 use clap::{ArgMatches, Args, FromArgMatches};
 
+pub(super) const LIST_ACTIONS: &[&str] = &["list", "ready", "blocked"];
+
 #[derive(Clone, Copy)]
 pub(crate) enum DependencyAction {
     Add,

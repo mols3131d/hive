@@ -1661,18 +1661,13 @@ fn retry_issue_query(cli: &clap::Command, args: &[OsString]) -> Option<ArgMatche
     // A malformed Project must reach the Project UUID check after Clap has read
     // the output format. Keep the original parser for all other commands.
     let retry = defer_project_check(cli.clone().mut_subcommand("issue", |issue| {
-        issue
-            .mut_subcommand("list", defer_project_check)
-            .mut_subcommand("ready", defer_project_check)
-            .mut_subcommand("blocked", defer_project_check)
+        issue::LIST_ACTIONS.iter().fold(issue, |command, &action| {
+            command.mut_subcommand(action, defer_project_check)
+        })
     }));
     let matches = retry.try_get_matches_from(args).ok()?;
-    let (command, _) = matched_leaf(cli, &matches)?;
-    (matches!(
-        command.as_str(),
-        "issue list" | "issue ready" | "issue blocked"
-    ))
-    .then_some(matches)
+    let action = matches.subcommand_matches("issue")?.subcommand_name()?;
+    issue::LIST_ACTIONS.contains(&action).then_some(matches)
 }
 
 fn retry_config_show(

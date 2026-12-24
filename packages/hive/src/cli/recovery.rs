@@ -239,6 +239,7 @@ pub(super) fn recover_unknown_long(
     );
     if !(named_write
         || positional_write
+        || (domain == "issue" && super::issue::LIST_ACTIONS.contains(&action))
         || matches!(
             (domain, action),
             (
