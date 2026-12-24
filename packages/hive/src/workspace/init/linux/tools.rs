@@ -1,15 +1,18 @@
 use std::env;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::directory::{dir_metadata, fd_path, same_inode};
+use super::io_error;
+use crate::diagnostics::{self, Stage};
 use crate::dolt::DOLT_VERSION;
 use crate::error::{ErrorCode, HiveError};
 
@@ -33,16 +36,16 @@ impl<'a> Installed<'a> {
         Ok(installed)
     }
 
-    pub(super) fn locate(scratch: &'a File) -> Result<Self, HiveError> {
+    fn locate(scratch: &'a File) -> Result<Self, HiveError> {
         Ok(Self {
             dolt: installed_path("dolt")?,
             git: installed_path("git")?,
             scratch,
-            home: super::fd_path(scratch),
+            home: fd_path(scratch),
         })
     }
 
-    pub(super) fn doctor_versions(&self) -> Result<(String, &'static str), HiveError> {
+    fn doctor_versions(&self) -> Result<(String, &'static str), HiveError> {
         let mut command = self.dolt_command(&self.home);
         command.arg("version");
         let dolt = check_dolt_version(&run_version(command, "Dolt")?)?;
@@ -193,6 +196,38 @@ impl<'a> Installed<'a> {
         }
         command
     }
+}
+
+pub(crate) fn probe_versions() -> Result<Value, HiveError> {
+    diagnostics::stage(Stage::Tools);
+    // Dolt's version command initializes its global config and event
+    // directory. Keep them outside any workspace and the user's home/XDG.
+    let scratch = tempfile::Builder::new()
+        .prefix("hive-doctor-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .map_err(|_| io_error("Could not isolate the local version probes."))?;
+    // O_PATH works even if a restrictive umask removed owner access.
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(scratch.path())
+        .map_err(|_| io_error("Could not open the isolated version probe directory."))?;
+    let original = dir_metadata(&directory)?;
+    let versions = (|| {
+        fs::set_permissions(fd_path(&directory), fs::Permissions::from_mode(0o700))
+            .map_err(|_| io_error("Could not secure the isolated version probe directory."))?;
+        Installed::locate(&directory)?.doctor_versions()
+    })();
+    if !fs::symlink_metadata(scratch.path()).is_ok_and(|current| same_inode(&original, &current)) {
+        let _ = scratch.keep();
+        return Err(io_error("The isolated version probe directory changed."));
+    }
+    scratch
+        .close()
+        .map_err(|_| io_error("Could not remove the isolated version probe directory."))?;
+    let (git, dolt) = versions?;
+    Ok(json!({"hive": env!("CARGO_PKG_VERSION"), "git": git, "dolt": dolt}))
 }
 
 fn query_rows(stdout: &str) -> Result<Vec<Value>, HiveError> {
@@ -380,7 +415,7 @@ pub(crate) fn restrict_db_modes(db: &Path) -> Result<(), HiveError> {
         }
         Ok(())
     }
-    restrict(db).map_err(|_| super::io_error("Could not secure the staged Dolt repository."))
+    restrict(db).map_err(|_| io_error("Could not secure the staged Dolt repository."))
 }
 
 fn installed_path(name: &str) -> Result<PathBuf, HiveError> {

@@ -6,7 +6,7 @@
 !.env.template
 !.env.dist
 
-# Machine-specific overrides (e.g. mise.local.toml, rulesync.local.jsonc)
+# Machine-specific overrides (e.g. mise.local.toml)
 *.local
 *.local.*
 
@@ -20,7 +20,6 @@ venv/
 __pycache__/
 .mypy_cache/
 .pytest_cache/
-.rumdl_cache/
 coverage/
 *.tsbuildinfo
 
@@ -44,13 +43,13 @@ Thumbs.db
 # Rust build output
 /target/
 
-# Rulesync local Codex hook ownership record.
-/.codex/.rulesync-hooks-lock.json
-
-# Track standard agent instructions while keeping generated skills local.
+# Track standard agent instructions while keeping local skills out of Git.
 !AGENTS.md
 !/.agents/skills/
 /.agents/skills/*
 
 # Hive Web build output
 /packages/hive-web/dist/
+
+# Optional local documentation index
+/docs/INDEX.tsv

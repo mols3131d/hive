@@ -920,14 +920,15 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
     let request = id(104);
     let override_issue = id(107);
     let override_area = id(3);
+    // Force out-of-line TEXT storage on both the live read and historical replay.
     let seed = format!(
         "{}
          INSERT INTO issues (id, number, area_id, title, type, status, revision,
-              acceptance_criteria, created_at, updated_at)
+              acceptance_criteria, hold_reason, created_at, updated_at)
          VALUES ('{issue}', 5, '{first_area}', 'Synthetic selection', 'task', 'backlog',
-              '{revision}', 'Criteria', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)),
+              '{revision}', REPEAT('criteria ', 512), NULL, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)),
                 ('{override_issue}', 6, '{override_area}', 'Synthetic override', 'task', 'backlog',
-              '{revision}', 'Criteria', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+              '{revision}', 'Criteria', REPEAT('hold ', 1024), UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
          UPDATE workspace_counters SET next_value = 7 WHERE name = 'issue_number';",
         seed_sql(CASE_INSENSITIVE),
     );
@@ -1282,16 +1283,28 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
             &override_request,
             &revision,
         );
-        let overridden = select_issue(
-            &override_issue,
-            &override_request,
-            None,
-            &[root_args[0], root_args[1], "--area", &override_area],
-            0,
-        );
+        let select_override = || {
+            select_issue(
+                &override_issue,
+                &override_request,
+                None,
+                &[root_args[0], root_args[1], "--area", &override_area],
+                0,
+            )
+        };
+        let overridden = select_override();
         assert_eq!(overridden["data"]["outcome"], "confirmed");
         assert_eq!(overridden["data"]["result"]["area_id"], override_area);
-        assert_eq!(inspect()[1], explicit_state[1]);
+        let override_state = inspect();
+        assert_eq!(override_state[1], explicit_state[1]);
+        let replay = select_override();
+        assert_eq!(replay["data"]["outcome"], "replayed");
+        assert_eq!(replay["data"]["result"], overridden["data"]["result"]);
+        assert_eq!(
+            replay["data"]["confirmed_commit"],
+            overridden["data"]["confirmed_commit"]
+        );
+        assert_eq!(inspect(), override_state);
     }));
     if started_second {
         invoke(Some(1), &["workspace", "stop"], 0);

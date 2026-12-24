@@ -1,11 +1,38 @@
 //! Execution and review observations for lifecycle requests.
-use super::*;
-use crate::dolt::context_resolve::observe_time;
+
+use serde_json::json;
+
+use super::{
+    Operation, Request,
+    evidence::{Evidence, ReviewDecision, ReviewOutcome, StopEvidence, StopKind},
+};
+use crate::cli::{IssueReviewArgs, IssueStopArgs};
+use crate::dolt::{
+    context_resolve::observe_time,
+    is_uuid_v7, workflow,
+    writes::{self, Decision, Kind, digest, invalid},
+};
+use crate::error::HiveError;
 
 pub(super) fn observation(
     workspace: &str,
     args: &IssueStopArgs,
+    decision: Option<&Decision<Evidence>>,
 ) -> Result<StopEvidence, HiveError> {
+    if !is_uuid_v7(&args.claim) || !workflow::valid_ref(&args.stop_evidence) {
+        return Err(invalid(
+            "Supply an exact Claim UUIDv7 and a valid stop evidence reference.",
+        ));
+    }
+    if let Some(decision) = decision {
+        return decision
+            .evidence
+            .stop
+            .as_ref()
+            .filter(|stop| stop.evidence_ref == args.stop_evidence && stop.claim_id == args.claim)
+            .cloned()
+            .ok_or_else(workflow::unverified);
+    }
     let (Some(source), Some(observed)) = (&args.stop_source_ref, &args.stopped_at) else {
         return Err(invalid(
             "Supply the stop observation with --stop-source-ref and --stopped-at.",
@@ -103,7 +130,9 @@ impl<'a> Request<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::evidence::{Proof, ReviewBinding, RoutineTransition};
     use super::*;
+    use crate::cli::AgentRole;
 
     #[test]
     fn routine_review_binds_observation_and_cannot_be_supplied_as_a_decision() {

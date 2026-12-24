@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -164,6 +165,19 @@ test("standalone frontmatter validation rejects missing metadata or input", (t) 
   assert.equal(main(["--validate", doc]), 1);
   assert.equal(main(["--validate"]), 2);
   assert.equal(main(["--validate", "--check"]), 2);
+});
+
+test("directory validation checks nested metadata without creating an index", (t) => {
+  const { docs, write } = fixture(t);
+  write("README.md", '---\ndescription: "Docs entrypoint"\n---\n');
+  write("area/guide.md", '---\ndescription: "Area guide"\n---\n');
+  const index = join(docs, "INDEX.tsv");
+  assert.equal(main(["--validate", docs]), 0);
+  assert.equal(existsSync(index), false);
+
+  write("area/guide.md", "# Missing frontmatter\n");
+  assert.equal(main(["--validate", docs]), 1);
+  assert.equal(existsSync(index), false);
 });
 
 test("check mode validates root README without indexing it", (t) => {

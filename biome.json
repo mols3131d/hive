@@ -10,6 +10,10 @@
     "indentWidth": 2,
     "lineEnding": "lf"
   },
+  "markdown": {
+    "parser": { "frontmatter": true },
+    "formatter": { "proseWrap": "preserve", "formatEmbeds": false }
+  },
   "linter": {
     "enabled": true,
     "rules": {
@@ -17,6 +21,6 @@
     }
   },
   "files": {
-    "includes": ["**", "!**/*.md", "!**/*.mdx"]
+    "includes": ["**", "!**/*.mdx", "!.github/templates/*.md"]
   }
 }

@@ -2,13 +2,14 @@
 
 use mysql::prelude::Queryable;
 
-use super::{
-    Effect, HistoricalReceipt, Operation, Record, Request, as_of, digest, invalid, invalid_record,
-    read_error, workflow,
-};
+use super::{Operation, Record, Request, invalid_record, rows::as_of};
 use crate::dolt::{
     issue::readiness::NON_WHITESPACE,
+    read_error,
+    receipt_history::HistoricalReceipt,
     records::{self, RecordReader},
+    workflow,
+    writes::{digest, invalid},
 };
 use crate::error::HiveError;
 
@@ -58,18 +59,6 @@ pub(super) fn check_graph(
         request.issue,
         request.operation == Operation::Reopen,
     )
-}
-
-pub(super) fn effect(request: &Request<'_>) -> Result<Effect, HiveError> {
-    let reason_sha256 = request
-        .reason_sha256
-        .ok_or_else(workflow::unverified)?
-        .to_owned();
-    match request.operation {
-        Operation::Cancel => Ok(Effect::Cancel { reason_sha256 }),
-        Operation::Reopen => Ok(Effect::Reopen { reason_sha256 }),
-        _ => Err(workflow::unverified()),
-    }
 }
 
 pub(super) fn stage_issue(

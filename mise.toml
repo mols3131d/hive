@@ -2,10 +2,8 @@
 # Version requests can drift between installs; see docs/DEVELOPMENT.md#tool-versions.
 [tools]
 node = "26"
-rumdl = "0"
 "npm:@biomejs/biome" = "2.6.9"
 lefthook = "2"
-"npm:rulesync" = "43.18.0"
 
 [settings]
 task.run_auto_install = false
@@ -55,11 +53,11 @@ run = ["cargo build --locked -p hive --release", { task = "build:web" }]
 
 [tasks.fmt]
 alias = "format"
-description = "Format Rust and Markdown and apply safe Biome fixes in place (also format)"
-run = ["cargo fmt --all", "rumdl fmt .", "biome check --write ."]
+description = "Format Rust and apply safe Biome fixes in place (also format)"
+run = ["cargo fmt --all", "biome check --write ."]
 
 [tasks."fmt:check"]
-description = "Check Rust, Markdown and Biome formatting without editing files"
+description = "Check Rust and Biome formatting without editing files"
 run = [{ task = "fmt:check:cli" }, { task = "fmt:check:repo" }]
 
 [tasks."fmt:check:cli"]
@@ -68,10 +66,10 @@ run = "cargo fmt --all -- --check"
 
 [tasks."fmt:check:repo"]
 hide = true
-run = ["rumdl fmt --check .", "biome format ."]
+run = "biome format ."
 
 [tasks.lint]
-description = "Run Clippy, Markdown and Biome lint and TypeScript checks"
+description = "Run Clippy, Biome lint and TypeScript checks"
 run = [{ task = "lint:cli" }, { task = "lint:repo" }]
 
 [tasks."lint:cli"]
@@ -81,7 +79,6 @@ run = "cargo clippy --locked --all-targets -- -D warnings"
 [tasks."lint:repo"]
 hide = true
 run = [
-  "rumdl check .",
   "biome check --formatter-enabled=false .",
   "npm run typecheck:scripts",
   "npm run typecheck -w hive-web",
@@ -93,7 +90,6 @@ run = [
   { task = "check:cli" },
   { task = "check:repo" },
   "npm run docs:frontmatter:check",
-  "npm run docs:index:check",
 ]
 
 [tasks."check:cli"]
@@ -105,12 +101,11 @@ run = [
 ]
 
 [tasks."check:repo"]
-description = "Check Web, scripts, Markdown, Rulesync and hook configuration"
+description = "Check Web, scripts, Markdown and hook configuration"
 run = [
   "npm ls --workspace hive-web --depth=0",
   { task = "fmt:check:repo" },
   { task = "lint:repo" },
-  "rulesync doctor --strict",
   "lefthook validate",
 ]
 
