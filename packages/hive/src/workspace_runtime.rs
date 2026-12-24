@@ -94,6 +94,13 @@ where
                     let server =
                         server.ok_or_else(|| unverified("No owned server is recorded."))?;
                     check_server(&server, id, root)?;
+                    // Recheck the supervisor's launch under the workspace lock.
+                    if crate::local_path::development()
+                        && std::env::var_os("HIVE_DEV_STOP_NONCE")
+                            .is_some_and(|expected| expected != OsStr::new(&server.nonce))
+                    {
+                        return Err(unverified("The development launch changed before stop."));
+                    }
                     stop(state, &store, &server, check_selection)
                 }
                 WorkspaceCommand::Recover { .. }
