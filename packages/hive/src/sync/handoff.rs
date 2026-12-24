@@ -1,3 +1,5 @@
+mod capacity;
+
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -32,7 +34,18 @@ impl Journal {
         package::check_keys(sender, recipient)?;
         pair.github.preflight(&self.anchor.tip, &pair.seed)?;
         let root = self.root()?;
-        let pins = transfer::preview(root, include)?;
+        let expected = self.encode()?;
+        let probe = Attempt {
+            id: pair.workspace_id.clone(),
+            generation: self
+                .anchor
+                .generation
+                .checked_add(1)
+                .ok_or_else(unverified)?,
+            stop_sha256: digest(evidence.as_bytes()),
+            conversations: include,
+        };
+        let pins = transfer::preview(root, include, &expected, &self.outgoing(&probe)?)?;
         if pins.workspace_id != pair.workspace_id {
             return Err(unverified());
         }
@@ -48,13 +61,7 @@ impl Journal {
         approve(&approval, token)?;
         let tx = Attempt {
             id: nonce()?,
-            generation: self
-                .anchor
-                .generation
-                .checked_add(1)
-                .ok_or_else(unverified)?,
-            stop_sha256: digest(evidence.as_bytes()),
-            conversations: include,
+            ..probe
         };
         let frozen = self.next(Phase::Frozen(tx.clone()));
         let stage = tempfile::Builder::new()
@@ -68,11 +75,11 @@ impl Journal {
         diagnostics::stage(Stage::Write);
         let result = transfer::freeze(
             root,
-            &self.encode()?,
+            &expected,
             &frozen.encode()?,
             &backup,
-            include,
             &pins,
+            &self.outgoing(&tx)?,
         )?;
         let manifest = &result["manifest"];
         check_snapshot(manifest, &pins, include)?;
@@ -166,6 +173,12 @@ impl Journal {
             return Err(unverified());
         }
         diagnostics::stage(Stage::Write);
+        let next = Self {
+            anchor: chain.anchor,
+            root: Some(target.to_owned()),
+            phase: Phase::Received(pending.clone()),
+            ..self.clone()
+        };
         let restored = restore::handoff(
             backup.path(),
             target,
@@ -173,21 +186,16 @@ impl Journal {
             transfer::Receive {
                 expected: self.encode()?,
                 access,
+                journals: next.incoming()?,
             },
         )?;
         check_snapshot(&manifest, transfer::restored(&restored)?, include)?;
         // A racing cancellation can leave an inactive restore. Never accept
         // its replacement at this root, even when the revisions match.
         let current = self.chain()?;
-        if current.anchor != chain.anchor || current.pending.as_ref() != Some(&pending) {
+        if current.anchor != next.anchor || current.pending.as_ref() != Some(&pending) {
             return Err(unverified());
         }
-        let next = Self {
-            anchor: chain.anchor,
-            root: Some(target.to_owned()),
-            phase: Phase::Received(pending),
-            ..self.clone()
-        };
         transfer::incoming(&restored, &next.encode()?)?;
         next.status(false)
     }

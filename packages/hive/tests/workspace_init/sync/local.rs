@@ -180,3 +180,121 @@ fn receive_preserves_the_winner_and_releases_locks_during_host_requests() {
     a.blocked(&source);
     b.blocked(&winner);
 }
+
+fn seed_projects(device: &Device, root: &Path, count: usize) {
+    for chunk in (0..count).collect::<Vec<_>>().chunks(500) {
+        let values = chunk
+            .iter()
+            .map(|n| {
+                format!("('01900000-0000-7000-8000-{n:012x}', 'Project {n}', 'active', '{REV}')")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        device.sql(root, &format!(
+            "INSERT INTO projects (id, name, status, revision) VALUES {values};
+             CALL DOLT_COMMIT('-am', 'Seed Projects', '--author', 'Synthetic <fixture@example.invalid>');"
+        ));
+    }
+}
+
+fn registration(installation: &Installation, id: &str) -> PathBuf {
+    installation
+        .device
+        .fixture
+        .0
+        .join(format!("state/hive/workspaces/{id}/active-root.json"))
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn oversized_offer_leaves_the_writer_and_host_unchanged() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let before = fs::read(registration(&a, &id)).unwrap();
+    seed_projects(&a.device, &source, 1106);
+    let offer_args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    for (command, args) in [("preview", &scope[..]), ("offer", offer_args.as_slice())] {
+        let result = a.sync_response(&id, command, args, 2);
+        assert_eq!(result["error"]["code"], "CONTEXT_LIMIT");
+        assert!(result.get("data").is_none_or(Value::is_null));
+        assert_eq!(fs::read(registration(&a, &id)).unwrap(), before);
+        assert_eq!(a.sync(&id, "status", &[], 0)["active"], true);
+        assert!(!host.0.join("asset-1").exists());
+        assert!(!host.0.join("state").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn oversized_restore_preserves_targets_and_an_old_receive_cannot_publish_accept() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    seed_projects(&a.device, &source, 1090);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let (tx, _) = a.offer(&id);
+    let state = registration(&b, &id);
+    let waiting = fs::read(&state).unwrap();
+    let offered = fs::read(host.0.join("state")).unwrap();
+    let empty = b.device.fixture.dir("empty");
+    let original = fs::metadata(&empty).unwrap().ino();
+    let absent = b.device.fixture.0.join("absent");
+    for target in [&empty, &absent] {
+        let raw = format!("{}{}", path(target), "//./".repeat(512));
+        let error = b.sync_response(&id, "receive", &["--transfer-id", &tx, "--target", &raw], 2);
+        assert_eq!(error["error"]["code"], "CONTEXT_LIMIT");
+        assert_eq!(fs::read(&state).unwrap(), waiting);
+        assert!(!absent.exists());
+        assert_eq!(fs::metadata(&empty).unwrap().ino(), original);
+        assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+        assert!(b.device.fixture.stages().is_empty());
+        assert_eq!(fs::read(host.0.join("state")).unwrap(), offered);
+    }
+
+    // Recreate a v3 registration from a client that checked only received.
+    // Preserve the exact serialized access and journal field order. Adding
+    // trailing slashes changes only the original spelling used for approval.
+    b.sync(
+        &id,
+        "receive",
+        &["--transfer-id", &tx, "--target", path(&empty)],
+        0,
+    );
+    let bytes = fs::read(&state).unwrap();
+    let raw = format!("{}{}", path(&empty), "/".repeat(65536 - bytes.len()));
+    let mut record: Value = serde_json::from_slice(&bytes).unwrap();
+    let fields: std::collections::HashMap<String, &serde_json::value::RawValue> =
+        serde_json::from_slice(&bytes).unwrap();
+    let journal = text(&record["journal"]).replace(path(&empty), &raw);
+    let signed = serde_json::to_vec(&(&id, fields["access"], &journal)).unwrap();
+    record["checksum"] = format!("{:x}", Sha256::digest(signed)).into();
+    record["journal"] = journal.into();
+    let legacy = serde_json::to_vec(&record).unwrap();
+    assert_eq!(legacy.len(), 65536);
+    fs::write(&state, &legacy).unwrap();
+    let prior = b.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(prior["root"], raw);
+    let error = b.sync_response(
+        &id,
+        "activate",
+        &["--target", &raw, "--approve", text(&prior["approval"])],
+        2,
+    );
+    assert_eq!(error["error"]["code"], "CONTEXT_LIMIT");
+    assert_eq!(fs::read(&state).unwrap(), legacy);
+    assert_eq!(fs::read(host.0.join("state")).unwrap(), offered);
+    assert_eq!(
+        a.sync(&id, "cancel", &["--transfer-id", &tx], 0)["active"],
+        true
+    );
+    b.blocked(&empty);
+}

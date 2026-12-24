@@ -9,6 +9,92 @@ const RECEIVED: &str = r#"{"phase":"received","id":2}"#;
 const ACCEPTING: &str = r#"{"phase":"accepting","id":2}"#;
 const ACTIVATED: &str = r#"{"phase":"owned","nonce":2}"#;
 
+fn outgoing() -> OutgoingJournals {
+    OutgoingJournals {
+        frozen: FROZEN.into(),
+        uploading: r#"{"phase":"uploading","id":1}"#.into(),
+        publishing: r#"{"phase":"publishing","id":1}"#.into(),
+        offered: OFFERED.into(),
+        reopened: ACTIVATED.into(),
+        cancelled: ACTIVATED.into(),
+        waiting: WAITING.into(),
+    }
+}
+
+fn incoming_journals() -> IncomingJournals {
+    IncomingJournals {
+        received: RECEIVED.into(),
+        accepting: ACCEPTING.into(),
+        activated: ACTIVATED.into(),
+        waiting: WAITING.into(),
+    }
+}
+
+fn sample_copy() -> Copy {
+    Copy {
+        root: r#"/tmp/한글 "name"\copy"#.to_owned(),
+        inode: u64::MAX,
+        pins: Pins {
+            workspace_id: ID.to_owned(),
+            policy_revision: "a".repeat(40),
+            dolt_commit: "b".repeat(32),
+            asset_git_commit: "c".repeat(40),
+            projects: vec![json!({"id": ID, "slug":"project".repeat(9)})],
+            conversations_sha256: Some("d".repeat(64)),
+        },
+    }
+}
+
+#[test]
+fn capacity_checks_the_complete_v3_record_including_the_next_phase() {
+    let copy = sample_copy();
+    let journal = |phase: &str, extra: usize| {
+        json!({"phase":phase, "root": copy.root, "padding": "x".repeat(extra)}).to_string()
+    };
+    let encoded = |access, journal: &str| Enrolled::new(ID, access, journal).unwrap().bytes();
+    let size = encoded(Access::Incoming(copy.clone()), &journal("received", 0))
+        .unwrap()
+        .len();
+    let extra = MAX_FILE_BYTES - size;
+    for delta in [0, 1] {
+        let incoming = IncomingJournals {
+            received: journal("received", extra - delta),
+            accepting: journal("accepting", extra - delta),
+            ..incoming_journals()
+        };
+        assert_eq!(
+            encoded(Access::Incoming(copy.clone()), &incoming.received)
+                .unwrap()
+                .len(),
+            65536 - delta
+        );
+        let accepting = encoded(Access::Incoming(copy.clone()), &incoming.accepting);
+        if delta == 0 {
+            assert!(matches!(
+                accepting.unwrap_err().code,
+                ErrorCode::ContextLimit
+            ));
+            assert!(matches!(
+                copy.check_incoming(&incoming).unwrap_err().code,
+                ErrorCode::ContextLimit
+            ));
+        } else {
+            assert_eq!(accepting.unwrap().len(), 65536);
+            copy.check_incoming(&incoming).unwrap();
+        }
+    }
+    let outgoing = OutgoingJournals {
+        uploading: journal("uploading", extra),
+        publishing: journal("publishing", extra + 1),
+        ..outgoing()
+    };
+    assert!(encoded(Access::Frozen(copy.clone()), &outgoing.uploading).is_ok());
+    assert!(matches!(
+        copy.check_outgoing(&outgoing).unwrap_err().code,
+        ErrorCode::ContextLimit
+    ));
+}
+
 #[test]
 fn legacy_readers_cannot_open_enrolled_state_and_corrupt_journals_fail_closed() {
     let entry = Enrolled::new(ID, Access::Reserved, WAITING).unwrap();
@@ -146,20 +232,30 @@ fn frozen_restart_and_return() {
         assert!(
             serde_json::from_slice::<Registration>(&fs::read(at(&state, NAME)).unwrap()).is_err()
         );
-        let pins = preview(&root, true).unwrap();
+        let pins = preview(&root, true, OWNED, &outgoing()).unwrap();
         assert_eq!(pins.dolt_commit, init["db_commit"]);
         assert!(pins.conversations_sha256.is_some());
         write_new(&state, "pending-request.json", b"interrupted").unwrap();
-        assert!(freeze(&root, OWNED, FROZEN, &destination, true, &pins).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, &destination, &pins, &outgoing()).is_err());
         fs::remove_file(at(&state, "pending-request.json")).unwrap();
         assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
         let mut stale = pins.clone();
         stale.projects.push(json!({"id":"stale"}));
-        assert!(freeze(&root, OWNED, FROZEN, &destination, true, &stale).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, &destination, &stale, &outgoing()).is_err());
         assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
 
+        let oversized = OutgoingJournals {
+            offered: json!({"large": "x".repeat(MAX_FILE_BYTES)}).to_string(),
+            ..outgoing()
+        };
+        assert!(preview(&root, true, ACTIVATED, &outgoing()).is_err());
+        let error = freeze(&root, OWNED, FROZEN, &destination, &pins, &oversized).unwrap_err();
+        assert!(matches!(error.code, ErrorCode::ContextLimit));
+        assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
+        assert!(!destination.exists());
+
         // A refused backup destination occurs after the durable write fence.
-        assert!(freeze(&root, OWNED, FROZEN, base, true, &pins).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, base, &pins, &outgoing()).is_err());
         assert_eq!(read(id).unwrap().as_deref(), Some(FROZEN));
         blocked(&root);
         assert!(reopen(&root, OFFERED, OWNED).is_err());
@@ -169,11 +265,12 @@ fn frozen_restart_and_return() {
         assert!(reopen(&root, FROZEN, OWNED).is_err());
         fs::remove_file(dirty).unwrap();
         reopen(&root, FROZEN, ACTIVATED).unwrap();
-        assert_eq!(preview(&root, true).unwrap(), pins);
+        assert_eq!(preview(&root, true, ACTIVATED, &outgoing()).unwrap(), pins);
 
         let retry = r#"{"phase":"frozen","id":2}"#;
-        assert!(freeze(&root, ACTIVATED, retry, base, true, &pins).is_err());
-        freeze(&root, retry, retry, &destination, true, &pins).unwrap();
+        assert!(freeze(&root, ACTIVATED, retry, base, &pins, &outgoing()).is_err());
+        // A pre-existing freeze is recoverable without a new capacity probe.
+        freeze(&root, retry, retry, &destination, &pins, &oversized).unwrap();
         advance(id, retry, OFFERED).unwrap();
         let restore = |path: &Path| {
             crate::workspace::restore::handoff(
@@ -183,6 +280,7 @@ fn frozen_restart_and_return() {
                 Receive {
                     expected: OFFERED.to_owned(),
                     access: RequiredAccess::Frozen,
+                    journals: incoming_journals(),
                 },
             )
         };
@@ -224,7 +322,10 @@ fn frozen_restart_and_return() {
         assert!(activate(&target, ACCEPTING, ACTIVATED).is_err());
         assert!(incoming_pins(id, ACTIVATED).is_err());
         blocked(&root);
-        assert_eq!(preview(&target, true).unwrap(), pins);
+        assert_eq!(
+            preview(&target, true, ACTIVATED, &outgoing()).unwrap(),
+            pins
+        );
     });
 }
 

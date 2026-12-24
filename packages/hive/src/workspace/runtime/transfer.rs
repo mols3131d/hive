@@ -298,7 +298,48 @@ fn refused() -> HiveError {
     )
 }
 
+// These are capacity probes for a new transfer only. The protocol supplies
+// the opaque journal strings, while the runtime owns the v3 envelope.
+pub(crate) struct OutgoingJournals {
+    pub(crate) frozen: String,
+    pub(crate) uploading: String,
+    pub(crate) publishing: String,
+    pub(crate) offered: String,
+    pub(crate) reopened: String,
+    pub(crate) cancelled: String,
+    pub(crate) waiting: String,
+}
+
+pub(crate) struct IncomingJournals {
+    pub(crate) received: String,
+    pub(crate) accepting: String,
+    pub(crate) activated: String,
+    pub(crate) waiting: String,
+}
+
 impl Copy {
+    fn check_size(&self, access: fn(Self) -> Access, journal: &str) -> Result<(), HiveError> {
+        Enrolled::new(&self.pins.workspace_id, access(self.clone()), journal)?.bytes()?;
+        Ok(())
+    }
+
+    fn check_outgoing(&self, journals: &OutgoingJournals) -> Result<(), HiveError> {
+        self.check_size(Access::Frozen, &journals.frozen)?;
+        self.check_size(Access::Frozen, &journals.uploading)?;
+        self.check_size(Access::Frozen, &journals.publishing)?;
+        self.check_size(Access::Frozen, &journals.offered)?;
+        self.check_size(Access::Active, &journals.reopened)?;
+        self.check_size(Access::Active, &journals.cancelled)?;
+        self.check_size(Access::Frozen, &journals.waiting)
+    }
+
+    fn check_incoming(&self, journals: &IncomingJournals) -> Result<(), HiveError> {
+        self.check_size(Access::Incoming, &journals.received)?;
+        self.check_size(Access::Incoming, &journals.accepting)?;
+        self.check_size(Access::Active, &journals.activated)?;
+        self.check_size(Access::Incoming, &journals.waiting)
+    }
+
     fn matches(&self, workspace: &Candidate) -> Result<bool, HiveError> {
         Ok(self.root == json_path(&workspace.root.path)?
             && self.inode == workspace.root.file_identity()?.1
@@ -511,11 +552,19 @@ pub(crate) fn enroll(id: &str, root: &Path, next: &str) -> Result<(), HiveError>
     locked.replace(id, Access::Active(source), next)
 }
 
-pub(crate) fn preview(root: &Path, include: bool) -> Result<Pins, HiveError> {
+pub(crate) fn preview(
+    root: &Path,
+    include: bool,
+    expected: &str,
+    journals: &OutgoingJournals,
+) -> Result<Pins, HiveError> {
     let workspace = read_explicit(root)?;
     let locked = Locked::open(workspace.workspace_id())?;
+    locked.expect(expected)?;
     let previous = locked.record.active(&workspace)?.ok_or_else(refused)?;
-    Ok(inspect(&locked, &workspace, include, Some(previous))?.pins)
+    let source = inspect(&locked, &workspace, include, Some(previous))?;
+    source.check_outgoing(journals)?;
+    Ok(source.pins)
 }
 
 pub(crate) fn freeze(
@@ -523,9 +572,10 @@ pub(crate) fn freeze(
     expected: &str,
     next: &str,
     destination: &Path,
-    include: bool,
     expected_pins: &Pins,
+    journals: &OutgoingJournals,
 ) -> Result<Value, HiveError> {
+    let include = expected_pins.conversations_sha256.is_some();
     let workspace = read_explicit(root)?;
     let id = workspace.workspace_id();
     let mut locked = Locked::open(id)?;
@@ -535,6 +585,7 @@ pub(crate) fn freeze(
             if source.pins != *expected_pins {
                 return Err(refused());
             }
+            source.check_outgoing(journals)?;
             locked.replace(id, Access::Frozen(source), next)?;
         }
         Access::Frozen(source)
@@ -602,6 +653,7 @@ fn receive(
 pub(crate) struct Receive {
     pub(crate) expected: String,
     pub(crate) access: RequiredAccess,
+    pub(crate) journals: IncomingJournals,
 }
 
 impl Receive {
@@ -655,6 +707,7 @@ pub(in crate::workspace) fn publish_inactive(
         inode: directory.metadata().map_err(io_error)?.ino(),
         pins,
     };
+    copy.check_incoming(&receive.journals)?;
     let id = &copy.pins.workspace_id;
     let locked = Locked::open(id)?;
     receive.require(&locked)?;
