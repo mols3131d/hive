@@ -82,7 +82,7 @@ npm run design:setup -w hive-web
 
 Setup downloads the Codex skill into the checkout's ignored
 `.agents/skills/impeccable/` without installing hooks. The npm lockfile pins
-the CLI. The upstream installer manages the skill separately from Rulesync.
+the CLI. The upstream installer manages the skill.
 Reload Codex after setup.
 
 Run design tasks in `packages/hive-web/` so the skill reads
@@ -163,19 +163,18 @@ refresh it. Local development needs no installation or binary selection.
 
 Run `mise run ci` before a PR. It stops on the first failed step.
 
-| Step | Scope and shortcuts |
-| --- | --- |
-| `mise run check` | Read-only source checks, including `fmt:check`, `lint`, dependency policy, configuration and docs. Use `mise run fmt` (alias `format`) separately for Rust, Markdown and safe Biome fixes. |
-| `mise run test` | `test:cli`, `test:web`, `test:qa`, task, reader, launcher and documentation tests. [QA tool tests](../tools/hive-qa/README.md) use Node 26.1+ with experimental FFI. [Dolt integration](#rust-checks) is opt-in. |
-| `mise run build` | `build:cli` produces the debug binary and `build:web` produces the production bundle. `mise run build:release` combines an optimized CLI with the Web bundle without installing or publishing. |
+| Step             | Scope and shortcuts                                                                                                                                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise run check` | Read-only source checks, including `fmt:check`, `lint`, dependency policy, configuration and docs. Use `mise run fmt` (alias `format`) separately for Rust formatting and safe Biome fixes, including Markdown formatting. |
+| `mise run test`  | `test:cli`, `test:web`, `test:qa`, task, reader, launcher and documentation tests. [QA tool tests](../tools/hive-qa/README.md) use Node 26.1+ with experimental FFI. [Dolt integration](#rust-checks) is opt-in.           |
+| `mise run build` | `build:cli` produces the debug binary and `build:web` produces the production bundle. `mise run build:release` combines an optimized CLI with the Web bundle without installing or publishing.                             |
 
 The [repository job](../.github/workflows/repo-checks.yml) shares
 `check:repo`, `test:repo` and `build:web`. [Rust CI](../.github/workflows/rust.yml)
 shares `test:cli`, `check:cli` and `build:cli`. It also verifies the source
 revision, upgrade locking, migration and an isolated install.
-[Documentation CI](../.github/workflows/docs-index.yml) runs the same npm
-checks on relevant changes and handles index repair separately. Only its
-same-repository PR repair job can commit a regenerated index.
+[Documentation CI](../.github/workflows/docs-index.yml) validates frontmatter
+and tests the index generator on relevant changes.
 
 `mise run build:web` stages the Vite bundle privately, then publishes the
 assets and entry page under `packages/hive-web/dist` without emptying it.
@@ -191,8 +190,7 @@ when cleaning a checkout with a custom selection. Cargo caches, custom
 target directories and installed dependencies remain in place.
 
 To enable the repository's commit template, run
-`git config --local commit.template .gitmessage`. See [Agent Assets](#agent-assets)
-for Rulesync operations.
+`git config --local commit.template .gitmessage`. See [Agent Assets](#agent-assets) for agent instructions.
 
 ## Development practices
 
@@ -208,6 +206,12 @@ for Rulesync operations.
 - Use dedicated topic branches for changes to the default branch. Preserve unrelated work; inspect staged changes before committing.
 - Use [.gitmessage](../.gitmessage) for commits and the applicable [GitHub template](../.github/templates/README.md) when authoring issues, PRs or reviews.
 - Prefer follow-up commits for shared work; checkpoint at meaningful handoffs and recheck state on resumption. Resolve conflicts against intended behavior and verify the combined diff. Shared history rewrites and destructive recovery require explicit authorization; use a lease for authorized force-pushes. Retire branches only after preserving their useful work.
+
+### Session records and delegation
+
+Keep session artifacts under `.local/<branch>/<number>-<name>.md`. Use the exact branch name, including `/`. Number artifacts in creation order from `00`. Update the relevant artifact when a key decision or work status changes.
+
+Before delegating, record the goal and instructions in a session artifact. The chief uses a separate artifact for each lead. Send each assignee the absolute path to their artifact and ask them to read it before starting. Update the artifact before asking affected assignees to review and apply changes to their assignment.
 
 ## Tooling
 
@@ -257,118 +261,44 @@ Rust and Dolt versions, filesystem and host conditions beside the raw samples.
 Alternate the builds and compare each command's median and spread with repeated
 runs of the same build. The default is five samples per command.
 
+### Markdown formatting
+
+Biome formats Markdown with existing prose line breaks and embedded examples
+preserved. Files under `.github/templates/` are excluded because the formatter
+changes template control statements. Biome does not replace rumdl’s Markdown
+lint rules.
+
 ### Tool versions
 
 Hive tracks Cargo and npm locks. We leave `mise.lock` untracked to allow
-compatible Node.js, rumdl and Lefthook releases within the requested majors.
-Fresh installations can differ. Biome and Rulesync have exact version
-requests. Run `mise run upgrade` explicitly to update project tools within
+compatible Node.js and Lefthook releases within the requested majors.
+Fresh installations can differ. Biome has an exact version request. Run `mise run upgrade` explicitly to update project tools within
 their requests while retaining older installs. Review compatibility, lint
 and generated diffs. For exact tool resolution, review a platform-specific
 mise lock before requiring locked installation.
 
-[Rulesync](../rulesync.jsonc) has no remote sources, so Hive does not track
-`rulesync.lock`. Review source revisions and a lock before relying on frozen
-installs if sources are added. Setup and checks leave agent assets and Git
-hooks alone. See [Agent Assets](#agent-assets) for explicit changes.
-
 ### Agent Assets
 
-Development sources belong to `.rulesync/` and [rulesync.jsonc](../rulesync.jsonc).
-Git tracks standard `AGENTS.md` instructions. General development skills come
-from the agent's global configuration. Hive ships no workflow Skill. See
-[retirement guidance](../agents-configs/README.md) for older projections.
-Edit upstream-owned sources upstream
-and regenerate projections after reviewing the source and target compatibility.
+Maintain repository instructions directly in [AGENTS.md](../AGENTS.md).
+General development skills come from the agent's global configuration.
+The optional [Hive skill](../skills/hive/SKILL.md) covers personal work management.
+See [retirement guidance](guides/getting-started.md#retire-the-old-hive-workflow-skill)
+for the old `hive-workflow` skill. Leave hooks to their installers.
 
-Use the Rulesync version requested by mise for its hand-written rule preservation.
-Keep the root rule in `.rulesync/rules/development.md`. Rulesync folds Codex
-rules into the shared `AGENTS.md`, so the Codex target follows the Antigravity
-targets in the configuration. Before generating into another hand-written
-instruction file, add
-`<!-- Generated by Rulesync -->` and `<!-- End of Rulesync -->` on separate lines
-where the generated block belongs. From the repository root, validate the
-configuration, install sources, and preview the writes and deletions.
-
-```sh
-mise exec -- rulesync doctor --strict &&
-  mise exec -- rulesync install &&
-  mise exec -- rulesync generate --dry-run --json
-```
-
-Use `install --frozen` with a reviewed `rulesync.lock` to restore the locked
-sources. Use `install --update` to explicitly re-resolve source revisions.
-If installation fails, retry the same install command before relying on the
-lockfile.
-
-Codex, Antigravity IDE and CLI, and GitHub Copilot receive rules, subagents
-and skills. Antigravity and GitHub Copilot receive command projections.
-Leave hooks to their installers. With no hook source, Rulesync 43.18.0 can
-delete hook files during cleanup even with `preserveUnownedHooks` enabled.
-
-After reviewing the plan, generate the files and update vendor-specific Git
-excludes. Standard and vendor-specific skill projections share
-`.agents/skills/`.
-
-```sh
-mise exec -- rulesync generate &&
-  mise exec -- rulesync gitignore --targets antigravity-ide,antigravity-cli,codexcli,copilot --features rules,commands,subagents,skills,hooks
-```
-
-`mise run check:repo` runs `rulesync doctor --strict` locally and in CI.
-
-Generation removes stale managed outputs. `preserveUnownedSkills` keeps
-skills without a current source, including Impeccable and previously
-generated skills whose sources were removed. If an earlier checkout
-generated `prj-ui-workflow`, verify its contents before moving its stale
-copies out of `.agents/skills/` and `.github/skills/`.
-
-When disabling a target or feature, supply explicit
-comma-separated target and feature lists to `generate --retire-targets <targets> --features <features> --dry-run --json`.
-Review the deletion plan, rerun the command without the preview flags when
-removal is approved, and run `gitignore` with the active target and feature
-filters. The install command uses the current source selection and cannot infer
-previously configured targets.
-
-- Scope instructions to actual responsibilities. Use supported path-matched rules and task-selected Skills where appropriate.
-- When evaluating the harness or changing instruction loading, distinguish configured, reachable and observed applied. Verify actual instruction/Skill loading and representative behavior, including permission boundaries. Record runtime, ref, loaded sources, outcome and limitations.
-
-#### One-time skill cleanup for existing clones
-
-Rulesync refuses to install while the managed `.rulesync/skills/.curated/`
-tree contains a symlink. After updating a clone that used Hive's previous
-Rulesync skill source, move any symlinks in that tree outside the checkout
-before installing. Move the link itself without following it or changing its
-target. Record a relative link's original location before moving it. Save any
-locally edited cached files outside the checkout as well.
-
-Then run `mise exec -- rulesync install` from the repository root to clear
-curated copies recorded in the old lockfile. Git removes the tracked
-`mols-test-design` files. `preserveUnownedSkills` leaves their projections in place.
-
-Inspect the directories for `mols-coding-context`, `mols-test-design`, and
-`review-changes` under the following project-relative roots.
-
-| Root | Contents |
-| --- | --- |
-| `.agents/skills/` | Shared projections for Agent Skills, Antigravity IDE and CLI, and Codex CLI |
-| `.github/skills/` | GitHub Copilot projections |
-| `.rulesync/skills/.curated/` | Cached source copies that can remain when the old lockfile is missing |
-
-Move only confirmed stale copies outside the checkout. Leave edited, custom,
-or symlinked generated copies in place, along with other skills, local Rulesync
-overlays, and user-wide skills. Run `mise exec -- rulesync generate --dry-run --json`
-and check for writes for the three retired IDs. Any such writes should come
-from local sources you chose to keep.
+When evaluating the harness or changing instruction loading, distinguish
+configured, reachable and observed applied. Verify actual instruction and Skill
+loading and representative behavior, including permission boundaries. Record
+runtime, ref, loaded sources, outcome and limitations.
 
 ## Documentation
 
 - Keep a single canonical owner: [GOAL.md](GOAL.md) for product outcomes and scope, [architecture/](architecture/README.md) for technical decisions and workspace contracts, and [guides/](guides/README.md) for detailed procedures.
-- Add or split documents for distinct reader needs. Link directly to known owners; use [INDEX.tsv](INDEX.tsv) for unknown topics. Avoid redundant entrypoints, generic explanations and duplication of code, configuration or templates.
+- For Hive workspace behavior, read the [workspace contract](architecture/dolt-workspace-contract.md). Repository development records follow [Session records and delegation](#session-records-and-delegation).
+- Add or split documents for distinct reader needs. Link directly to known owners. Avoid redundant entrypoints, generic explanations and duplication of code, configuration or templates.
 - Preserve meaningful facts, constraints, exceptions and evidence; distinguish implemented behavior, proposals and verification. Minimize total reading, reasoning, navigation and maintenance cost.
 
 ### Frontmatter and indexing
 
 Use a concise YAML `description` on ordinary documents under `docs/`, describing when to select the document or directory. Add optional metadata only for an actual consumer. Other surfaces follow their own contracts.
 
-Derive indexes from canonical metadata; do not edit generated indexes directly. Review affected links, metadata and index drift. The [generator](../scripts/generate-docs-index.ts), [npm scripts](../package.json) and [documentation CI](../.github/workflows/docs-index.yml) own generation and validation.
+Run `npm run docs:frontmatter:check` to validate metadata. For a local index, run `npm run docs:index` to generate the ignored `docs/INDEX.tsv` from that metadata.

@@ -9,12 +9,12 @@ WSL2 ext4 base. It uses the [named sandbox](../../docs/guides/wsl2.md#run-a-name
 the shared synthetic seed and the [installed CLI](../../docs/guides/wsl2.md#install-from-a-reviewed-revision).
 No product Skill, model call or host configuration change is part of the harness.
 
-| Check | Evidence | Limit |
-| --- | --- | --- |
-| Installation and start | Installed help, status, verified work root, Issue, Project and pinned Context | Check actual host discovery separately. |
-| Delegation and stop | Invalid explicit role, denied Drone Claim, unchanged snapshot, Overlord Claim, Drone report and Overlord review, notes and confirmed release | The fixture script owns the execution. Both agents only inspect. |
-| Resume | Fresh discovery and exact declaration, current revision and per-run next action | A coordinator must approve and deliver the brief. |
-| Three agent calls | Exact installed argv, scope, snapshot, original responses and exits, refused disclosure and unchanged working set | Only a human observing the host can establish who made the calls, session independence and how the worker responded. |
+| Check                  | Evidence                                                                                                                                     | Limit                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Installation and start | Installed help, status, verified work root, Issue, Project and pinned Context                                                                | Check actual host discovery separately.                                                                              |
+| Delegation and stop    | Invalid explicit role, denied Drone Claim, unchanged snapshot, Overlord Claim, Drone report and Overlord review, notes and confirmed release | The fixture script owns the execution. Both agents only inspect.                                                     |
+| Resume                 | Fresh discovery and exact declaration, current revision and per-run next action                                                              | A coordinator must approve and deliver the brief.                                                                    |
+| Three agent calls      | Exact installed argv, scope, snapshot, original responses and exits, refused disclosure and unchanged working set                            | Only a human observing the host can establish who made the calls, session independence and how the worker responded. |
 
 ## Prepare once per run
 

@@ -12,30 +12,30 @@ Hive is an agent-native, user-owned personal work management system for one indi
 
 ## Domain direction
 
-| Concept | Responsibility |
-| --- | --- |
-| Workspace | Ownership and operating boundary; one database initially |
-| Area | Arbitrary logical management and context scope |
-| Project | Purpose-based collection of issues |
-| Issue | Independent unit of work or resolution |
-| Resource | Reference to a repository, directory, document, dataset or other asset |
-| Claim | Current exclusive execution assignment at execution/work scope, not a permission grant |
-| Directive | Applicable direction (including natural-language external activity policy) and provenance |
-| Artifact | Intentional deliverable, evidence, decision or handoff |
+| Concept     | Responsibility                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace   | Ownership and operating boundary; one database initially                                                                                                                                          |
+| Area        | Arbitrary logical management and context scope                                                                                                                                                    |
+| Project     | Purpose-based collection of issues                                                                                                                                                                |
+| Issue       | Independent unit of work or resolution                                                                                                                                                            |
+| Resource    | Reference to a repository, directory, document, dataset or other asset                                                                                                                            |
+| Claim       | Current exclusive execution assignment at execution/work scope, not a permission grant                                                                                                            |
+| Directive   | Applicable direction (including natural-language external activity policy) and provenance                                                                                                         |
+| Artifact    | Intentional deliverable, evidence, decision or handoff                                                                                                                                            |
 | Bot (Queen) | Registered persistent Queen identity with portable `SOUL.md` and multiple independent sessions; curated Memory operations proposed deferred for MVP while preserving `bot_memories` compatibility |
 
 Area and Sub-area are the same entity. A nullable parent reference forms a hierarchy; a stable ID survives renaming and moving. No required Area type, repository association or project lifecycle. A Project is not an Area, repository or parent Issue. It may contain issues from multiple Areas; membership does not duplicate the issue or its execution state. Closing or removing a Project must not close or delete its issues.
 
-| Relationship | Cardinality |
-| --- | --- |
-| Area to child Area | 1:N |
-| Area to owned Issue | 1:N (one owning Area per Issue) |
-| Project to Issue | N:M |
-| Area to Resource | N:M |
-| Issue to Resource | N:M when necessary |
-| Issue to child Issue | 1:N |
-| Issue to prerequisite Issue | N:M |
-| Issue to active Claim | 0:1 |
+| Relationship                | Cardinality                     |
+| --------------------------- | ------------------------------- |
+| Area to child Area          | 1:N                             |
+| Area to owned Issue         | 1:N (one owning Area per Issue) |
+| Project to Issue            | N:M                             |
+| Area to Resource            | N:M                             |
+| Issue to Resource           | N:M when necessary              |
+| Issue to child Issue        | 1:N                             |
+| Issue to prerequisite Issue | N:M                             |
+| Issue to active Claim       | 0:1                             |
 
 Use explicit domain tables and foreign keys, not a generic entity/attribute/value store. Resolve stable IDs separately from names, paths and external addresses. Define uniqueness, root sibling slug collisions, deletion restrictions, cross-area references and cycle rejection. Area ancestry and issue parentage do not imply execution dependencies or automatic context/authority inheritance. Validate the combined completion graph (prerequisite and parent-completion obligations) to prevent otherwise acyclic graphs from deadlocking acceptance.
 

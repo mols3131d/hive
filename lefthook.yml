@@ -4,9 +4,13 @@ no_tty: true
 
 pre-commit:
   commands:
-    markdown:
-      glob: "*.md"
-      run: mise exec -- rumdl check {staged_files}
     biome:
-      glob: "*.{json,jsonc,js,jsx,ts,tsx,mjs,cjs,mts,cts}"
-      run: mise exec -- biome check {staged_files}
+      glob: "*.{md,json,jsonc,js,jsx,ts,tsx,mjs,cjs,mts,cts}"
+      run: mise exec -- biome check --no-errors-on-unmatched {staged_files}
+
+pre-push:
+  jobs:
+    - name: lint
+      run: mise run lint
+    - name: test
+      run: mise run test

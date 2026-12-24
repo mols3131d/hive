@@ -111,6 +111,16 @@ export function renderIndex(docs: string, maxDepth = 1): string {
   );
 }
 
+function validateRootReadme(docs: string): void {
+  const entrypoint = join(docs, "README.md");
+  if (existsSync(entrypoint)) {
+    if (lstatSync(entrypoint).isSymbolicLink()) {
+      throw new Error(`${entrypoint}: symlinks are not indexed`);
+    }
+    descriptionFrom(entrypoint);
+  }
+}
+
 export function syncIndex(
   docs: string,
   check: boolean,
@@ -119,13 +129,7 @@ export function syncIndex(
   const generated = renderIndex(docs, maxDepth);
   // A shallow index still requires valid metadata, including the root entrypoint.
   if (check) {
-    const entrypoint = join(docs, "README.md");
-    if (existsSync(entrypoint)) {
-      if (lstatSync(entrypoint).isSymbolicLink()) {
-        throw new Error(`${entrypoint}: symlinks are not indexed`);
-      }
-      descriptionFrom(entrypoint);
-    }
+    validateRootReadme(docs);
     if (Number.isFinite(maxDepth)) {
       renderIndex(docs, Number.POSITIVE_INFINITY);
     }
@@ -148,13 +152,13 @@ export function syncIndex(
 const helpText = [
   "Usage:",
   "  node scripts/generate-docs-index.ts [--root DIRECTORY] [--depth N|all] [--check]",
-  "  node scripts/generate-docs-index.ts --validate FILE...",
+  "  node scripts/generate-docs-index.ts --validate FILE_OR_DIRECTORY...",
   "",
   "Options:",
   "  --root DIRECTORY  Docs root (default: docs/)",
   "  --depth N|all     Index depth (default: 1)",
   "  --check           Read-only: fail if INDEX.tsv is missing/stale or metadata invalid",
-  "  --validate FILE   Read-only: validate YAML frontmatter in named files",
+  "  --validate PATH   Read-only: validate YAML frontmatter in files or doc trees",
   "  -h, --help        Show this help (exit 0)",
   "",
   "Exit codes: 0 ok, 1 validation/drift error, 2 invalid arguments",
@@ -172,15 +176,21 @@ export function main(
   if (args[0] === "--validate") {
     if (args.length < 2 || args.slice(1).some((arg) => arg.startsWith("--"))) {
       console.error(
-        "Usage: node scripts/generate-docs-index.ts --validate FILE...",
+        "Usage: node scripts/generate-docs-index.ts --validate FILE_OR_DIRECTORY...",
       );
       return 2;
     }
     try {
-      for (const path of args.slice(1)) {
-        descriptionFrom(resolve(path));
+      for (const input of args.slice(1)) {
+        const path = resolve(input);
+        if (lstatSync(path).isDirectory()) {
+          validateRootReadme(path);
+          renderIndex(path, Number.POSITIVE_INFINITY);
+        } else {
+          descriptionFrom(path);
+        }
       }
-      console.log(`Validated frontmatter in ${args.length - 1} file(s)`);
+      console.log(`Validated frontmatter for ${args.length - 1} path(s)`);
       return 0;
     } catch (error) {
       console.error(

@@ -22,29 +22,29 @@ surfaces until a specific integration needs them.
 
 ### Foundation
 
-| Choice | Responsibility in Hive Web |
-| --- | --- |
-| React 19, TypeScript and Vite | Build the browser UI and ship one set of static assets for both targets. |
-| Tailwind CSS v4 and CSS custom properties | Define shared color, spacing and type tokens. Use [container queries](https://tailwindcss.com/docs/responsive-design#container-queries) to adapt to the space available inside each panel. |
-| [Base UI](https://base-ui.com/react/overview/quick-start), shadcn/ui and Lucide | Start with unstyled interaction primitives. Bring in individual components and icons as needed, and style them for Hive. |
-| TanStack Router | Keep navigable selections and shareable filters in the URL so reload and browser history work. Keep private document bodies and credentials out of URLs. |
-| TanStack Query and Zod | Validate Hive responses at the application boundary. Scope cached reads to the workspace and access context, then refresh affected records after writes. |
-| React state | Keep transient input, focus and disclosure state close to the owning component. |
-| Streamdown and `@streamdown/cjk` | Render saved Markdown in Issues and Artifacts with consistent CJK parsing. |
-| Vitest and Playwright | Test parsing and data handling in isolation, then exercise complete workflows in the browser. |
-| [Impeccable](../DEVELOPMENT.md#hive-web-design) | Use the native workflow to design and review screens against the product brief. |
+| Choice                                                                          | Responsibility in Hive Web                                                                                                                                                                 |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| React 19, TypeScript and Vite                                                   | Build the browser UI and ship one set of static assets for both targets.                                                                                                                   |
+| Tailwind CSS v4 and CSS custom properties                                       | Define shared color, spacing and type tokens. Use [container queries](https://tailwindcss.com/docs/responsive-design#container-queries) to adapt to the space available inside each panel. |
+| [Base UI](https://base-ui.com/react/overview/quick-start), shadcn/ui and Lucide | Start with unstyled interaction primitives. Bring in individual components and icons as needed, and style them for Hive.                                                                   |
+| TanStack Router                                                                 | Keep navigable selections and shareable filters in the URL so reload and browser history work. Keep private document bodies and credentials out of URLs.                                   |
+| TanStack Query and Zod                                                          | Validate Hive responses at the application boundary. Scope cached reads to the workspace and access context, then refresh affected records after writes.                                   |
+| React state                                                                     | Keep transient input, focus and disclosure state close to the owning component.                                                                                                            |
+| Streamdown and `@streamdown/cjk`                                                | Render saved Markdown in Issues and Artifacts with consistent CJK parsing.                                                                                                                 |
+| Vitest and Playwright                                                           | Test parsing and data handling in isolation, then exercise complete workflows in the browser.                                                                                              |
+| [Impeccable](../DEVELOPMENT.md#hive-web-design)                                 | Use the native workflow to design and review screens against the product brief.                                                                                                            |
 
 ### Add when a feature needs it
 
-| Need | Choice |
-| --- | --- |
-| Complex sorting, filtering or selection in Issue lists | TanStack Table |
-| Shared client state that outlives a component and belongs outside the URL and query cache | Zustand |
-| Markdown source editing with a separate preview | CodeMirror 6 |
-| Syntax highlighting in Markdown | Shiki via [`@streamdown/code`](https://streamdown.ai/docs/plugins/code) |
-| Diagrams in Markdown | Mermaid via [`@streamdown/mermaid`](https://streamdown.ai/docs/plugins/mermaid) |
-| Equations in Markdown | KaTeX via [`@streamdown/math`](https://streamdown.ai/docs/plugins/math) |
-| Transitions that help users follow changes in the UI | Motion, with reduced-motion support |
+| Need                                                                                      | Choice                                                                          |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Complex sorting, filtering or selection in Issue lists                                    | TanStack Table                                                                  |
+| Shared client state that outlives a component and belongs outside the URL and query cache | Zustand                                                                         |
+| Markdown source editing with a separate preview                                           | CodeMirror 6                                                                    |
+| Syntax highlighting in Markdown                                                           | Shiki via [`@streamdown/code`](https://streamdown.ai/docs/plugins/code)         |
+| Diagrams in Markdown                                                                      | Mermaid via [`@streamdown/mermaid`](https://streamdown.ai/docs/plugins/mermaid) |
+| Equations in Markdown                                                                     | KaTeX via [`@streamdown/math`](https://streamdown.ai/docs/plugins/math)         |
+| Transitions that help users follow changes in the UI                                      | Motion, with reduced-motion support                                             |
 
 ## Where Hive operations run
 

@@ -17,14 +17,14 @@ creation are outside the first release.
 
 ## Tasks and current CLI coverage
 
-| Developer task | CLI baseline | What the browser must preserve |
-| --- | --- | --- |
-| Check the workspace and explore Areas | [Configured selection](dolt-workspace-contract.md#configured-record-commands), `area list/tree/show` | Show the resolved workspace and Area path. Distinguish an unavailable runtime from an empty list. |
-| Create a root or child Area | `area create` | Supply a name and slug. Only a child requires the parent and its expected revision. Refresh the parent after creation. |
-| Choose or create a Project | `project list/show/create` | Create by name. Distinguish equally named Projects and bind the selection to the exact record. |
-| Find an Issue | `issue list/show` | Filter by status, type, priority or label. Open an exact number within the workspace. |
-| Add an existing Issue | `project add-issue` | Select an active Project and an Issue with its owning Area. Check both record revisions. Preserve the owner and other memberships. |
-| Read a report | `artifact list/show` | List metadata for one direct scope. Request the body only when opened and cover every direct link required by Hive. |
+| Developer task                        | CLI baseline                                                                                         | What the browser must preserve                                                                                                     |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Check the workspace and explore Areas | [Configured selection](dolt-workspace-contract.md#configured-record-commands), `area list/tree/show` | Show the resolved workspace and Area path. Distinguish an unavailable runtime from an empty list.                                  |
+| Create a root or child Area           | `area create`                                                                                        | Supply a name and slug. Only a child requires the parent and its expected revision. Refresh the parent after creation.             |
+| Choose or create a Project            | `project list/show/create`                                                                           | Create by name. Distinguish equally named Projects and bind the selection to the exact record.                                     |
+| Find an Issue                         | `issue list/show`                                                                                    | Filter by status, type, priority or label. Open an exact number within the workspace.                                              |
+| Add an existing Issue                 | `project add-issue`                                                                                  | Select an active Project and an Issue with its owning Area. Check both record revisions. Preserve the owner and other memberships. |
+| Read a report                         | `artifact list/show`                                                                                 | List metadata for one direct scope. Request the body only when opened and cover every direct link required by Hive.                |
 
 The [CLI workflow](../guides/getting-started.md) also supports Issue lifecycle
 actions and Artifact authoring. Defer these and Project slug assignment.
@@ -139,15 +139,15 @@ The table uses pseudocode for adapter messages in one synthetic
 session. Letters stand for fictional record IDs, snapshots and revisions.
 The adapter resolves Issue number 42 to its exact ID before the write.
 
-| Task | Request | Example result |
-| --- | --- | --- |
-| Browse candidates | `issue.list {area: A, status: backlog}` | Scope A, snapshot S1, Issue 42 at I3, no next page |
-| Check destination | `project.show {project: P}` | Active Project P at P7 |
-| Recheck selection | `issue.show {issue: 42}` | Owner A, revision I3, linked report D |
-| Add membership | `project.add-issue {request: R, project: P, issue: 42, owner: A, expected: [P7, I3]}` | Confirmed R at S2, Project P8, Issue I4, owner A |
-| Check R after a lost response | `lookup {request: R}` | Original confirmation at S2 with P8 and I4, or an unresolved outcome |
-| Refresh members | `issue.list {project: P}` | Scope P, snapshot S2, Issues from A and B, next cursor C |
-| Read a report linked only to Issue 42 | `artifact.show {artifact: D, scopes: [issue:42]}` | Revision D2 and saved Markdown |
+| Task                                  | Request                                                                               | Example result                                                       |
+| ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Browse candidates                     | `issue.list {area: A, status: backlog}`                                               | Scope A, snapshot S1, Issue 42 at I3, no next page                   |
+| Check destination                     | `project.show {project: P}`                                                           | Active Project P at P7                                               |
+| Recheck selection                     | `issue.show {issue: 42}`                                                              | Owner A, revision I3, linked report D                                |
+| Add membership                        | `project.add-issue {request: R, project: P, issue: 42, owner: A, expected: [P7, I3]}` | Confirmed R at S2, Project P8, Issue I4, owner A                     |
+| Check R after a lost response         | `lookup {request: R}`                                                                 | Original confirmation at S2 with P8 and I4, or an unresolved outcome |
+| Refresh members                       | `issue.list {project: P}`                                                             | Scope P, snapshot S2, Issues from A and B, next cursor C             |
+| Read a report linked only to Issue 42 | `artifact.show {artifact: D, scopes: [issue:42]}`                                     | Revision D2 and saved Markdown                                       |
 
 Before dispatch, privately retain the request ID, operation, exact inputs,
 expected revisions, actor and workspace so the launcher can reconcile the
@@ -156,15 +156,15 @@ Keep secrets and document text out of URLs. Invalidate affected lists and
 details after confirmation. A replay returns the original receipt and
 revisions. Fetch current state separately.
 
-| Result | Browser action |
-| --- | --- |
-| P changed from P7 to P8 before submission (`STALE_REVISION`) | Refresh both records. If the Issue still needs adding, show the changed target and let the developer submit a new request. |
-| Already a member (`ALREADY_EXISTS`) | Refresh and show existing membership. Do not attribute it to this request. |
-| Reused request ID with different inputs (`REQUEST_CONFLICT`) | Stop and check the original request. Never overwrite it with the new inputs. |
-| Denied or mismatched scope | Show the reason and leave records unchanged. |
-| Reply lost or `COMMIT_UNCERTAIN` | Show **Outcome unknown** and offer **Check result** for R. Block automatic resubmission. |
-| Lookup confirms R at S2 | Show the authorized receipt. Refresh current state separately when ordinary reads are available. |
-| Lookup unavailable, pending or `NOT_FOUND` | Keep R unresolved. A missing receipt in one snapshot cannot establish rollback. Offer an exact retry only when Hive establishes it is safe. |
+| Result                                                       | Browser action                                                                                                                              |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| P changed from P7 to P8 before submission (`STALE_REVISION`) | Refresh both records. If the Issue still needs adding, show the changed target and let the developer submit a new request.                  |
+| Already a member (`ALREADY_EXISTS`)                          | Refresh and show existing membership. Do not attribute it to this request.                                                                  |
+| Reused request ID with different inputs (`REQUEST_CONFLICT`) | Stop and check the original request. Never overwrite it with the new inputs.                                                                |
+| Denied or mismatched scope                                   | Show the reason and leave records unchanged.                                                                                                |
+| Reply lost or `COMMIT_UNCERTAIN`                             | Show **Outcome unknown** and offer **Check result** for R. Block automatic resubmission.                                                    |
+| Lookup confirms R at S2                                      | Show the authorized receipt. Refresh current state separately when ordinary reads are available.                                            |
+| Lookup unavailable, pending or `NOT_FOUND`                   | Keep R unresolved. A missing receipt in one snapshot cannot establish rollback. Offer an exact retry only when Hive establishes it is safe. |
 
 A confirmed write and a blocked workspace can coexist. If the writer stops
 after commit but before removing its pending marker, Hive can still
