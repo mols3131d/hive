@@ -30,10 +30,13 @@ try {
 }
 
 // Nextest also builds the CLI. Leave any selected target/debug/hive intact.
-const target = join(process.cwd(), "target", "mise-dogfood");
-mkdirSync(target, { recursive: true });
-if (realpathSync(target) !== target) {
-  throw new Error("Refusing a redirected dogfood target.");
+const parent = join(process.cwd(), "target");
+const target = join(parent, "mise-dogfood");
+for (const path of [parent, target]) {
+  mkdirSync(path, { recursive: true });
+  if (realpathSync(path) !== path) {
+    throw new Error("Refusing a redirected dogfood target.");
+  }
 }
 const env: NodeJS.ProcessEnv = {
   ...process.env,

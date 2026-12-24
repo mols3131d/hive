@@ -123,6 +123,13 @@ process.exit(42);
     assert.match(result.stderr, /HIVE_DOLT_BIN/);
   }
   chmodSync(file, 0o700);
+  symlinkSync(env.CARGO_TARGET_DIR, join(cwd, "target"));
+  mkdirSync(env.CARGO_TARGET_DIR);
+  const redirected = rehearse(file);
+  assert.equal(redirected.status, 1);
+  assert.match(redirected.stderr, /redirected dogfood target/);
+  assert.equal(existsSync(join(env.CARGO_TARGET_DIR, "mise-dogfood")), false);
+  rmSync(join(cwd, "target"));
   const failure = rehearse(file);
   assert.equal(failure.status, 42);
   assert.equal(failure.stderr.trim(), "scenario failed");
