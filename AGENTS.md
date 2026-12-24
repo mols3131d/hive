@@ -6,6 +6,20 @@
 - For Hive product scope and technical decisions, use [Goals](docs/GOAL.md) and [Architecture](docs/architecture/README.md); select the relevant [workspace contract](docs/architecture/dolt-workspace-contract.md) for workspace semantics. These contracts apply to user data, not system development records.
 - For unknown documentation topics, use [docs/INDEX.tsv](docs/INDEX.tsv). Open known documents directly.
 
+## Maintain session context
+
+- Store session artifacts in `.local/<branch>/00-*.md`. Use the exact branch name, including `/`.
+- When a key decision or work status changes, update the relevant artifact or create it if missing. Keep only what you need to resume work, such as decision rationale, verification results, open issues and next steps.
+- On large tasks, commit related changes whenever you finish a stage or make a major change in direction. In each commit message, state what changed, why and what is complete.
+- After context compaction, reread global rules first. Read the current branch’s latest artifacts and commit messages. Before resuming, check them against the latest user instructions, code and Git state.
+
+## Delegate work
+
+- Before delegating, the parent agent must record the goal and instructions in a session artifact.
+- The chief must write a separate artifact for each lead.
+- The parent agent must send each assignee the absolute path to their artifact individually. Tell each assignee to read it before starting.
+- If the goal or instructions change, update the artifact first. Then tell each affected assignee to review the changes before continuing.
+
 ## Work safely
 
 - Respect existing code, configuration, interfaces, permissions, unrelated user changes and documented conventions. Do not discard or rewrite other work.
