@@ -8,7 +8,7 @@ On Ubuntu WSL2, prepare the [installed Hive CLI and owned runtime](wsl2.md) in t
 
 ## Start without a Hive Skill
 
-A fresh installation needs no Skill or Rulesync configuration. Check the paths and instructions actually loaded by the host, including inherited and global ones. If an older Hive projection is present, use a clean consumer or follow the [retirement procedure](../../agents-configs/README.md). Keep management files, private history, credentials and operator evidence out of the session.
+A fresh installation needs no Skill or Rulesync configuration. Check the paths and instructions actually loaded by the host, including inherited and global ones. If the old `hive-workflow` skill is present, use a clean consumer or follow the [retirement procedure](getting-started.md#retire-the-old-hive-workflow-skill). Keep management files, private history, credentials and operator evidence out of the session.
 
 ### Operator inspection
 
