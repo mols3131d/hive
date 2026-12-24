@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 //MISE description="Rehearse first use, restart, planning and handoff with synthetic Dolt workspaces"
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -23,11 +29,21 @@ try {
   process.exit(1);
 }
 
-// Use the CLI built by Cargo for this checkout and the fixture's policy pin.
-const env: NodeJS.ProcessEnv = { ...process.env, HIVE_DOLT_BIN: dolt };
+// Nextest also builds the CLI. Leave any selected target/debug/hive intact.
+const target = join(process.cwd(), "target", "mise-dogfood");
+mkdirSync(target, { recursive: true });
+if (realpathSync(target) !== target) {
+  throw new Error("Refusing a redirected dogfood target.");
+}
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  HIVE_DOLT_BIN: dolt,
+  CARGO_TARGET_DIR: target,
+};
 delete env.HIVE_RUNTIME_TEST_BIN;
 delete env.HIVE_TEST_POLICY_ROOT;
 delete env.HIVE_DEV;
+delete env.HIVE_DEV_STOP_NONCE;
 delete env.HIVE_AGENT_ROLE;
 delete env.HIVE_DOLT_USER;
 delete env.HIVE_DOLT_PASSWORD;

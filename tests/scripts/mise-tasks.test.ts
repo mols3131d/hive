@@ -93,7 +93,8 @@ test("dogfood checks Dolt before Cargo and stops on the first failure", (t) => {
     "cargo",
     `#!/usr/bin/env node
 if (process.env.HIVE_DOLT_PASSWORD || process.env.HIVE_AGENT_ROLE ||
-    process.env.HIVE_RUNTIME_TEST_BIN) process.exit(2);
+    process.env.HIVE_RUNTIME_TEST_BIN || process.env.HIVE_DEV_STOP_NONCE ||
+    process.env.CARGO_TARGET_DIR !== process.cwd() + "/target/mise-dogfood") process.exit(2);
 console.error("scenario failed");
 process.exit(42);
 `,
@@ -110,6 +111,7 @@ process.exit(42);
         HIVE_DOLT_PASSWORD: "fixture",
         HIVE_AGENT_ROLE: "fixture",
         HIVE_RUNTIME_TEST_BIN: "fixture",
+        HIVE_DEV_STOP_NONCE: "fixture",
       },
       encoding: "utf8",
     });

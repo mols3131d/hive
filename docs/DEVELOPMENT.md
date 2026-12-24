@@ -142,10 +142,18 @@ Stop and restart after changing sources or launch options. Each checkout
 keeps its own workspace under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive-dev/checkouts/` across restarts.
 The development bundle stays separate from `build:web` and `clean`.
+To check a rebuild, create a synthetic Area in Web and save the output of
+`mise run dev:cli -- --json area tree`. Stop the session, change the source
+and run `mise run dev` again. Check the printed source fingerprint and
+compare the Area and revision in both clients. The task rebuilds the CLI
+and Web and reconnects them without manual binary selection, workspace
+registration or a separate server start.
 For a browser-only demo, see [Hive Web](#hive-web).
 
 Use `mise run dogfood` to rehearse first use, restart, planning, role
 boundaries, handoff and independent review in disposable Dolt workspaces.
+It builds under `target/mise-dogfood` so a previously selected debug CLI
+stays intact.
 To use this build from other projects, run the optional
 [`mise run install:dev`](../tools/hive-dev/README.md#install-or-refresh-for-other-projects)
 and invoke the installed `hive-dev` launcher. Repeat the install task to
