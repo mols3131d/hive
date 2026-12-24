@@ -357,7 +357,7 @@ impl Journal {
         ))?);
         if let Some(token) = &args.approve {
             approve(&approval, token)?;
-            let oid = github.publish_readme(&parent, &snippet)?;
+            let oid = github.publish_readme(&parent, &markdown)?;
             Ok(json!({"published":true,"commit":oid}))
         } else {
             Ok(

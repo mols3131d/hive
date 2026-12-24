@@ -16,6 +16,15 @@ fn graphql_file_contents_use_standard_base64() {
 // Only the fixture can be found, even if the real gh is installed.
 #[test]
 fn github_protocol() {
+    run_host("protocol");
+}
+
+#[test]
+fn github_publication_outcomes() {
+    run_host("publication");
+}
+
+fn run_host(case: &str) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("gh");
     fs::write(&path, include_bytes!("fake_gh.py")).unwrap();
@@ -28,6 +37,7 @@ fn github_protocol() {
         .env_clear()
         .env("PATH", dir.path())
         .env("FAKE_GH_DIR", dir.path())
+        .env("FAKE_GH_CASE", case)
         .env("TMPDIR", dir.path())
         .env("CLICOLOR_FORCE", "1")
         .env("GH_FORCE_TTY", "120")
@@ -67,6 +77,9 @@ fn synthetic_host() {
         release_id: 77,
         control_branch: "hive-control-run1".to_owned(),
     };
+    if env::var("FAKE_GH_CASE").unwrap() == "publication" {
+        return publication_outcomes(&host, &root);
+    }
     let seed = "a".repeat(40);
     host.preflight(&seed, &seed).unwrap();
     for fault in [
@@ -188,12 +201,12 @@ fn synthetic_host() {
 
     let (parent, preview) = host.preview_readme("First").unwrap();
     assert_eq!(preview, "First\n\nOriginal\n");
-    let published = host.publish_readme(&parent, "First").unwrap();
+    let published = host.publish_readme(&parent, &preview).unwrap();
     assert!(host.publish_readme(&parent, "stale").is_err());
     let (next, text) = host.preview_readme("Next").unwrap();
     assert_eq!(next, published);
     assert_eq!(text, format!("Next\n\n{preview}"));
-    let latest = host.publish_readme(&next, "Next").unwrap();
+    let latest = host.publish_readme(&next, &text).unwrap();
     let prior = host.decision(latest, File::Readme).unwrap();
     assert_eq!(prior.body, text.as_bytes());
     assert!(host.chain(&winner).unwrap().is_empty());
@@ -250,4 +263,75 @@ fn checkpoint_pages(host: &Github, root: &std::path::Path, anchor: &str) {
         ErrorCode::ConcurrentChange
     ));
     fs::remove_file(root.join("moved")).unwrap();
+}
+
+fn publication_outcomes(host: &Github, root: &std::path::Path) {
+    let seed = "a".repeat(40);
+    let initial = json!({
+        "tips": {}, "commits": {&seed: ["", "README.md", "Original\n"]}, "assets": []
+    });
+    for readme in [false, true] {
+        for lost in [false, true] {
+            if lost {
+                fs::write(root.join("lost"), "").unwrap();
+            }
+            for (faults, exit) in [
+                (&["successor"][..], 8),
+                (&["unchanged"], 8),
+                (&["merge"], 8),
+                (&["public-after"], 8),
+                (&["hide-published"], 8),
+                (&["move-after-blob"], 8),
+                (&["competitor", "move-after-blob"], 8),
+                (&["competitor"], 5),
+                (&[], 0),
+            ] {
+                fs::write(root.join("events"), "").unwrap();
+                fs::write(root.join("state"), initial.to_string()).unwrap();
+                for fault in faults {
+                    fs::write(root.join(fault), "").unwrap();
+                }
+                let result = if readme {
+                    host.publish_readme(&seed, "approved")
+                } else {
+                    host.publish(&seed, b"approved")
+                };
+                let status = result.as_ref().err().map_or(0, |e| e.code.exit_status());
+                assert_eq!(status, exit, "{faults:?} readme={readme} lost={lost}");
+                let events = fs::read_to_string(root.join("events")).unwrap();
+                assert_eq!(events.lines().filter(|&e| e == "mutation").count(), 1);
+                let state: Value =
+                    serde_json::from_slice(&fs::read(root.join("state")).unwrap()).unwrap();
+                let branch = if readme { MAIN } else { &host.control_branch };
+                let tip = &state["tips"][branch];
+                if let Ok(commit) = result {
+                    assert_eq!(&commit, tip);
+                    assert_eq!(state["commits"][commit][2], "approved");
+                } else if faults.contains(&"successor") {
+                    let previous = &state["commits"][tip.as_str().unwrap()][0];
+                    assert_eq!(state["commits"][previous.as_str().unwrap()][2], "approved");
+                }
+                for fault in faults {
+                    fs::remove_file(root.join(fault)).unwrap();
+                }
+            }
+            if lost {
+                fs::remove_file(root.join("lost")).unwrap();
+            }
+        }
+    }
+    fs::write(root.join("events"), "").unwrap();
+    assert!(matches!(
+        host.publish(&"b".repeat(40), b"stale").unwrap_err().code,
+        ErrorCode::ConcurrentChange
+    ));
+    assert!(matches!(
+        host.publish_readme(&seed, "stale").unwrap_err().code,
+        ErrorCode::ConcurrentChange
+    ));
+    assert!(
+        !fs::read_to_string(root.join("events"))
+            .unwrap()
+            .contains("mutation")
+    );
 }

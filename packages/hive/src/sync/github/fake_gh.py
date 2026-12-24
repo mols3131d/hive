@@ -61,7 +61,8 @@ if endpoint == "malformed":
 if endpoint == "user":
     emit(dict(login="example"))
 if endpoint == "repos/" + repo:
-    emit(dict(id=101, node_id="R_example", full_name=repo, private=not fault("public"),
+    public = fault("public") or (fault("public-after") and state["tips"])
+    emit(dict(id=101, node_id="R_example", full_name=repo, private=not public,
               visibility="private", default_branch="main", archived=False, disabled=False,
               permissions=dict(push=not fault("readonly"), pull=True)))
 if fault("almost-full") and len(state["assets"]) < 999:
@@ -149,6 +150,14 @@ if endpoint.startswith(f"repos/{repo}/git/"):
         assert "Accept: application/vnd.github.raw+json" in args
         record("blob")
         data = body.encode()
+        if oid == seed and fault("alter-preview"):
+            if fault("preview-read"):
+                data = b"Modified\n"
+            (root / "preview-read").touch()
+        if oid != seed and fault("move-after-blob"):
+            branch = next(name for name, tip in state["tips"].items() if tip == oid)
+            state["tips"][branch] = "d" * 40
+            state_file.write_text(json.dumps(state))
         sys.stdout.buffer.write(data[:-1] if fault("short-blob") else data)
         sys.exit(0)
 if endpoint == "graphql":
@@ -194,11 +203,19 @@ if endpoint == "graphql":
     parent = request["expectedHeadOid"]
     if parent != state["tips"].get(branch, seed) or fault("stale"):
         sys.exit("FORBIDDEN")
+    if fault("unchanged"):
+        save()
+        emit(dict(data=None))
     [change] = request["fileChanges"]["additions"]
     body = base64.b64decode(change["contents"], validate=True).decode()
+    if fault("competitor"):
+        body = "other"
     oid = hashlib.sha1(json.dumps(request).encode()).hexdigest()
     state["tips"][branch] = oid
     state["commits"][oid] = [parent, change["path"], body]
+    if fault("successor"):
+        state["tips"][branch] = "c" * 40
+        state["commits"]["c" * 40] = [oid, change["path"], body + " later"]
     event = "readme"
     if change["path"] == "hive-control.json":
         event = "control"

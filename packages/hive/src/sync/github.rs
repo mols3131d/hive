@@ -200,10 +200,9 @@ impl Github {
         Ok((parent, format!("{markdown}\n\n{old}")))
     }
 
-    pub(crate) fn publish_readme(&self, parent: &str, markdown: &str) -> Result<String> {
-        let (current, readme) = self.preview_readme(markdown)?;
-        if current != parent {
-            return Err(conflict());
+    pub(crate) fn publish_readme(&self, parent: &str, readme: &str) -> Result<String> {
+        if readme.is_empty() || readme.contains('\0') || readme.len() > MAX_README {
+            return Err(unverified());
         }
         self.cas(MAIN, parent, File::Readme, readme.as_bytes())
     }
@@ -231,19 +230,35 @@ impl Github {
             "Content-Type: application/json",
             request.to_string().as_bytes(),
         );
-        self.verify().map_err(|_| uncertain())?;
-        let tip = self.tip(branch).map_err(|_| uncertain())?;
-        if tip == parent {
-            return Err(uncertain());
-        }
-        let observed = self.decision(tip, file).map_err(|_| uncertain())?;
-        if observed.parent != parent || observed.body != body {
+        let observed = self.published_child(branch, parent, file).map_err(|_| {
+            let mut error = uncertain();
+            error.add_hint(match file {
+                File::Control => "Check sync status --remote and the control history.",
+                File::Readme => {
+                    "Check the README and its history before reviewing a fresh preview."
+                }
+            });
+            error
+        })?;
+        if observed.body != body {
             return Err(conflict());
         }
-        if self.tip(branch).map_err(|_| uncertain())? != observed.oid {
-            return Err(uncertain());
-        }
         Ok(observed.oid)
+    }
+
+    // A later descendant may already contain our write. Only a stable
+    // direct child can prove either success or a competing publication.
+    fn published_child(&self, branch: &str, parent: &str, file: File) -> Result<Commit> {
+        self.verify()?;
+        let tip = self.tip(branch)?;
+        if tip == parent {
+            return Err(unverified());
+        }
+        let observed = self.decision(tip, file)?;
+        if observed.parent != parent || self.tip(branch)? != observed.oid {
+            return Err(unverified());
+        }
+        Ok(observed)
     }
 }
 

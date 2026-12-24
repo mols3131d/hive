@@ -380,6 +380,8 @@ exit "$code"
         assert_ne!(preview["readme"], before_edit["readme"]);
         assert_ne!(preview["approval"], before_edit["approval"]);
         assert!(!text(&preview["readme"]).contains("Second title"));
+        // A second read of this same parent would yield different bytes.
+        fs::write(host.0.join("alter-preview"), "").unwrap();
         let published = b.sync(
             &id,
             "view",
@@ -387,6 +389,11 @@ exit "$code"
             0,
         );
         assert_eq!(published["published"], true);
+        let state: Value =
+            serde_json::from_slice(&fs::read(host.0.join("state")).unwrap()).unwrap();
+        let commit = text(&published["commit"]);
+        assert_eq!(state["commits"][commit][2], preview["readme"]);
+        assert_eq!(events(&host.0, "readme"), 1);
         updated
     });
     let (second, expected) = b.offer(&id);
