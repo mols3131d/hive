@@ -194,6 +194,37 @@ fn frozen_restart_and_return() {
 
 #[test]
 #[ignore = "requires pinned Dolt, Git and a local filesystem"]
+fn unexpected_table_blocks_offline_verification() {
+    isolated(
+        "unexpected_table_blocks_offline_verification",
+        true,
+        |base| {
+            let scratch = File::open(base).unwrap();
+            let installed = Installed::check(&scratch).unwrap();
+            let db = base.join("store");
+            fs::create_dir(&db).unwrap();
+            installed.initialize_db(&db, ID).unwrap();
+            installed
+                .dolt(
+                    &db,
+                    &["sql", "-q", "CREATE TABLE unexpected (id INT PRIMARY KEY)"],
+                    None,
+                )
+                .unwrap();
+            installed
+                .dolt(&db, &["commit", "-Am", "synthetic extra table"], None)
+                .unwrap();
+
+            let error =
+                verify_db(&installed, &db, ID, crate::dolt::STORAGE_SCHEMA_VERSION).unwrap_err();
+            assert!(matches!(error.code, ErrorCode::AuthorityUnverified));
+            assert!(error.to_string().contains("table count"), "{error}");
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git and a local filesystem"]
 fn retained_history() {
     isolated("retained_history", true, |base| {
         let scratch = File::open(base).unwrap();

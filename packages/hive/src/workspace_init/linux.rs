@@ -14,6 +14,7 @@ use crate::error::{ErrorCode, HiveError};
 use crate::local_path::{current_dir, json_path};
 use crate::{config_file, workspace_config};
 
+mod bootstrap;
 mod registration;
 pub(crate) use registration::{register_import, reserve_state};
 mod tools;
@@ -243,7 +244,7 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
             check_path,
             |db| {
                 tools
-                    .verify_db(&fd_path(db), &workspace_id, Some(&db_commit))
+                    .verify_initial_db(&fd_path(db), &workspace_id, Some(&db_commit))
                     .map(|_| ())
             },
         )

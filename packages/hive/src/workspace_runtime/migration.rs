@@ -4,7 +4,9 @@ use super::*;
 use crate::dolt::{
     PROJECT_SLUG_MIGRATION, PROJECT_SLUG_SCHEMA_VERSION as V2, STORAGE_SCHEMA_VERSION as V1,
     is_commit_hash,
-    offline_maintenance::{store_revisions, verify_db, verify_db_schema_at, verify_maintenance_db},
+    offline_maintenance::{
+        store_revisions, verify_db, verify_db_schema_at, verify_maintenance_db, verify_table_shape,
+    },
     schema_ledger, schema_tables,
 };
 use crate::workspace_config::MARKER;
@@ -276,7 +278,7 @@ fn verify_extension(
     let (_, shape) = schema_tables(V2)
         .find(|(table, _)| *table == "projects")
         .expect("pinned Project table");
-    installed.verify_table_shape(db, reference, "projects", shape)?;
+    verify_table_shape(installed, db, reference, "projects", shape)?;
     let query = |reference: &str| {
         installed.query(
             db,
