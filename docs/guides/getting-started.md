@@ -10,7 +10,7 @@ Choose the Hive data workspace and its reviewed policy revision independently of
 
 For a disposable Ubuntu WSL2 trial, start with [First ready Issue](#first-ready-issue) below. For a user-wide Cargo install from GitHub, see [Install the CLI](install-cli.md).
 
-People and agents can use the installed CLI directly. See [Using Hive with Codex](codex-cli.md) for a scoped agent handoff. Existing users can [remove a previously installed Hive workflow Skill](../../agents-configs/README.md).
+People and agents can use the installed CLI directly. See [Using Hive with Codex](codex-cli.md) for a scoped agent handoff. Existing users can [retire the old `hive-workflow` skill](#retire-the-old-hive-workflow-skill).
 
 ## First ready Issue
 
@@ -159,13 +159,13 @@ Check `context.workspace_id`, `context.db_commit` and `context.scope` against th
 
 A failed read is different from an empty result. As operator, prefix these checks with `"$hive" --json`. Agents must keep their [role markers](#choose-the-role-for-each-call). Use only authorized reads at the same commit. For paged lists follow `next_cursor` with `--cursor` and the same query while `truncated` is true. Restart checks on a changed commit. Avoid widening scope with `--all`.
 
-| Check | Interpretation |
-| --- | --- |
-| Operator `config show --scope work-root --verify-runtime` | A different root, workspace, Area or Project means wrong scope. Return to the intended root. Default lists require **both** owning Area and direct Project membership. |
-| `issue list` | An empty list means no visible members in that scope. It says nothing about work elsewhere. |
+| Check                                                       | Interpretation                                                                                                                                                          |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator `config show --scope work-root --verify-runtime`   | A different root, workspace, Area or Project means wrong scope. Return to the intended root. Default lists require **both** owning Area and direct Project membership.  |
+| `issue list`                                                | An empty list means no visible members in that scope. It says nothing about work elsewhere.                                                                             |
 | `issue show "$issue_id"` only for an authorized exact Issue | Verify `data.issue.area_id`. If the expected Project is absent from an untruncated `data.projects.items`, the Issue is unlinked. A truncated list cannot prove absence. |
-| `issue list --status backlog` | Check `data.issue.acceptance_criteria` with an authorized exact show. Supply criteria only if missing or blank, then select with the current `data.issue.revision`. |
-| `issue blocked` | For an executable `todo` task check `reasons` such as `HOLD`. Report the blocker without fetching related bodies or bypassing it. |
+| `issue list --status backlog`                               | Check `data.issue.acceptance_criteria` with an authorized exact show. Supply criteria only if missing or blank, then select with the current `data.issue.revision`.     |
+| `issue blocked`                                             | For an executable `todo` task check `reasons` such as `HOLD`. Report the blocker without fetching related bodies or bypassing it.                                       |
 
 ### Resume safely
 
@@ -178,19 +178,19 @@ A failed read is different from an empty result. As operator, prefix these check
 
 Set `hive` to the installed executable and `workspace` to the registered data root. For each reviewed write, repeat the [preview and explicit decision](#review-one-write-as-an-operator). Review is optional for `project create` and `project add-issue`. Use a fresh request ID for each change. Use either the same registered workspace and explicit selectors or a [saved work root](#select-a-work-root). Run configured calls inside that work root, even when passing `--work-root`. Read each input file locally before deciding. Preview identifies exact bytes with SHA-256 and omits the body. A line-ending change requires a new review. Treat content digests as private too.
 
-| Command | Inputs to verify |
-| --- | --- |
-| `issue create` | Owning Area, type, title and optional file. An omitted body differs from an empty file. |
-| `issue update` | Exact Issue revision and edits, including `--acceptance-file` before selection. |
-| `issue select` | Backlog Issue with criteria and the latest revision, including any membership change. |
-| `project add-issue` | Project, Issue, owning Area and both `--if-match ID=REV` pairs. Keep the new Issue revision from `data.result.membership.issue_revision`. |
-| `artifact create` | Kind, title and Markdown file. To share a brief or result, use the direct Area and its latest revision. Retain the returned Artifact ID, Artifact revision and new Area revision. |
-| `artifact update` | Artifact ID and revision, matching direct Area if linked, and replacement file. Links remain unchanged. |
-| `issue claim` | Exact todo Issue revision and execution holder. Retain the returned Claim ID. |
-| `issue note` | Active Claim, holder as actor, kind and file. Record progress and handoff separately, advancing the Issue revision each time. |
-| `issue release` | Stopped Claim, holder as actor, stop proof and reason. Replacement execution needs a fresh Claim. |
-| `issue submit` | Stopped Claim, holder as actor, stop proof, result file and distinct result evidence reference. Retain the submission transition ID. |
-| `issue accept` | Submission ID, current review revision, independent outcome file and any cancelled child acknowledgements. |
+| Command             | Inputs to verify                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issue create`      | Owning Area, type, title and optional file. An omitted body differs from an empty file.                                                                                           |
+| `issue update`      | Exact Issue revision and edits, including `--acceptance-file` before selection.                                                                                                   |
+| `issue select`      | Backlog Issue with criteria and the latest revision, including any membership change.                                                                                             |
+| `project add-issue` | Project, Issue, owning Area and both `--if-match ID=REV` pairs. Keep the new Issue revision from `data.result.membership.issue_revision`.                                         |
+| `artifact create`   | Kind, title and Markdown file. To share a brief or result, use the direct Area and its latest revision. Retain the returned Artifact ID, Artifact revision and new Area revision. |
+| `artifact update`   | Artifact ID and revision, matching direct Area if linked, and replacement file. Links remain unchanged.                                                                           |
+| `issue claim`       | Exact todo Issue revision and execution holder. Retain the returned Claim ID.                                                                                                     |
+| `issue note`        | Active Claim, holder as actor, kind and file. Record progress and handoff separately, advancing the Issue revision each time.                                                     |
+| `issue release`     | Stopped Claim, holder as actor, stop proof and reason. Replacement execution needs a fresh Claim.                                                                                 |
+| `issue submit`      | Stopped Claim, holder as actor, stop proof, result file and distinct result evidence reference. Retain the submission transition ID.                                              |
+| `issue accept`      | Submission ID, current review revision, independent outcome file and any cancelled child acknowledgements.                                                                        |
 
 In this operator trial, review each Artifact publication separately. For delegated creation, continue to supply the saved reference via `--evidence-file` and current `--delegation-source` separately. Inline decisions cannot use a delegation source.
 
@@ -336,3 +336,12 @@ For `issue accept` or `issue request-changes`, an independent Queen or Overlord 
 The assigned Queen or Overlord directs the work. An operator may prepare Context for the handoff. Agents can also run `context resolve` with their invocation markers and a matching leaf `--role`. Only a Queen can select a registered `--bot` in agent mode. Supply the configured work root or the explicit workspace and endpoint, pinned policy checkout, reviewed asset Git commit, actor and exact scope. To [resume from the work root and Issue](cli-verification.md#resume-from-the-work-root-and-issue), discover the current candidates before requesting exact disclosure. Context resumption is read-only and preserves the runtime and Claims. Use the bounded result and authorized exact references. Keep management files and private conversation bodies out of runtime context. If a required handoff or directive cannot be resolved, report the gap and pause the affected action. [Context inputs](cli-verification.md#v2-current-context) · [Context contract](../architecture/dolt-mvp-contract.md#context-resolution)
 
 Explicitly import only user-selected Markdown for an active Queen. Historical conversation reads and local export are separate from work resumption. Local backups omit conversations by default. To carry conversation history in a backup, explicitly include it at backup time and select it again when restoring to a separate inactive target. [Conversation operations](cli-verification.md#import-a-queen-conversation) · [Backup and restore](cli-verification.md#create-a-local-workspace-backup)
+
+## Retire the old hive-workflow skill
+
+CLI upgrades leave installed skills in place. Check each host separately. Keep the optional [Hive skill](../../skills/hive/SKILL.md) and unrelated skills intact.
+
+1. Locate the old `hive-workflow` output in the installation record. For Codex, the consumer path was `.agents/skills/hive-workflow/SKILL.md`. Check for other targets or shared directories.
+2. Compare the whole directory with the original release. Leave edited files, custom copies, symlinks and anything of uncertain ownership in place.
+3. With the owner's approval, retire only the obsolete input in the consumer's Rulesync configuration, if present. Move the verified, unmodified directory to a private backup outside skill discovery paths. Avoid bulk cleanup or regeneration.
+4. Start a fresh session. Verify that the old skill no longer loads and unrelated skills remain available. Trace any remaining copies separately. Use a clean consumer for the [Codex CLI check](codex-cli.md).
