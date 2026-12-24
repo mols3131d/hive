@@ -20,6 +20,7 @@ use clap::{
 };
 
 pub(crate) use conversation::{ConversationImportArgs, ConversationListArgs};
+pub(crate) use issue::DependencyAction;
 #[cfg(target_os = "linux")]
 pub(crate) use project::ProjectAddIssueArgs;
 pub(crate) use project::{ProjectRead, ProjectWrite};
@@ -208,7 +209,7 @@ pub(crate) enum Command {
     #[command(skip)]
     IssueAccept(IssueAcceptArgs),
     #[command(skip)]
-    IssueDependency(IssueDependencyArgs, bool),
+    IssueDependency(IssueDependencyArgs, DependencyAction),
     #[command(skip)]
     IssueParent(IssueParentArgs),
     #[command(skip)]

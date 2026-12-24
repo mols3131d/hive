@@ -364,8 +364,8 @@ fn dispatch(invocation: Invocation) -> ExitCode {
         | Command::IssueSubmitEpic(_)
         | Command::IssueRequestChanges(_)
         | Command::IssueAccept(_)) => dolt::issue_transition::write(&invocation.common, &command),
-        Command::IssueDependency(args, add) => {
-            dolt::issue_dependency::write(&invocation.common, &args, add)
+        Command::IssueDependency(args, action) => {
+            dolt::issue_dependency::write(&invocation.common, &args, action)
         }
         Command::IssueParent(args) => dolt::issue_parent::write(&invocation.common, &args),
         Command::ConversationImport(args) => dolt::conversation_import(&invocation.common, &args),

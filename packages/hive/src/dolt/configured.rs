@@ -372,8 +372,8 @@ pub(crate) fn dispatch(
                 super::area::create::write_resolved(workspace, target, args)
                     .map_err(DoltFailure::without_context)
             }
-            Command::IssueDependency(args, add) => {
-                super::issue_dependency::write_resolved(workspace, target, args, *add)
+            Command::IssueDependency(args, action) => {
+                super::issue_dependency::write_resolved(workspace, target, args, *action)
                     .map_err(DoltFailure::without_context)
             }
             Command::IssueParent(args) => {

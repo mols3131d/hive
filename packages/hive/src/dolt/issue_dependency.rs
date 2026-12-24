@@ -1,21 +1,21 @@
 //! Guarded planning edits to the prerequisite graph.
 
-use crate::cli::{CommonOptions, IssueDependencyArgs};
+use crate::cli::{CommonOptions, DependencyAction, IssueDependencyArgs};
 
 use super::{DoltFailure, DoltSuccess};
 
 pub(crate) fn write(
     common: &CommonOptions,
     args: &IssueDependencyArgs,
-    add: bool,
+    action: DependencyAction,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     #[cfg(target_os = "linux")]
     {
-        linux::write(common, args, add).map_err(DoltFailure::without_context)
+        linux::write(common, args, action).map_err(DoltFailure::without_context)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (common, args, add);
+        let _ = (common, args, action);
         Err(DoltFailure::without_context(crate::error::HiveError::new(
             crate::error::ErrorCode::NotImplemented,
             "Issue dependency edits require a verified Linux workspace runtime.",

@@ -6,6 +6,12 @@ use super::{
 };
 use clap::{ArgMatches, Args, FromArgMatches};
 
+#[derive(Clone, Copy)]
+pub(crate) enum DependencyAction {
+    Add,
+    Remove,
+}
+
 pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
     cli.mut_subcommand("issue", |issue| {
         issue
@@ -90,8 +96,12 @@ pub(super) fn parse(
         Some("request-changes") => Command::IssueRequestChanges(parse_args(leaf)?),
         Some("accept") => Command::IssueAccept(parse_args(leaf)?),
         Some("set-parent") => Command::IssueParent(parse_args(leaf)?),
-        Some("add-dependency") => Command::IssueDependency(parse_args(leaf)?, true),
-        Some("remove-dependency") => Command::IssueDependency(parse_args(leaf)?, false),
+        Some("add-dependency") => {
+            Command::IssueDependency(parse_args(leaf)?, DependencyAction::Add)
+        }
+        Some("remove-dependency") => {
+            Command::IssueDependency(parse_args(leaf)?, DependencyAction::Remove)
+        }
         _ => parse_args::<Cli>(root)?.command,
     })
 }

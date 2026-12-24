@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace_config;
 
-use super::{CommonOptions, DoltSuccess, IssueDependencyArgs};
+use super::{CommonOptions, DependencyAction, DoltSuccess, IssueDependencyArgs};
 use crate::dolt::{
     DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
     issue_relation::{Endpoint, Grant, Issue, as_of, bind_revisions, stale},
@@ -151,9 +151,9 @@ struct Dependency<'a> {
 pub(super) fn write(
     common: &CommonOptions,
     args: &IssueDependencyArgs,
-    add: bool,
+    action: DependencyAction,
 ) -> Result<DoltSuccess, HiveError> {
-    write_with_target(args, add, || {
+    write_with_target(args, action, || {
         let workspace = workspace_config::read_explicit(
             common.workspace.as_deref().expect("validated workspace"),
         )?;
@@ -166,14 +166,14 @@ pub(in crate::dolt) fn write_resolved(
     workspace: &workspace_config::Candidate,
     target: crate::workspace_runtime::RuntimeTarget<'_>,
     args: &IssueDependencyArgs,
-    add: bool,
+    action: DependencyAction,
 ) -> Result<DoltSuccess, HiveError> {
-    write_with_target(args, add, || Ok((workspace, target)))
+    write_with_target(args, action, || Ok((workspace, target)))
 }
 
 fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
     args: &IssueDependencyArgs,
-    add: bool,
+    action: DependencyAction,
     select_target: impl FnOnce() -> Result<(W, crate::workspace_runtime::RuntimeTarget<'a>), HiveError>,
 ) -> Result<DoltSuccess, HiveError> {
     if args.issue == args.prerequisite {
@@ -199,10 +199,9 @@ fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
     let (workspace, target) = select_target()?;
     let workspace = workspace.borrow();
     let request = Request {
-        kind: if add {
-            Kind::DependencyAdd
-        } else {
-            Kind::DependencyRemove
+        kind: match action {
+            DependencyAction::Add => Kind::DependencyAdd,
+            DependencyAction::Remove => Kind::DependencyRemove,
         },
         workspace: workspace.workspace_id(),
         request: &args.request_id,
