@@ -423,7 +423,11 @@ The private `active-root.json` record contains integer `version: 3`, `workspace_
 | `frozen` | The source is blocked before the internal verified backup. Only explicit cancellation with proof that publication was impossible or that abort or cancellation won can reopen the unchanged source. |
 | `incoming` | The restored target stays inactive through approval and acceptance. Only the verified winning acceptance can activate that exact copy. |
 
+Before freezing a source or publishing a restored directory, check that the full version 3 registration can fit in 65,536 bytes through the remaining local phases, including recovery. Reuse the registration serializer and include the escaped journal string. Preserve the previous registration on failure. A restored directory must retain its identity through registration even when another directory contains identical revisions.
+
 Each transition compares the complete expected journal under the exclusive workspace lock. Hive syncs a private replacement file, renames it over the registration and syncs the directory. The access change and journal become visible together. The lock covers the stopped-store checks and frozen backup. Hive releases it before network requests, records possible publication or acceptance before sending, and rechecks local state under lock before applying a response. Uncertain outcomes keep writes blocked.
+
+For remote sync status, compare the local registration and the identities of the state directory and lock file again under the UUID lock after verifying the remote history. Discard inconsistent observations. Report the recorded snapshot only for a received or accepting transfer. Actual activation still requires verification of the copy on disk.
 
 Before enrollment, transfer or activation, Hive checks that retained history preserves issued Issue numbers and confirmed receipts. When receipts exist, a temporary read-only Dolt server on loopback inspects a private copy of the stopped store. Hive checks each supported operation’s evidence and original effects at the commit that introduced the receipt. Unknown operations, missing proof or an unconfirmed server shutdown block the move. Historical approval grants no current permissions.
 
