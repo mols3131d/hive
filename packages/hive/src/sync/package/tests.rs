@@ -194,16 +194,25 @@ fn generate(home: &Path, uid: &str) -> String {
 }
 
 pub(in crate::sync) fn isolated_keys() -> Option<[String; 3]> {
+    isolated_keys_with(|_, _| {})
+}
+
+pub(in crate::sync) fn isolated_keys_with(
+    prepare: impl FnOnce(&Path, &mut Command),
+) -> Option<[String; 3]> {
     // Isolate GNUPGHOME in a child, never mutate the test runner's environment.
     // Give it all three secret keys so decryptability alone proves nothing.
     let Ok(keys) = std::env::var("HIVE_TEST_PACKAGE_KEYS") else {
         let home = temporary();
         let keys =
             ["Synthetic A", "Synthetic B", "Synthetic C"].map(|uid| generate(home.path(), uid));
-        let result = Command::new(std::env::current_exe().unwrap())
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
             .env_clear()
             .env("GNUPGHOME", home.path())
-            .env("HIVE_TEST_PACKAGE_KEYS", keys.join(" "))
+            .env("HIVE_TEST_PACKAGE_KEYS", keys.join(" "));
+        prepare(home.path(), &mut child);
+        let result = child
             .args([
                 "--exact",
                 std::thread::current().name().unwrap(),

@@ -255,3 +255,78 @@ fn replay_checks_parents_signers_and_completed_generations() {
     assert_eq!(checkpoints, [(1, accepted.oid)]);
     assert_eq!(chain.tip(), "d".repeat(40));
 }
+
+#[test]
+fn checkpoint_keeps_the_offer_at_the_page_boundary_for_the_next_read() {
+    use crate::sync::{Journal, Phase, transfer};
+    use serde_json::json;
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+    let Some([source_key, receiver_key, _]) = package::isolated_keys_with(|home, child| {
+        let gh = home.join("gh");
+        fs::write(&gh, include_bytes!("../github/fake_gh.py")).unwrap();
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o700)).unwrap();
+        child.env("HOME", home).env("FAKE_GH_DIR", home).env(
+            "PATH",
+            std::env::join_paths([home, std::path::Path::new("/usr/bin")]).unwrap(),
+        );
+    }) else {
+        return;
+    };
+    let host = PathBuf::from(std::env::var_os("FAKE_GH_DIR").unwrap());
+    let pair = Pair {
+        source_key,
+        receiver_key,
+        ..pair()
+    };
+    let receiver = Journal {
+        pair: pair.clone(),
+        device: Device::Receiver,
+        root: None,
+        anchor: start().anchor,
+        phase: Phase::Waiting,
+    };
+    transfer::reserve(&pair.workspace_id, &receiver.encode().unwrap()).unwrap();
+
+    // Each abort consumes a generation. Only the first 63 generations
+    // are complete on page one, even though it contains 64 valid commits.
+    let mut chain = start();
+    let mut commits = json!({});
+    let mut last = offer();
+    last.attempt.generation = 64;
+    last.attempt.id = "01900000-0000-4000-8000-000000000064".to_owned();
+    for n in 1..=65 {
+        let decision = match n {
+            64 => Decision::Offer(last.clone()),
+            65 => Decision::Cancel(last.attempt.id.clone()),
+            _ => Decision::Abort(Attempt {
+                id: format!("01900000-0000-4000-8000-{n:012}"),
+                generation: n,
+                ..offer().attempt
+            }),
+        };
+        let oid = format!("{n:040x}");
+        let (parent, body) = chain
+            .signed_decision(&pair, Device::Source, decision.clone())
+            .unwrap();
+        commits[&oid] = json!([
+            parent,
+            "hive-control.json",
+            String::from_utf8(body).unwrap()
+        ]);
+        chain.apply(decision, oid).unwrap();
+    }
+    let state = json!({"tips":{"hive-control":chain.tip()}, "commits":commits,"assets":[]});
+    fs::write(host.join("state"), bytes(&state).unwrap()).unwrap();
+    assert!(receiver.chain().is_err());
+    let page = receiver.catch_up().unwrap();
+    assert_eq!(page["generation"], 63);
+    assert_eq!(page["phase"], "waiting");
+    assert_eq!(page["active"], false);
+    let reloaded = Journal::load(&pair.workspace_id).unwrap();
+    assert_eq!(reloaded.anchor.tip, format!("{:040x}", 63));
+    let current = reloaded.chain().unwrap();
+    assert!(matches!(current.outcome,Some(Outcome::Cancelled(p)) if p.offer == last));
+    assert_eq!(current.anchor.generation, 64);
+    assert_eq!(current.anchor.owner, Device::Source);
+}
