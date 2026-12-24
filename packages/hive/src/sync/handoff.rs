@@ -115,7 +115,7 @@ impl Journal {
             .pending
             .filter(|p| p.offer == offer)
             .ok_or_else(unverified)?;
-        sending.advance(Phase::Offered(published))?.status(false)
+        sending.advance(Phase::Offered(published))?.status(None)
     }
 
     pub(super) fn receive(
@@ -124,21 +124,16 @@ impl Journal {
         target: &Path,
         include: bool,
     ) -> Result<Value, HiveError> {
-        if !target.is_absolute() {
+        if !target.is_absolute()
+            || matches!(
+                self.phase,
+                Phase::Owned { .. } | Phase::Frozen(_) | Phase::Uploading(_)
+            )
+        {
             return Err(invalid(
                 "Receive only on the blocked peer, using a fresh absolute target.",
             ));
         }
-        let access = match self.phase {
-            Phase::Waiting => transfer::RequiredAccess::Waiting,
-            Phase::Publishing(_) | Phase::Offered(_) => transfer::RequiredAccess::Frozen,
-            Phase::Received(_) | Phase::Accepting(_) => transfer::RequiredAccess::Incoming,
-            _ => {
-                return Err(invalid(
-                    "Receive only on the blocked peer, using a fresh absolute target.",
-                ));
-            }
-        };
         restore::check_handoff_target(&self.pair.workspace_id, target)?;
         let chain = self.chain()?;
         let pending = chain.pending.ok_or_else(unverified)?;
@@ -185,7 +180,7 @@ impl Journal {
             include,
             transfer::Receive {
                 expected: self.encode()?,
-                access,
+                access: self.phase.required_access(),
                 journals: next.incoming()?,
             },
         )?;
@@ -197,7 +192,7 @@ impl Journal {
             return Err(unverified());
         }
         transfer::incoming(&restored, &next.encode()?)?;
-        next.status(false)
+        next.status(None)
     }
 
     pub(super) fn activate(&self, target: &Path, token: &str) -> Result<Value, HiveError> {
@@ -231,7 +226,7 @@ impl Journal {
             ..self.clone()
         };
         transfer::activate(target, &intent.encode()?, &next.encode()?)?;
-        next.status(false)
+        next.status(None)
     }
 
     pub(super) fn cancel(&self, id: &str) -> Result<Value, HiveError> {
@@ -280,7 +275,7 @@ impl Journal {
             next.anchor = chain.anchor;
         }
         transfer::reopen(self.root()?, &self.encode()?, &next.encode()?)?;
-        next.status(false)
+        next.status(None)
     }
 }
 

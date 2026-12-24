@@ -9,6 +9,10 @@ const RECEIVED: &str = r#"{"phase":"received","id":2}"#;
 const ACCEPTING: &str = r#"{"phase":"accepting","id":2}"#;
 const ACTIVATED: &str = r#"{"phase":"owned","nonce":2}"#;
 
+fn read(id: &str) -> Result<Option<String>, HiveError> {
+    Ok(super::read(id)?.map(|observation| observation.journal))
+}
+
 fn outgoing() -> OutgoingJournals {
     OutgoingJournals {
         frozen: FROZEN.into(),
@@ -178,6 +182,124 @@ fn reserve_and_recover() {
         assert!(advance(ID, WAITING, OWNED).is_err());
         assert_eq!(read(ID).unwrap().as_deref(), Some(RECEIVED));
     });
+}
+
+#[test]
+fn status_requires_the_same_registration_and_expected_access() {
+    isolated(
+        "status_requires_the_same_registration_and_expected_access",
+        false,
+        |_| {
+            reserve(ID, WAITING).unwrap();
+            let copy = sample_copy();
+            let replace = |access, journal| {
+                Locked::open(ID)
+                    .unwrap()
+                    .replace(ID, access, journal)
+                    .unwrap();
+            };
+            let observe = || super::read(ID).unwrap().unwrap();
+            for access in [
+                Access::Reserved,
+                Access::Frozen(copy.clone()),
+                Access::Incoming(copy.clone()),
+            ] {
+                replace(access, WAITING);
+                assert_eq!(
+                    observe_status(ID, &observe(), RequiredAccess::Waiting).unwrap(),
+                    None
+                );
+            }
+            replace(Access::Incoming(copy.clone()), RECEIVED);
+            let prior = observe();
+            // No on-disk copy exists. Status reports the stored preview only.
+            assert_eq!(
+                observe_status(ID, &prior, RequiredAccess::Incoming).unwrap(),
+                Some(copy.pins.clone())
+            );
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Frozen)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthorityUnverified
+            ));
+            let mut changed = copy.clone();
+            changed.inode -= 1;
+            replace(Access::Incoming(changed), RECEIVED);
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Incoming)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ConcurrentChange
+            ));
+            replace(Access::Active(copy.clone()), OWNED);
+            let prior = observe();
+            replace(Access::Frozen(copy.clone()), FROZEN);
+            replace(Access::Active(copy), ACTIVATED);
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Active)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ConcurrentChange
+            ));
+        },
+    );
+}
+
+#[test]
+fn status_distinguishes_contention_replacement_and_corruption() {
+    isolated(
+        "status_distinguishes_contention_replacement_and_corruption",
+        false,
+        |base| {
+            reserve(ID, WAITING).unwrap();
+            let observe = || super::read(ID).unwrap().unwrap();
+            let status = |prior: &Observation| observe_status(ID, prior, RequiredAccess::Waiting);
+            let prior = observe();
+            let locked = Locked::open(ID).unwrap();
+            let path = locked.state.path.clone();
+            write_new(&locked.state, STAGED, b"interrupted").unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::LockBusy
+            ));
+            drop(locked);
+            assert_eq!(status(&prior).unwrap(), None);
+            assert!(path.join(STAGED).exists());
+            let prior = observe();
+            assert!(!path.join(STAGED).exists());
+
+            // Keep the registration and lock inodes but replace the UUID directory.
+            let old = base.join("prior");
+            fs::rename(&path, &old).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+            for name in ["lock", NAME] {
+                fs::rename(old.join(name), path.join(name)).unwrap();
+            }
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+            let prior = observe();
+            fs::rename(path.join("lock"), old.join("lock")).unwrap();
+            fs::copy(old.join("lock"), path.join("lock")).unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+
+            let prior = observe();
+            let mut entry: Enrolled =
+                serde_json::from_slice(&fs::read(path.join(NAME)).unwrap()).unwrap();
+            entry.checksum.clear();
+            fs::write(path.join(NAME), entry.bytes().unwrap()).unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+        },
+    );
 }
 
 fn blocked(root: &Path) {

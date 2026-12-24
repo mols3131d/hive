@@ -57,6 +57,7 @@ impl Access {
 
 #[derive(Clone, Copy)]
 pub(crate) enum RequiredAccess {
+    Active,
     Waiting,
     Frozen,
     Incoming,
@@ -66,10 +67,12 @@ impl RequiredAccess {
     fn matches(self, access: &Access) -> bool {
         matches!(
             (self, access),
-            (
-                Self::Waiting,
-                Access::Reserved | Access::Frozen(_) | Access::Incoming(_)
-            ) | (Self::Frozen, Access::Frozen(_))
+            (Self::Active, Access::Active(_))
+                | (
+                    Self::Waiting,
+                    Access::Reserved | Access::Frozen(_) | Access::Incoming(_)
+                )
+                | (Self::Frozen, Access::Frozen(_))
                 | (Self::Incoming, Access::Incoming(_))
         )
     }
@@ -528,13 +531,45 @@ fn inspect(
     )
 }
 
-pub(crate) fn read(id: &str) -> Result<Option<String>, HiveError> {
+// The first observation retains only values. No file or lock is held while
+// the caller reads the control history.
+#[derive(PartialEq, Eq)]
+struct StateIdentity {
+    path: PathBuf,
+    directory: (u64, u64),
+    lock: (u64, u64),
+}
+
+impl Locked {
+    fn identity(&self) -> Result<StateIdentity, HiveError> {
+        let lock = self.held.metadata().map_err(io_error)?;
+        Ok(StateIdentity {
+            path: self.state.path.clone(),
+            directory: self.state.file_identity()?,
+            lock: (lock.dev(), lock.ino()),
+        })
+    }
+}
+
+pub(crate) struct Observation {
+    pub(crate) journal: String,
+    checksum: String,
+    state: StateIdentity,
+}
+
+pub(crate) fn read(id: &str) -> Result<Option<Observation>, HiveError> {
     if lookup_state(id, None)?.is_none() {
         return Ok(None);
     }
-    Ok(match Locked::open(id)?.record {
+    let locked = Locked::open(id)?;
+    let state = locked.identity()?;
+    Ok(match locked.record {
         Record::Legacy(_) => None,
-        Record::Paired(entry) => Some(entry.journal),
+        Record::Paired(entry) => Some(Observation {
+            journal: entry.journal,
+            checksum: entry.checksum,
+            state,
+        }),
     })
 }
 
@@ -762,8 +797,35 @@ pub(crate) fn incoming(target: &RestoredTarget, next: &str) -> Result<(), HiveEr
     })
 }
 
-/// Recover the received preview without granting authority or inspecting a
-/// potentially changed target. Both acceptance and activation revalidate it.
+/// Confirm the local half of remote status and return only registered pins.
+/// Do not inspect the restore or clean interrupted updates during this read.
+pub(crate) fn observe_status(
+    id: &str,
+    prior: &Observation,
+    required: RequiredAccess,
+) -> Result<Option<Pins>, HiveError> {
+    let locked = Locked::observe(id)?;
+    let Record::Paired(entry) = &locked.record else {
+        return Err(refused());
+    };
+    if locked.identity()? != prior.state {
+        return Err(refused());
+    }
+    if entry.journal != prior.journal || entry.checksum != prior.checksum {
+        return Err(HiveError::new(
+            ErrorCode::ConcurrentChange,
+            "The local transfer changed during the remote check. Check sync status again.",
+        ));
+    }
+    if !required.matches(&entry.access) {
+        return Err(refused());
+    }
+    match (required, &entry.access) {
+        (RequiredAccess::Incoming, Access::Incoming(copy)) => Ok(Some(copy.pins.clone())),
+        _ => Ok(None),
+    }
+}
+
 pub(crate) fn incoming_pins(id: &str, expected: &str) -> Result<Pins, HiveError> {
     match Locked::observe(id)?.expect(expected)? {
         Access::Incoming(copy) => Ok(copy.pins.clone()),

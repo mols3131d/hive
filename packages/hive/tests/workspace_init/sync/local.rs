@@ -271,14 +271,7 @@ fn oversized_restore_preserves_targets_and_an_old_receive_cannot_publish_accept(
     );
     let bytes = fs::read(&state).unwrap();
     let raw = format!("{}{}", path(&empty), "/".repeat(65536 - bytes.len()));
-    let mut record: Value = serde_json::from_slice(&bytes).unwrap();
-    let fields: std::collections::HashMap<String, &serde_json::value::RawValue> =
-        serde_json::from_slice(&bytes).unwrap();
-    let journal = text(&record["journal"]).replace(path(&empty), &raw);
-    let signed = serde_json::to_vec(&(&id, fields["access"], &journal)).unwrap();
-    record["checksum"] = format!("{:x}", Sha256::digest(signed)).into();
-    record["journal"] = journal.into();
-    let legacy = serde_json::to_vec(&record).unwrap();
+    let legacy = with_journal(&bytes, |journal| journal.replace(path(&empty), &raw));
     assert_eq!(legacy.len(), 65536);
     fs::write(&state, &legacy).unwrap();
     let prior = b.sync(&id, "status", &["--remote"], 0);
@@ -297,4 +290,111 @@ fn oversized_restore_preserves_targets_and_an_old_receive_cannot_publish_accept(
         true
     );
     b.blocked(&empty);
+}
+
+// Modify only the synthetic journal while retaining the v3 envelope and
+// original access serialization. Value would reorder the fields of a Copy.
+fn raw_field<'a>(object: &'a str, name: &str) -> &'a str {
+    let fields: std::collections::HashMap<String, &serde_json::value::RawValue> =
+        serde_json::from_str(object).unwrap();
+    fields[name].get()
+}
+
+fn with_journal(bytes: &[u8], change: impl FnOnce(&str) -> String) -> Vec<u8> {
+    let mut record: Value = serde_json::from_slice(bytes).unwrap();
+    let id = text(&record["workspace_id"]);
+    let access = raw_field(std::str::from_utf8(bytes).unwrap(), "access");
+    let journal = change(text(&record["journal"]));
+    let checksum_input = format!("[{},{},{}]", json!(id), access, json!(journal));
+    record["checksum"] = format!("{:x}", Sha256::digest(checksum_input.as_bytes())).into();
+    record["journal"] = journal.into();
+    serde_json::to_vec(&record).unwrap()
+}
+
+fn status_during(installation: &Installation, id: &str, change: impl FnOnce()) {
+    let result = while_paused(
+        installation,
+        &["status", "--workspace-id", id, "--remote"],
+        &installation.host,
+        change,
+    );
+    let response = response(result, 5);
+    assert_eq!(response["error"]["code"], "CONCURRENT_CHANGE");
+    assert!(response.get("data").is_none_or(Value::is_null));
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn remote_status_rechecks_all_phases_after_host_requests() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    pause_host(&a);
+    status_during(&a, &id, || {
+        a.offer(&id);
+    });
+    let current = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(current["phase"], "offered");
+    assert_eq!(current["active"], false);
+    a.blocked(&source);
+
+    // Replay the earlier blocked states of the exact same transaction.
+    let state = registration(&a, &id);
+    let offered = fs::read(&state).unwrap();
+    let earlier = |name| {
+        with_journal(&offered, |journal| {
+            let phase = raw_field(journal, "phase");
+            let offer = raw_field(raw_field(phase, "offered"), "offer");
+            let body = if name == "publishing" {
+                offer
+            } else {
+                raw_field(offer, "attempt")
+            };
+            journal.replace(phase, &format!(r#"{{"{name}":{body}}}"#))
+        })
+    };
+    fs::write(&state, earlier("frozen")).unwrap();
+    for next in [earlier("uploading"), earlier("publishing"), offered] {
+        status_during(&a, &id, || fs::write(&state, next).unwrap());
+    }
+
+    pause_host(&b);
+    let target = b.device.fixture.dir("restore");
+    let tx = text(&current["transfer_id"]);
+    status_during(&b, &id, || {
+        b.sync(
+            &id,
+            "receive",
+            &["--transfer-id", tx, "--target", path(&target)],
+            0,
+        );
+    });
+    let received = b.sync(&id, "status", &[], 0);
+    let activate = [
+        "--target",
+        path(&target),
+        "--approve",
+        text(&received["approval"]),
+    ];
+    status_during(&b, &id, || {
+        fs::write(host.0.join("stale"), "").unwrap();
+        b.sync(&id, "activate", &activate, 8);
+        fs::remove_file(host.0.join("stale")).unwrap();
+    });
+    assert_eq!(b.sync(&id, "status", &[], 0)["phase"], "accepting");
+    status_during(&b, &id, || {
+        assert_eq!(b.sync(&id, "activate", &activate, 0)["active"], true);
+    });
+    status_during(&a, &id, || {
+        assert_eq!(a.sync(&id, "catch-up", &[], 0)["phase"], "waiting");
+    });
+    let waiting = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(waiting["active"], false);
+    assert!(waiting.get("approval").is_none());
+    assert!(waiting.get("snapshot").is_none());
+    a.blocked(&source);
 }
