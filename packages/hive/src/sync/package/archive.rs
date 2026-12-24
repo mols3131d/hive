@@ -10,56 +10,15 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use serde::Deserialize;
 use tempfile::TempDir;
 
 use super::{MAX_ARCHIVE_BYTES, digest, invalid, io_error};
 use crate::config_file::ScopedDirectory;
 use crate::config_git::is_full_lowercase_oid;
-use crate::dolt::{
-    DOLT_VERSION, conversation_archive, is_commit_hash, is_uuid, is_uuid_v7,
-    supported_storage_schema,
-};
+use crate::dolt::{is_commit_hash, is_uuid_v7};
 use crate::error::HiveError;
-use crate::workspace_backup::{DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES};
+use crate::workspace_backup::{DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES, Manifest};
 use crate::workspace_init::fd_path;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    format_version: u32,
-    workspace_id: String,
-    storage_schema_version: u32,
-    dolt_version: String,
-    dolt_commit: String,
-    asset_git_commit: String,
-    policy_revision: String,
-    #[serde(rename = "created_at_unix_seconds")]
-    _created: u64,
-    consistency_state: String,
-    conversations_included: bool,
-    #[serde(default, deserialize_with = "crate::config_file::present")]
-    conversations: Option<Conversations>,
-    files: Vec<DigestEntry>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Conversations {
-    files: Vec<Snapshot>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Snapshot {
-    workspace_id: String,
-    bot_id: String,
-    bot_slug: String,
-    conversation_id: String,
-    path: String,
-    bytes: u64,
-    sha256: String,
-}
 
 struct Layout {
     directories: BTreeSet<String>,
@@ -69,27 +28,11 @@ struct Layout {
 
 impl Layout {
     fn parse(bytes: &[u8], bots: bool) -> Result<Self, HiveError> {
-        let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-        if !matches!(
-            (
-                manifest.format_version,
-                manifest.conversations_included,
-                &manifest.conversations
-            ),
-            (1, false, None) | (conversation_archive::FORMAT_VERSION, true, Some(_))
-        ) || !supported_storage_schema(manifest.storage_schema_version)
-            || manifest.dolt_version != DOLT_VERSION
-            || manifest.consistency_state != "verified_stopped_committed"
-            || !is_uuid(&manifest.workspace_id)
-            || !is_commit_hash(&manifest.dolt_commit)
-            || !is_full_lowercase_oid(&manifest.asset_git_commit)
-            || manifest.policy_revision.len() != 40
-            || !is_full_lowercase_oid(&manifest.policy_revision)
-            || manifest.files.len() > MAX_FILES
-            || (bots && !manifest.conversations_included)
-        {
+        let manifest = Manifest::parse(bytes).ok_or_else(invalid)?;
+        if bots && !manifest.conversations_included {
             return Err(invalid());
         }
+        let conversations = manifest.decode_conversations().map_err(|_| invalid())?;
         let mut layout = Self {
             directories: BTreeSet::from(["dolt".into(), "dolt/oldgen".into()]),
             files: BTreeMap::new(),
@@ -112,7 +55,7 @@ impl Layout {
         {
             return Err(invalid());
         }
-        if let Some(section) = manifest.conversations {
+        if let Some(section) = conversations {
             layout.directories.insert("conversations".into());
             if bots {
                 layout.directories.insert("conversations/bots".into());
@@ -133,7 +76,7 @@ impl Layout {
                 layout.directories.insert(directory);
                 layout.add(DigestEntry {
                     path: entry.path,
-                    bytes: entry.bytes,
+                    bytes: entry.bytes as u64,
                     sha256: entry.sha256,
                 })?;
             }

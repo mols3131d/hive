@@ -64,19 +64,15 @@ mod linux {
     use std::path::{Component, Path, PathBuf};
 
     use rustix::fs::{RenameFlags, renameat_with};
-    use serde::{Deserialize, Deserializer};
-    use serde_json::{Value, json, value::RawValue};
+    use serde_json::{Value, json};
 
     use crate::config_file::ScopedDirectory;
     use crate::config_git::{is_full_lowercase_oid, restore_asset_bundle};
-    use crate::dolt::{
-        DOLT_VERSION, conversation_archive, is_commit_hash, is_uuid,
-        offline_maintenance::verify_db, supported_storage_schema, validate_restored_records,
-    };
+    use crate::dolt::{DOLT_VERSION, offline_maintenance::verify_db, validate_restored_records};
     use crate::error::{ErrorCode, HiveError};
     use crate::local_path::json_path;
     use crate::workspace_backup::{
-        DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, digest_file, visit_payload,
+        DigestEntry, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, Manifest, digest_file, visit_payload,
     };
     use crate::workspace_config::{MARKER, bootstrap_descriptor, verify_bootstrap_layout};
     use crate::workspace_init::{
@@ -85,25 +81,6 @@ mod linux {
     };
     use crate::workspace_runtime::require_local_filesystem;
     use crate::workspace_state::find_state;
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Manifest {
-        format_version: u32,
-        workspace_id: String,
-        storage_schema_version: u32,
-        dolt_version: String,
-        dolt_commit: String,
-        asset_git_commit: String,
-        policy_revision: String,
-        #[serde(rename = "created_at_unix_seconds")]
-        _created_at_unix_seconds: u64,
-        consistency_state: String,
-        conversations_included: bool,
-        #[serde(default, deserialize_with = "present_raw")]
-        conversations: Option<Box<RawValue>>,
-        files: Vec<DigestEntry>,
-    }
 
     pub(super) enum Purpose {
         Restore,
@@ -130,13 +107,13 @@ mod linux {
             ));
         }
         let conversations = if include_conversations {
-            let section = manifest
-                .conversations
-                .as_ref()
-                .ok_or_else(|| unverified("This backup has no conversation archive section."))?;
             Some(
-                serde_json::from_str::<conversation_archive::Conversations>(section.get())
-                    .map_err(|_| unverified("The conversation archive section is invalid."))?,
+                manifest
+                    .decode_conversations()
+                    .map_err(|_| unverified("The conversation archive section is invalid."))?
+                    .ok_or_else(|| {
+                        unverified("This backup has no conversation archive section.")
+                    })?,
             )
         } else {
             None
@@ -476,13 +453,6 @@ mod linux {
             .map_err(io_error)
     }
 
-    // Recognize the format envelope without decoding unselected conversation entries.
-    fn present_raw<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<Box<RawValue>>, D::Error> {
-        Box::<RawValue>::deserialize(deserializer).map(Some)
-    }
-
     fn read_manifest(source: &ScopedDirectory) -> Result<Manifest, HiveError> {
         let rejected = || unverified("The backup manifest is invalid or unsupported.");
         let file = source
@@ -499,31 +469,7 @@ mod linux {
         if bytes.len() as u64 != meta.len() {
             return Err(rejected());
         }
-        let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| rejected())?;
-        if !matches!(
-            (
-                manifest.format_version,
-                manifest.conversations_included,
-                &manifest.conversations
-            ),
-            (1, false, None) | (conversation_archive::FORMAT_VERSION, true, Some(_))
-        ) || manifest
-            .conversations
-            .as_ref()
-            .is_some_and(|section| !section.get().starts_with('{'))
-            || !supported_storage_schema(manifest.storage_schema_version)
-            || manifest.dolt_version != DOLT_VERSION
-            || manifest.consistency_state != "verified_stopped_committed"
-            || !is_uuid(&manifest.workspace_id)
-            || !is_commit_hash(&manifest.dolt_commit)
-            || !is_full_lowercase_oid(&manifest.asset_git_commit)
-            || manifest.policy_revision.len() != 40
-            || !is_full_lowercase_oid(&manifest.policy_revision)
-            || manifest.files.len() > MAX_FILES
-        {
-            return Err(rejected());
-        }
-        Ok(manifest)
+        Manifest::parse(&bytes).ok_or_else(rejected)
     }
 
     fn copy_payload(

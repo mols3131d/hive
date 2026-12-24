@@ -1,10 +1,12 @@
+mod manifest;
+pub(crate) use manifest::Manifest;
+
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::config_file::ScopedDirectory;
 use crate::config_git::with_asset_bundle;
 use crate::dolt::{
-    DOLT_VERSION, conversation_archive, is_commit_hash, is_uuid, offline_maintenance::verify_db,
+    conversation_archive, is_commit_hash, is_uuid, offline_maintenance::verify_db,
     validate_backup_souls,
 };
 use crate::error::{ErrorCode, HiveError};
@@ -174,27 +176,12 @@ pub(crate) fn create(
             } else {
                 None
             };
-            let mut manifest = json!({
-                "format_version": if include_conversations { conversation_archive::FORMAT_VERSION } else { 1 },
-                "workspace_id": workspace.workspace_id(),
-                "storage_schema_version": workspace.storage_schema_version(),
-                "dolt_version": DOLT_VERSION,
-                "dolt_commit": revision,
-                "asset_git_commit": asset_revision,
-                "policy_revision": workspace.policy_revision(),
-                "created_at_unix_seconds": SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| {
-                    unverified("The system time cannot be represented in the backup manifest.")
-                })?.as_secs(),
-                "consistency_state": "verified_stopped_committed",
-                "conversations_included": include_conversations,
-                "files": files,
-            });
-            if let Some(conversations) = conversations {
-                manifest["conversations"] = serde_json::to_value(conversations).map_err(|_| {
-                    unverified("Could not encode the conversation archive section.")
-                })?;
-            }
-            let bytes = serde_json::to_vec_pretty(&manifest)
+            let manifest =
+                Manifest::capture(workspace, &revision, asset_revision, conversations, files)?;
+            // Preserve the sorted JSON keys used by the original backup format.
+            let encoded = serde_json::to_value(&manifest)
+                .map_err(|_| unverified("Could not encode the backup manifest."))?;
+            let bytes = serde_json::to_vec_pretty(&encoded)
                 .map_err(|_| unverified("Could not encode the backup manifest."))?;
             if bytes.len() > MAX_MANIFEST_BYTES {
                 return Err(unverified("The backup manifest exceeds its size limit."));
@@ -209,7 +196,7 @@ pub(crate) fn create(
             sync_tree(payload_dir.directory_file())?;
             if payload_dir.read_bounded(&[OsStr::new("manifest.json")], MAX_MANIFEST_BYTES)?
                 != Some(bytes)
-                || digest_payload(&payload_dir, include_conversations)? != files
+                || digest_payload(&payload_dir, include_conversations)? != manifest.files
                 || verify_source()? != revision
             {
                 return Err(HiveError::new(
@@ -249,7 +236,7 @@ pub(crate) fn create(
                     "The backup was published but destination durability could not be confirmed.",
                 )
             })?;
-            Ok(json!({"destination": destination_path, "manifest": manifest}))
+            Ok(json!({"destination": destination_path, "manifest": encoded}))
         },
     )
 }
