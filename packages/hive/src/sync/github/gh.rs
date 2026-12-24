@@ -33,6 +33,8 @@ fn request(endpoint: &str, header: &str, body: Option<&[u8]>, limit: usize) -> R
         .args(["api", endpoint, "--hostname", "github.com", "-H", header])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .env_remove("CLICOLOR_FORCE")
         .env_remove("GH_DEBUG")
         .env_remove("GH_FORCE_TTY")
         .stdin(Stdio::null())

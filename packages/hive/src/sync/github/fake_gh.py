@@ -14,6 +14,11 @@ fcntl.flock(lock, fcntl.LOCK_EX)
 args = sys.argv[1:]
 assert args[0] == "api" and args[args.index("--hostname") + 1] == "github.com"
 endpoint = args[1]
+if os.environ.get("FAKE_GH_CHECK_ENV"):
+    assert os.environ["GH_TOKEN"] == "synthetic-token"
+    assert not {"CLICOLOR_FORCE", "GH_FORCE_TTY", "GH_DEBUG"} & os.environ.keys()
+    for option in ("NO_COLOR", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"):
+        assert os.environ[option] == "1"
 repo = "example/transfer"
 release = f"repos/{repo}/releases/77"
 seed = "a" * 40
@@ -37,6 +42,15 @@ def save():
         sys.exit("private host diagnostic")
 
 
+if endpoint == "oversized":
+    sys.stdout.write("{}" + " " * (1024 * 1024 - 1))
+    sys.exit(0)
+if endpoint == "failed":
+    print("{}")
+    sys.exit("synthetic secret")
+if endpoint == "malformed":
+    print("synthetic secret")
+    sys.exit(0)
 if endpoint == "user":
     emit(dict(login="example"))
 if endpoint == "repos/" + repo:

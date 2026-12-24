@@ -29,6 +29,12 @@ fn github_protocol() {
         .env("PATH", dir.path())
         .env("FAKE_GH_DIR", dir.path())
         .env("TMPDIR", dir.path())
+        .env("CLICOLOR_FORCE", "1")
+        .env("GH_FORCE_TTY", "120")
+        .env("GH_DEBUG", "api")
+        .env("NO_COLOR", "0")
+        .env("GH_TOKEN", "synthetic-token")
+        .env("FAKE_GH_CHECK_ENV", "1")
         .output()
         .unwrap();
     assert!(
@@ -63,6 +69,13 @@ fn synthetic_host() {
     };
     let seed = "a".repeat(40);
     assert_eq!(host.preflight().unwrap(), seed);
+    for endpoint in ["oversized", "failed", "malformed"] {
+        let error = gh::get(endpoint).unwrap_err();
+        assert!(matches!(error.code, ErrorCode::AuthorityUnverified));
+        assert!(!error.to_string().contains("synthetic secret"));
+    }
+    assert_eq!(env::var("CLICOLOR_FORCE").unwrap(), "1");
+    assert_eq!(env::var("NO_COLOR").unwrap(), "0");
     for bad in [
         Github {
             repo_id: 102,
