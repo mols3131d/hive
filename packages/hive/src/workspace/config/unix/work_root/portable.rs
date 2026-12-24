@@ -8,15 +8,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::is_slug;
-use crate::dolt::is_uuid;
-
-use super::{
-    Candidate, ErrorCode, HiveError, ScopedDirectory, ensure_directory, invalid, io_error,
-    json_path, legacy_settings, parse_strict_yaml, publish_checked, publish_file, read_explicit,
-    reopen_work_root, require_version, untagged, validate_path,
+use super::storage::{
+    ensure_directory, legacy_settings, publish_checked, publish_file, reopen_work_root,
 };
-use crate::local_path::{namespace, xdg_base};
+use super::{io_error, validate_scope_ids};
+use crate::cli::is_slug;
+use crate::config_file::{ScopedDirectory, parse_strict_yaml, untagged};
+use crate::dolt::{is_uuid, is_uuid_v7};
+use crate::error::{ErrorCode, HiveError};
+use crate::local_path::{json_path, namespace, xdg_base};
+use crate::workspace::config::unix::{invalid, require_version};
+use crate::workspace::config::{Candidate, read_explicit, validate_path};
 
 const BINDINGS: &str = "scope-bindings.yml";
 const ATTACHMENTS: &str = "work-roots";
@@ -57,7 +59,7 @@ impl Portable {
                 "Portable work scope requires an exact workspace UUID.",
             ));
         }
-        super::validate_scope_ids(
+        validate_scope_ids(
             Some(&self.area_id),
             Some(&self.project_id),
             ErrorCode::InvalidConfig,
@@ -239,7 +241,7 @@ impl Store {
             }
             let mut projects = HashSet::new();
             if binding.projects.iter().any(|(alias, uuid)| {
-                !valid_alias(alias) || !super::is_uuid_v7(uuid) || !projects.insert(uuid)
+                !valid_alias(alias) || !is_uuid_v7(uuid) || !projects.insert(uuid)
             }) {
                 return Err(invalid(
                     "Project aliases must be lowercase kebab-case and map one-to-one to UUIDv7 IDs within each workspace.",
