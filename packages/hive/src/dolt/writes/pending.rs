@@ -78,6 +78,25 @@ fn present_id<'de, D: serde::Deserializer<'de>>(
     String::deserialize(deserializer).map(Some)
 }
 
+fn version(kind: Kind) -> u8 {
+    match kind {
+        Kind::Note => 1,
+        Kind::Create
+        | Kind::Update
+        | Kind::DependencyAdd
+        | Kind::DependencyRemove
+        | Kind::SetParent => 2,
+        Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_) => 3,
+        Kind::AreaCreate
+        | Kind::ProjectCreate
+        | Kind::ProjectAddIssue
+        | Kind::ProjectSetSlug
+        | Kind::BotRegister
+        | Kind::BotRetire
+        | Kind::Transition(_) => 4,
+    }
+}
+
 impl Pending {
     pub(super) fn from_staged_write(
         request: &WriteIdentity<'_>,
@@ -88,53 +107,38 @@ impl Pending {
         base: &str,
         receipt: &HistoricalReceipt,
     ) -> Self {
-        let (version, kind) = match request.kind {
-            Kind::Note => (1, None),
-            kind @ (Kind::Create
-            | Kind::Update
-            | Kind::DependencyAdd
-            | Kind::DependencyRemove
-            | Kind::SetParent) => (2, Some(kind)),
-            kind @ (Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_)) => {
-                (3, Some(kind))
-            }
-            kind @ (Kind::AreaCreate
-            | Kind::ProjectCreate
-            | Kind::ProjectAddIssue
-            | Kind::ProjectSetSlug
-            | Kind::BotRegister
-            | Kind::BotRetire) => (4, Some(kind)),
-            kind @ Kind::Transition(_) => (4, Some(kind)),
-        };
-        let area_scope = request.area_id.map(str::to_owned);
-        let (area_id, parent_id, issue_id, artifact_id, project_id, bot_id) = match request.kind {
-            Kind::AreaCreate => (Some(record_id), area_scope, None, None, None, None),
-            Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_) => {
-                (area_scope, None, None, Some(record_id), None, None)
-            }
-            Kind::ProjectCreate | Kind::ProjectAddIssue | Kind::ProjectSetSlug => {
-                (area_scope, None, None, None, Some(record_id), None)
-            }
-            Kind::BotRegister | Kind::BotRetire => (None, None, None, None, None, Some(record_id)),
-            _ => (area_scope, None, Some(record_id), None, None, None),
-        };
-        Self {
-            version,
-            kind,
+        let mut marker = Self {
+            version: version(request.kind),
+            kind: (!matches!(request.kind, Kind::Note)).then_some(request.kind),
             workspace_id: workspace_id.to_owned(),
             launch_nonce: launch_nonce.to_owned(),
             session_id,
             request_id: request.request_id.to_owned(),
             base_commit: base.to_owned(),
             fingerprint: request.fingerprint.to_owned(),
-            area_id,
-            parent_id,
-            issue_id,
-            artifact_id,
-            project_id,
-            bot_id,
+            area_id: request.area_id.map(str::to_owned),
+            parent_id: None,
+            issue_id: None,
+            artifact_id: None,
+            project_id: None,
+            bot_id: None,
             receipt_digest: receipt_digest(receipt),
+        };
+        match request.kind {
+            Kind::AreaCreate => marker.parent_id = marker.area_id.replace(record_id),
+            Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_) => {
+                marker.artifact_id = Some(record_id);
+            }
+            Kind::ProjectCreate | Kind::ProjectAddIssue | Kind::ProjectSetSlug => {
+                marker.project_id = Some(record_id);
+            }
+            Kind::BotRegister | Kind::BotRetire => {
+                marker.area_id = None;
+                marker.bot_id = Some(record_id);
+            }
+            _ => marker.issue_id = Some(record_id),
         }
+        marker
     }
 
     pub(crate) fn read(bytes: &[u8], workspace: &str, nonce: &str) -> Result<Self, HiveError> {
@@ -147,77 +151,46 @@ impl Pending {
     }
 
     pub(super) fn operation(&self) -> Result<Kind, HiveError> {
-        match (
-            self.version,
-            self.kind,
-            &self.area_id,
+        let kind = match self.kind {
+            None => Kind::Note,
+            Some(Kind::Note) => return Err(uncertain()), // v1 must omit kind.
+            Some(kind) => kind,
+        };
+        if self.version != version(kind) || self.record_id(kind).is_none() {
+            return Err(uncertain());
+        }
+
+        // Only Area creation may carry a parent. Every other operation
+        // carries exactly one non-Area record ID, checked above by kind.
+        let records = [
             &self.issue_id,
             &self.artifact_id,
-            &self.parent_id,
             &self.project_id,
             &self.bot_id,
-        ) {
-            (1, None, Some(_), Some(_), None, None, None, None) => Ok(Kind::Note),
-            (
-                2,
-                Some(
-                    kind @ (Kind::Create
-                    | Kind::Update
-                    | Kind::DependencyAdd
-                    | Kind::DependencyRemove
-                    | Kind::SetParent),
-                ),
-                Some(_),
-                Some(_),
-                None,
-                None,
-                None,
-                None,
-            ) => Ok(kind),
-            (
-                3,
-                Some(kind @ (Kind::ArtifactCreate | Kind::ArtifactUpdate)),
-                _,
-                None,
-                Some(_),
-                None,
-                None,
-                None,
-            ) => Ok(kind),
-            (3, Some(kind @ Kind::Linked(_)), Some(_), None, Some(_), None, None, None) => Ok(kind),
-            (4, Some(Kind::AreaCreate), Some(area), None, None, parent, None, None)
-                if parent.as_ref() != Some(area) =>
-            {
-                Ok(Kind::AreaCreate)
+        ]
+        .into_iter()
+        .flatten()
+        .count();
+        if matches!(kind, Kind::AreaCreate) {
+            if records != 0 || self.parent_id == self.area_id {
+                return Err(uncertain());
             }
-            (
-                4,
-                Some(kind @ (Kind::ProjectCreate | Kind::ProjectSetSlug)),
-                None,
-                None,
-                None,
-                None,
-                Some(_),
-                None,
-            ) => Ok(kind),
-            (4, Some(Kind::ProjectAddIssue), Some(_), None, None, None, Some(_), None) => {
-                Ok(Kind::ProjectAddIssue)
-            }
-            (
-                4,
-                Some(kind @ (Kind::BotRegister | Kind::BotRetire)),
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(_),
-            ) => Ok(kind),
-            (4, Some(kind @ Kind::Transition(_)), Some(_), Some(_), None, None, None, None) => {
-                Ok(kind)
-            }
-            _ => Err(uncertain()),
+            return Ok(kind);
         }
+        if records != 1 || self.parent_id.is_some() {
+            return Err(uncertain());
+        }
+        let valid_scope = match kind {
+            Kind::ArtifactCreate | Kind::ArtifactUpdate => true,
+            Kind::ProjectCreate | Kind::ProjectSetSlug | Kind::BotRegister | Kind::BotRetire => {
+                self.area_id.is_none()
+            }
+            _ => self.area_id.is_some(),
+        };
+        if !valid_scope {
+            return Err(uncertain());
+        }
+        Ok(kind)
     }
 
     pub(super) fn area_scope(&self, kind: Kind) -> Option<&str> {
@@ -293,6 +266,27 @@ mod tests {
         for (kind, name, version, scope, ids) in [
             (Kind::Note, "issue.note", 1, Some(area), &issue_ids),
             (Kind::Create, "issue.create", 2, Some(area), &issue_ids),
+            (
+                Kind::DependencyAdd,
+                "issue.add-dependency",
+                2,
+                Some(area),
+                &issue_ids,
+            ),
+            (
+                Kind::DependencyRemove,
+                "issue.remove-dependency",
+                2,
+                Some(area),
+                &issue_ids,
+            ),
+            (
+                Kind::SetParent,
+                "issue.set-parent",
+                2,
+                Some(area),
+                &issue_ids,
+            ),
             (Kind::Update, "issue.update", 2, Some(area), &issue_ids),
             (
                 Kind::ArtifactCreate,
@@ -414,6 +408,25 @@ mod tests {
             assert_eq!(operation.name(), name);
             assert_eq!(decoded.area_scope(operation), scope);
             assert_eq!(decoded.record_id(operation), Some(record));
+
+            // A stray identifier must not select a different recovery target.
+            for field in ["issue_id", "artifact_id", "project_id", "bot_id"] {
+                let mut changed = json!(marker);
+                if changed.get(field).is_some() {
+                    changed.as_object_mut().unwrap().remove(field);
+                } else {
+                    changed[field] = json!(record);
+                }
+                assert!(
+                    Pending::read(changed.to_string().as_bytes(), "workspace", "launch").is_err(),
+                    "{name} with changed {field}"
+                );
+            }
+            let mut wrong_version = json!(marker);
+            wrong_version["version"] = json!(version + 1);
+            assert!(
+                Pending::read(wrong_version.to_string().as_bytes(), "workspace", "launch").is_err()
+            );
         }
     }
 
