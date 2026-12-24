@@ -1,0 +1,166 @@
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use clap::{Arg, ArgAction, ArgMatches, Args, Subcommand, ValueEnum, builder::OsStringValueParser};
+
+use super::{CommonOptions, DoltTargetArgs, defer_project_check, matched_leaf};
+
+#[derive(Subcommand)]
+#[allow(
+    dead_code,
+    reason = "Configuration operations follow the CLI bootstrap"
+)]
+pub(crate) enum ConfigCommand {
+    /// Show configuration and its provenance.
+    Show(ConfigShowArgs),
+    /// Validate and save the first scope for a work root.
+    ///
+    /// Start the registered workspace first. Find existing IDs with area list
+    /// and project list. For an empty workspace, review area create and project
+    /// create separately with --preview. Setup never replaces a saved selection.
+    /// Verify it with config show --scope work-root --verify-runtime.
+    /// See docs/guides/getting-started.md#first-ready-issue.
+    Setup(ConfigSetupArgs),
+    /// Export the current verified work-root selection to a new file.
+    Export(ConfigExportArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct ConfigExportArgs {
+    #[arg(long, value_name = "PATH")]
+    pub(crate) destination: PathBuf,
+}
+
+#[derive(Args)]
+#[allow(
+    dead_code,
+    reason = "Configuration operations follow the CLI bootstrap"
+)]
+pub(crate) struct ConfigScopeArgs {
+    #[arg(long, value_enum, default_value = "resolved")]
+    pub(crate) scope: ConfigScope,
+}
+
+#[derive(Args)]
+pub(crate) struct ConfigShowArgs {
+    #[command(flatten)]
+    pub(crate) target: ConfigScopeArgs,
+    #[arg(long, allow_negative_numbers = true)]
+    pub(crate) area: Option<String>,
+    #[arg(long)]
+    pub(crate) resource: Option<PathBuf>,
+    /// Verify and show the current owned endpoint for work-root settings.
+    #[arg(long)]
+    pub(crate) verify_runtime: bool,
+    #[command(flatten)]
+    pub(crate) dolt_target: DoltTargetArgs,
+}
+
+#[derive(Args)]
+pub(crate) struct ConfigSetupArgs {
+    /// Select an exact Area UUIDv7 or root-relative slug path.
+    #[arg(long, value_name = "UUID-OR-SLUG-PATH")]
+    pub(crate) area: Option<String>,
+    /// Select an active workspace from the local scope bindings.
+    #[arg(long, conflicts_with_all = ["workspace", "from_file"])]
+    pub(crate) workspace_slug: Option<String>,
+    /// Apply a pathless selection using the local binding for its workspace UUID.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["workspace", "area", "project"])]
+    pub(crate) from_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub(crate) dolt_target: DoltTargetArgs,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum ConfigScope {
+    Workspace,
+    Resolved,
+    WorkRoot,
+}
+
+impl ConfigCommand {
+    pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
+        match self {
+            Self::Export(_) if common.workspace.is_some() || common.project.is_some() => {
+                Err("Config export uses the saved selection without overrides.")
+            }
+            Self::Setup(args)
+                if (args.workspace_slug.is_some() && common.workspace.is_some())
+                    || (args.from_file.is_some()
+                        && (common.workspace.is_some() || common.project.is_some())) =>
+            {
+                Err("Select one workspace or apply a portable selection without overrides.")
+            }
+            Self::Show(args) if matches!(args.target.scope, ConfigScope::WorkRoot) => {
+                if args.resource.is_some() {
+                    return Err("Work-root configuration does not accept --resource.");
+                }
+                if !args.verify_runtime && args.dolt_target.has_any() && !args.dolt_target.has_all()
+                {
+                    return Err(
+                        "Dolt verification requires --workspace-id, --database, and --port.",
+                    );
+                }
+                Ok(())
+            }
+            Self::Show(args) if common.work_root.is_some() || args.verify_runtime => {
+                Err("Use --work-root and --verify-runtime with config show --scope work-root.")
+            }
+            Self::Show(args) if args.dolt_target.has_any() => {
+                if !matches!(args.target.scope, ConfigScope::Resolved) {
+                    return Err("Dolt verification requires config show --scope resolved.");
+                }
+                if !args.dolt_target.has_all() {
+                    return Err(
+                        "Dolt verification requires --workspace-id, --database, and --port.",
+                    );
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+pub(super) fn retry_show(
+    cli: &clap::Command,
+    args: &[OsString],
+    error_matches: &mut Option<ArgMatches>,
+) -> Option<Result<ArgMatches, clap::Error>> {
+    // Relax Project parsing to recover output flags and preserve the original error.
+    let accept_numeric_project = |command: clap::Command| {
+        defer_project_check(command).mut_arg("project", |arg| arg.allow_negative_numbers(true))
+    };
+    let retry = accept_numeric_project(cli.clone().mut_subcommand("config", |config| {
+        config.mut_subcommand("show", accept_numeric_project)
+    }));
+    let is_config_show = |matches: &ArgMatches| {
+        matched_leaf(cli, matches).is_some_and(|(command, _)| command == "config show")
+    };
+    match retry.clone().try_get_matches_from(args) {
+        Ok(matches) => is_config_show(&matches).then_some(Ok(matches)),
+        Err(error) => {
+            // Recover metadata past duplicate, missing, or empty values.
+            // Clap still distinguishes flags from values.
+            let relaxed = |arg: Arg| {
+                arg.action(ArgAction::Append)
+                    .num_args(0..=1)
+                    .value_parser(OsStringValueParser::new())
+            };
+            *error_matches = retry
+                .mut_subcommand("config", |config| {
+                    config.mut_subcommand("show", |show| {
+                        show.mut_args(|arg| match arg.get_id().as_str() {
+                            "scope" | "area" | "resource" | "workspace_id" | "database"
+                            | "port" => relaxed(arg),
+                            _ => arg,
+                        })
+                    })
+                })
+                .try_get_matches_from(args)
+                .ok()
+                .filter(is_config_show);
+            error_matches.as_ref().map(|_| Err(error))
+        }
+    }
+}

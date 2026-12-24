@@ -1,12 +1,38 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Arg, ArgAction, Args};
+use clap::{Arg, ArgAction, Args, Subcommand};
 
 use super::{
     CommonArgs, CommonOptions, DoltTargetArgs, Invocation, ParseFailure, matched_leaf, recovery,
     requested_format, safe_parse_message,
 };
+
+#[derive(Subcommand)]
+pub(crate) enum ConversationCommand {
+    /// Show one preserved Queen conversation.
+    Show(ConversationSelectionArgs),
+    /// Export one preserved Queen conversation to a new Markdown file.
+    Export {
+        #[command(flatten)]
+        selection: ConversationSelectionArgs,
+        /// Explicit path to a new Markdown file.
+        #[arg(long, value_name = "PATH")]
+        destination: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct ConversationSelectionArgs {
+    /// Canonical lowercase UUIDv7 of the registered Queen.
+    #[arg(long, value_name = "UUID", allow_negative_numbers = true)]
+    pub(crate) bot: Option<OsString>,
+    /// Canonical lowercase UUIDv7 of the preserved conversation.
+    #[arg(long, value_name = "UUID", allow_negative_numbers = true)]
+    pub(crate) id: Option<OsString>,
+    #[command(flatten)]
+    pub(crate) target: DoltTargetArgs,
+}
 
 #[derive(Args)]
 pub(crate) struct ConversationListArgs {
@@ -42,6 +68,23 @@ pub(crate) struct ConversationImportArgs {
     pub(crate) session_ref: Option<String>,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
+}
+
+impl ConversationCommand {
+    pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
+        match self {
+            Self::Export {
+                destination: None, ..
+            } => Err("Conversation export requires --destination."),
+            Self::Export { .. } if common.project.is_some() => Err(
+                "Conversation export accepts only explicit workspace and conversation selection.",
+            ),
+            Self::Show(_) if common.project.is_some() => {
+                Err("Conversation show accepts only explicit workspace and conversation selection.")
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl ConversationImportArgs {
