@@ -355,9 +355,6 @@ fn dispatch(invocation: Invocation) -> ExitCode {
         Command::IssueNote(args) => dolt::issue_note::write(&invocation.common, &args),
         Command::IssueCreate(args) => dolt::issue_create::write(&invocation.common, &args),
         Command::IssueUpdate(args) => dolt::issue_update::write(&invocation.common, &args),
-        Command::IssueTransition(transition) => {
-            dolt::issue_transition::write(&invocation.common, &transition)
-        }
         Command::IssueDependency(args, action) => {
             dolt::issue_dependency::write(&invocation.common, &args, action)
         }
@@ -403,7 +400,7 @@ fn denied_format(invocation: &Invocation, mut format: cli::Format) -> cli::Forma
                 WorkspaceAction::Runtime(_) | WorkspaceAction::Doctor { target: None, .. }
             )
             | Command::Backup(cli::BackupCommand::Create { .. })
-    ) || dolt::configured::uses_registered_route(&invocation.command, &invocation.common)
+    ) || dolt::configured::uses_output_preferences(&invocation.command, &invocation.common)
     {
         // Only presentation preferences are consulted. Authorization failures
         // never resolve a workspace, open a database, or publish local state.

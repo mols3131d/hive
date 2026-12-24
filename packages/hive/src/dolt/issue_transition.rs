@@ -1,21 +1,22 @@
 //! Guarded Issue lifecycle transitions.
 
-use crate::cli::{CommonOptions, IssueTransitionCommand};
+use crate::cli::IssueTransitionCommand;
 
 use super::{DoltFailure, DoltSuccess};
 
-pub(crate) fn write(
-    common: &CommonOptions,
+pub(super) fn write_explicit(
+    workspace: &std::path::Path,
+    area: &str,
     command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     #[cfg(target_os = "linux")]
     {
-        linux::dispatch(linux::Selection::Explicit(common), command)
+        linux::dispatch(linux::Selection::Explicit { workspace, area }, command)
             .map_err(DoltFailure::without_context)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (common, command);
+        let _ = (workspace, area, command);
         unavailable()
     }
 }

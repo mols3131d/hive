@@ -1,7 +1,7 @@
 use crate::cli::ConversationCommand;
 use crate::cli::{
     AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, DoltArtifactCommand, Format,
-    IssueCommand, IssueListArgs, OperationCommand,
+    IssueCommand, IssueListArgs, IssueTransitionCommand, OperationCommand,
 };
 use crate::error::ErrorCode;
 #[cfg(not(target_os = "linux"))]
@@ -22,6 +22,18 @@ enum Selection<'a> {
     Records(&'a crate::cli::DoltTargetArgs, Option<&'a str>, ScopeNeeds),
     #[cfg(target_os = "linux")]
     ExplicitRead,
+    ExplicitTransition {
+        workspace: &'a std::path::Path,
+        area: &'a str,
+        command: &'a IssueTransitionCommand,
+    },
+}
+
+#[cfg(target_os = "linux")]
+impl Selection<'_> {
+    fn uses_output_preferences(&self) -> bool {
+        matches!(self, Self::Records(..) | Self::ExplicitRead)
+    }
 }
 
 fn issue_view(command: &Command) -> Option<(&IssueListArgs, IssueView)> {
@@ -36,6 +48,8 @@ fn issue_view(command: &Command) -> Option<(&IssueListArgs, IssueView)> {
 fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Selection<'a>> {
     use DoltArtifactCommand::{Create, List, Show, Update};
 
+    let explicit_target =
+        |args: &crate::cli::DoltTargetArgs| args.has_all() && common.work_root.is_none();
     let read = common.workspace.is_none();
     let write = !read;
     let record_inputs = records::inputs(command, common);
@@ -166,22 +180,32 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
         Command::IssueParent(args) => (&args.target, None, ScopeNeeds::default(), write),
         Command::IssueTransition(transition) => {
             let args = transition.args();
-            (
+            if let (Some(workspace), Some(area)) =
+                (common.workspace.as_deref(), args.area.as_deref())
+                && explicit_target(&args.target)
+                && !crate::local_path::development()
+            {
+                return Some(Selection::ExplicitTransition {
+                    workspace,
+                    area,
+                    command: transition,
+                });
+            }
+            return Some(Selection::Records(
                 &args.target,
                 args.area.as_deref(),
                 ScopeNeeds {
                     area: Some("--area"),
                     project: None,
                 },
-                write && args.area.is_some(),
-            )
+            ));
         }
         _ => {
             let (target, area, needs) = record_inputs?;
             (target, area, needs, read)
         }
     };
-    if explicit && args.has_all() && common.work_root.is_none() {
+    if explicit && explicit_target(args) {
         if !crate::local_path::development() {
             return None;
         }
@@ -194,8 +218,8 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn uses_registered_route(command: &Command, common: &CommonOptions) -> bool {
-    selection(command, common).is_some()
+pub(crate) fn uses_output_preferences(command: &Command, common: &CommonOptions) -> bool {
+    selection(command, common).is_some_and(|route| route.uses_output_preferences())
 }
 
 /// Fully specified existing invocations retain their previous connection
@@ -209,6 +233,31 @@ pub(crate) fn dispatch(
     #[cfg(target_os = "linux")]
     use DoltArtifactCommand::{Create, List, Show, Update};
 
+    #[cfg(target_os = "linux")]
+    if selection.uses_output_preferences() {
+        use crate::diagnostics::{self, Stage};
+        diagnostics::stage(Stage::Configuration);
+        if let Err(error) = record_output_preferences(common, format) {
+            return Some(Err(DoltFailure::without_context(error)));
+        }
+        diagnostics::stage(Stage::Validation);
+    }
+    let (args, area, needs) = match selection {
+        Selection::ExplicitTransition {
+            workspace,
+            area,
+            command,
+        } => {
+            return Some(super::issue_transition::write_explicit(
+                workspace, area, command,
+            ));
+        }
+        // The explicit reader verifies the development launch by UUID.
+        // Keep output preferences, but never resolve a saved workspace.
+        #[cfg(target_os = "linux")]
+        Selection::ExplicitRead => return None,
+        Selection::Records(args, area, needs) => (args, area, needs),
+    };
     #[cfg(not(target_os = "linux"))]
     {
         if let Command::Bot(BotCommand::Show {
@@ -220,28 +269,12 @@ pub(crate) fn dispatch(
         {
             return Some(Err(error));
         }
-        let Selection::Records(args, area, needs) = selection;
         let _ = (args, area, needs.area, needs.project, format);
         Some(Err(DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,
             "Work-root configuration requires Linux.",
         ))))
     }
-    #[cfg(target_os = "linux")]
-    let (args, area, needs) = {
-        use crate::diagnostics::{self, Stage};
-        diagnostics::stage(Stage::Configuration);
-        if let Err(error) = record_output_preferences(common, format) {
-            return Some(Err(DoltFailure::without_context(error)));
-        }
-        diagnostics::stage(Stage::Validation);
-        match selection {
-            // The explicit reader verifies the development launch by UUID.
-            // Keep output preferences, but never resolve a saved workspace.
-            Selection::ExplicitRead => return None,
-            Selection::Records(args, area, needs) => (args, area, needs),
-        }
-    };
     #[cfg(target_os = "linux")]
     Some((|| {
         use crate::diagnostics::{self, Stage};

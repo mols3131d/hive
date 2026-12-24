@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::cli::{
-    AgentRole, CommonOptions, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs, IssueSubmitArgs,
+    AgentRole, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs, IssueSubmitArgs,
     IssueSubmitEpicArgs, IssueTransitionArgs, IssueTransitionCommand,
 };
 use crate::error::{ErrorCode, HiveError};
@@ -675,7 +675,10 @@ struct Transition<'a> {
 }
 
 pub(super) enum Selection<'a> {
-    Explicit(&'a CommonOptions),
+    Explicit {
+        workspace: &'a Path,
+        area: &'a str,
+    },
     Resolved {
         workspace: &'a Candidate,
         target: RuntimeTarget<'a>,
@@ -893,12 +896,9 @@ fn execute(
 ) -> Result<DoltSuccess, HiveError> {
     let explicit_workspace;
     let (workspace, target, area, area_source) = match selection {
-        Selection::Explicit(common) => {
+        Selection::Explicit { workspace, area } => {
             let target = DoltTarget::parse(&args.target)?;
-            explicit_workspace = crate::workspace_config::read_explicit(
-                common.workspace.as_deref().expect("validated workspace"),
-            )?;
-            let area = args.area.as_deref().expect("explicit Area");
+            explicit_workspace = crate::workspace_config::read_explicit(workspace)?;
             (&explicit_workspace, target.into(), area, None)
         }
         Selection::Resolved {
