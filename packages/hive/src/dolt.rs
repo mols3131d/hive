@@ -1,34 +1,34 @@
-pub(crate) mod area;
-pub(crate) mod artifact;
-pub(crate) mod bot;
-pub(crate) mod configured;
+mod area;
+mod artifact;
+mod bot;
 #[cfg(any(test, target_os = "linux"))]
 mod context;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod context_evidence;
-pub(crate) mod context_resolve;
+mod context_resolve;
 #[cfg(unix)]
 mod conversation;
 #[cfg(target_os = "linux")]
 pub(crate) use conversation::archive as conversation_archive;
-pub(crate) mod directive;
+mod directive;
 #[cfg(any(test, target_os = "linux"))]
 mod directive_receipt;
+mod dispatch;
 #[cfg(target_os = "linux")]
 pub(crate) mod draft;
 mod graph;
 pub(crate) mod issue;
-pub(crate) mod label;
+mod label;
 #[cfg(target_os = "linux")]
 pub(crate) mod offline_maintenance;
-pub(crate) mod operation;
+mod operation;
 mod project;
 #[cfg(target_os = "linux")]
 pub(crate) mod readiness;
 #[cfg(any(test, target_os = "linux"))]
 mod receipt_history;
 mod records;
-pub(crate) mod resource;
+mod resource;
 mod schema;
 #[cfg(unix)]
 mod scope;
@@ -39,7 +39,6 @@ pub(crate) mod writes;
 
 use std::ffi::OsStr;
 use std::num::NonZeroU16;
-use std::path::Path;
 use std::time::Duration;
 
 use mysql::prelude::{FromRow, Queryable};
@@ -47,15 +46,13 @@ use mysql::{Conn, OptsBuilder, Params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::{
-    CommonOptions, ConversationImportArgs, ConversationListArgs, ConversationSelectionArgs,
-    DoltTargetArgs, IssueShowArgs, ValidateArgs,
-};
+use crate::cli::{DoltTargetArgs, IssueShowArgs, ValidateArgs};
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError};
 
-pub(crate) use project::read as project_read;
-pub(crate) use project::write as project_write;
+pub(crate) use dispatch::dispatch;
+#[cfg(target_os = "linux")]
+pub(crate) use dispatch::{issue_revision, uses_output_preferences};
 #[cfg(target_os = "linux")]
 pub(crate) use project::{
     ProjectSelection, read_project_selection, resolve_project_slug, valid_project_slug,
@@ -150,100 +147,7 @@ impl DoltFailure {
     }
 }
 
-pub(crate) fn conversation_import(
-    common: &CommonOptions,
-    args: &ConversationImportArgs,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    #[cfg(target_os = "linux")]
-    {
-        conversation::import(common, args, bot_id).map_err(DoltFailure::without_context)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (common, bot_id, &args.title, &args.session_ref);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            "Conversation import is unavailable on this platform.",
-        )))
-    }
-}
-
-pub(crate) fn conversation_read(
-    common: &CommonOptions,
-    args: &ConversationSelectionArgs,
-    destination: Option<&Path>,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    let conversation_id = conversation_selector(args.id.as_deref(), "--id")?;
-    #[cfg(unix)]
-    {
-        conversation::read(common, args, bot_id, conversation_id, destination)
-            .map_err(DoltFailure::without_context)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (common, bot_id, conversation_id);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            if destination.is_some() {
-                "Conversation export is unavailable on this platform."
-            } else {
-                "Conversation inspection is unavailable on this platform."
-            },
-        )))
-    }
-}
-
-pub(crate) fn conversation_list(
-    common: &CommonOptions,
-    args: &ConversationListArgs,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    let limit = conversation_limit(args)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        conversation::list(common, args, bot_id, limit)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (common, bot_id, limit, &args.cursor);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            "Conversation listing is unavailable on this platform.",
-        )))
-    }
-}
-
-fn conversation_limit(args: &ConversationListArgs) -> Result<usize, Box<DoltFailure>> {
-    args.limit
-        .parse::<usize>()
-        .ok()
-        .filter(|limit| (1..=100).contains(limit))
-        .ok_or_else(|| {
-            DoltFailure::without_context(HiveError::new(
-                ErrorCode::InvalidArgument,
-                "Use a page size between 1 and 100.",
-            ))
-        })
-}
-
-fn conversation_selector<'a>(
-    value: Option<&'a OsStr>,
-    flag: &str,
-) -> Result<&'a str, Box<DoltFailure>> {
-    value
-        .and_then(OsStr::to_str)
-        .filter(|id| is_uuid_v7(id))
-        .ok_or_else(|| {
-            DoltFailure::without_context(HiveError::new(
-                ErrorCode::InvalidArgument,
-                format!("Supply {flag} as a canonical lowercase UUIDv7."),
-            ))
-        })
-}
-
-pub(crate) fn validate(args: &ValidateArgs) -> Result<DoltSuccess, Box<DoltFailure>> {
+fn validate(args: &ValidateArgs) -> Result<DoltSuccess, Box<DoltFailure>> {
     validate_selected(ReadSource::Explicit(&args.target))
 }
 
