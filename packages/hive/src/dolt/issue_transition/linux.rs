@@ -805,7 +805,16 @@ fn review(
 }
 
 fn read_body(path: &Path, limit: usize) -> Result<String, HiveError> {
-    let bytes = read_evidence_bytes(path, limit)?;
+    let bytes = read_evidence_bytes(path, limit).map_err(|error| {
+        let message = match error.code {
+            ErrorCode::ContextLimit => "The Issue body file exceeds its byte limit.",
+            ErrorCode::InvalidArgument => {
+                "Select a regular Issue body file without symlinks or parent traversal."
+            }
+            _ => "Could not read the Issue body file supplied with --file.",
+        };
+        HiveError::new(error.code, message)
+    })?;
     let body = String::from_utf8(bytes).map_err(|_| invalid("The body file must be UTF-8."))?;
     if !valid_result(&body) {
         return Err(invalid(
@@ -1896,4 +1905,26 @@ fn verify_rows(
         result["cancelled_child_ids"] = json!(review.cancelled_child_ids);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_file_errors_identify_the_input_and_keep_exit_codes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.md");
+        let missing = read_body(&path, 4).unwrap_err();
+        assert!(matches!(missing.code, ErrorCode::AuthorityUnverified));
+        assert!(missing.to_string().contains("body file"));
+        assert!(!missing.to_string().contains("evidence"));
+
+        std::fs::write(&path, "text").unwrap();
+        assert_eq!(read_body(&path, 4).unwrap(), "text");
+        let oversized = read_body(&path, 3).unwrap_err();
+        assert!(matches!(oversized.code, ErrorCode::ContextLimit));
+        assert!(oversized.to_string().contains("body file"));
+        assert!(oversized.to_string().contains("byte limit"));
+    }
 }
