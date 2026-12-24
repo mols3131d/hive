@@ -12,8 +12,7 @@ export type Report = {
 
 export function lock(path: string) {
   const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  // flock shares this open description. The kernel releases the lock on
-  // exit, including an abrupt supervisor death. Never signal a stored PID.
+  // flock shares this open description until its last holder exits.
   const result = spawnSync("flock", ["--nonblock", "3"], {
     stdio: ["ignore", "ignore", "inherit", fd],
   });
@@ -22,6 +21,7 @@ export function lock(path: string) {
     throw result.error ?? new Error("Could not acquire the development lock.");
   }
   return {
+    fd,
     acquired: result.status === 0,
     // Keep Unix socket names short even under deeply nested XDG paths.
     socket: `/proc/self/fd/${fd}/control.sock`,
@@ -36,7 +36,20 @@ export async function request(path: string, action: "status" | "stop") {
   );
   client.write(action);
   let reply = "";
-  for await (const data of client) reply += data;
+  try {
+    for await (const data of client) reply += data;
+  } catch (error) {
+    if (
+      !["ECONNRESET", "ECONNREFUSED", "ENOENT", "EPIPE"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      throw error;
+  }
+  if (!reply)
+    throw new Error(
+      "Supervisor unavailable. A workspace operation may still be finishing. Retry mise run dev:status.",
+    );
   const result: Report = JSON.parse(reply);
   if (result.error) throw new Error(result.error);
   return result;
@@ -52,15 +65,11 @@ export async function supervise(path: string, cancel: AbortController) {
     status: async (): Promise<Report> => ({
       summary: "Hive development startup in progress.",
     }),
-    finish(error?: unknown) {
+    finish(error?: unknown, summary = "Development services stopped.") {
       server.close();
       for (const socket of waiting) {
         socket.end(
-          JSON.stringify(
-            error
-              ? { error: String(error) }
-              : { summary: "Development services stopped." },
-          ),
+          JSON.stringify(error ? { error: String(error) } : { summary }),
         );
       }
     },
