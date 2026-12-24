@@ -5,9 +5,9 @@ use super::{
     Cli, Command, IssueAcceptArgs, IssueClaimArgs, IssueCreateArgs, IssueDependencyArgs,
     IssueNoteArgs, IssueParentArgs, IssueReconcileArgs, IssueReleaseArgs, IssueReviewArgs,
     IssueSubmitArgs, IssueSubmitEpicArgs, IssueTransitionArgs, IssueUpdateArgs, add_leaf_options,
-    safe_parse_message,
+    decode_args,
 };
-use clap::{ArgMatches, Args, FromArgMatches};
+use clap::{ArgMatches, Args};
 
 pub(super) const LIST_ACTIONS: &[&str] = &["list", "ready", "blocked"];
 
@@ -77,10 +77,6 @@ pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
     })
 }
 
-fn parse_args<T: FromArgMatches>(matches: &ArgMatches) -> Result<T, &'static str> {
-    T::from_arg_matches(matches).map_err(|error| safe_parse_message(error.kind()))
-}
-
 pub(super) fn parse(
     root: &ArgMatches,
     issue: &ArgMatches,
@@ -89,26 +85,26 @@ pub(super) fn parse(
     use Command::IssueTransition;
     use IssueTransitionCommand as Transition;
     Ok(match issue.subcommand_name() {
-        Some("note") => Command::IssueNote(parse_args(leaf)?),
-        Some("create") => Command::IssueCreate(parse_args(leaf)?),
-        Some("update") => Command::IssueUpdate(parse_args(leaf)?),
-        Some("select") => IssueTransition(Transition::Select(parse_args(leaf)?)),
-        Some("claim") => IssueTransition(Transition::Claim(parse_args(leaf)?)),
-        Some("cancel") => IssueTransition(Transition::Cancel(parse_args(leaf)?)),
-        Some("reopen") => IssueTransition(Transition::Reopen(parse_args(leaf)?)),
-        Some("release") => IssueTransition(Transition::Release(parse_args(leaf)?)),
-        Some("recover") => IssueTransition(Transition::Recover(parse_args(leaf)?)),
-        Some("submit") => IssueTransition(Transition::Submit(parse_args(leaf)?)),
-        Some("submit-epic") => IssueTransition(Transition::SubmitEpic(parse_args(leaf)?)),
-        Some("request-changes") => IssueTransition(Transition::RequestChanges(parse_args(leaf)?)),
-        Some("accept") => IssueTransition(Transition::Accept(parse_args(leaf)?)),
-        Some("set-parent") => Command::IssueParent(parse_args(leaf)?),
+        Some("note") => Command::IssueNote(decode_args(leaf)?),
+        Some("create") => Command::IssueCreate(decode_args(leaf)?),
+        Some("update") => Command::IssueUpdate(decode_args(leaf)?),
+        Some("select") => IssueTransition(Transition::Select(decode_args(leaf)?)),
+        Some("claim") => IssueTransition(Transition::Claim(decode_args(leaf)?)),
+        Some("cancel") => IssueTransition(Transition::Cancel(decode_args(leaf)?)),
+        Some("reopen") => IssueTransition(Transition::Reopen(decode_args(leaf)?)),
+        Some("release") => IssueTransition(Transition::Release(decode_args(leaf)?)),
+        Some("recover") => IssueTransition(Transition::Recover(decode_args(leaf)?)),
+        Some("submit") => IssueTransition(Transition::Submit(decode_args(leaf)?)),
+        Some("submit-epic") => IssueTransition(Transition::SubmitEpic(decode_args(leaf)?)),
+        Some("request-changes") => IssueTransition(Transition::RequestChanges(decode_args(leaf)?)),
+        Some("accept") => IssueTransition(Transition::Accept(decode_args(leaf)?)),
+        Some("set-parent") => Command::IssueParent(decode_args(leaf)?),
         Some("add-dependency") => {
-            Command::IssueDependency(parse_args(leaf)?, DependencyAction::Add)
+            Command::IssueDependency(decode_args(leaf)?, DependencyAction::Add)
         }
         Some("remove-dependency") => {
-            Command::IssueDependency(parse_args(leaf)?, DependencyAction::Remove)
+            Command::IssueDependency(decode_args(leaf)?, DependencyAction::Remove)
         }
-        _ => parse_args::<Cli>(root)?.command,
+        _ => decode_args::<Cli>(root)?.command,
     })
 }

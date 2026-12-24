@@ -1396,6 +1396,17 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
             ErrorKind::MissingRequiredArgument,
         ));
     }
+    parse_invocation(&matches, leaf, command_name, format)
+}
+
+// Only strict matches reach this point. Recovery probes select the diagnostic
+// envelope and must return their original parse error before building a command.
+fn parse_invocation(
+    matches: &ArgMatches,
+    leaf: &ArgMatches,
+    command_name: String,
+    format: Format,
+) -> Result<Invocation, ParseFailure> {
     let parsed = || -> Result<_, &'static str> {
         if let Some(("context", context)) = matches.subcommand()
             && context.subcommand().is_some()
@@ -1405,57 +1416,15 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
         {
             return Err("Supply common options before context or after resolve.");
         }
-        let root = CommonArgs::from_arg_matches(&matches)
-            .map_err(|error| safe_parse_message(error.kind()))?;
-        let leaf_options =
-            CommonArgs::from_arg_matches(leaf).map_err(|error| safe_parse_message(error.kind()))?;
-        let common = root.resolve(leaf_options)?;
-        let mut command = match matches.subcommand() {
-            Some(("bot", bot)) if bot.subcommand_name() == Some("register") => {
-                Command::Bot(BotCommand::Register(
-                    BotRegisterArgs::from_arg_matches(leaf)
-                        .map_err(|error| safe_parse_message(error.kind()))?,
-                ))
-            }
-            Some(("bot", bot)) if bot.subcommand_name() == Some("retire") => {
-                Command::Bot(BotCommand::Retire(
-                    BotRetireArgs::from_arg_matches(leaf)
-                        .map_err(|error| safe_parse_message(error.kind()))?,
-                ))
-            }
-            Some(("issue", issue)) => issue::parse(&matches, issue, leaf)?,
-            Some(("resource", resource)) => Command::Resource(
-                ResourceCommand::from_arg_matches(resource)
-                    .map_err(|error| safe_parse_message(error.kind()))?,
-            ),
-            Some(("workspace", workspace)) => Command::Workspace(
-                WorkspaceAction::from_arg_matches(workspace)
-                    .map_err(|error| safe_parse_message(error.kind()))?,
-            ),
-            Some(("backup", backup)) => Command::Backup(
-                BackupCommand::from_arg_matches(backup)
-                    .map_err(|error| safe_parse_message(error.kind()))?,
-            ),
-            Some(("operation", operation)) => Command::Operation(
-                OperationCommand::from_arg_matches(operation)
-                    .map_err(|error| safe_parse_message(error.kind()))?,
-            ),
-            Some(("label", label)) => Command::Label(
-                LabelCommand::from_arg_matches(label)
-                    .map_err(|error| safe_parse_message(error.kind()))?,
-            ),
-            _ => {
-                Cli::from_arg_matches(&matches)
-                    .map_err(|error| safe_parse_message(error.kind()))?
-                    .command
-            }
-        };
-        let role = role::resolve(&matches)?;
+        let common = decode_args::<CommonArgs>(matches)?.resolve(decode_args(leaf)?)?;
+        let mut command = parse_command(matches, leaf)?;
+        command.validate_before_role(&common)?;
+        let role = role::resolve(matches)?;
         command.assign_role(role);
         if let Command::IssueTransition(transition) = &command
             && transition.args().review.evidence_file.is_none()
             && transition.args().review.routine_role().is_none()
-            && review::inline_command(&matches).is_none()
+            && review::inline_command(matches).is_none()
         {
             return Err("This Issue transition requires --evidence-file.");
         }
@@ -1475,6 +1444,51 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
             message: message.to_owned(),
         }),
     }
+}
+
+fn decode_args<T: FromArgMatches>(matches: &ArgMatches) -> Result<T, &'static str> {
+    T::from_arg_matches(matches).map_err(|error| safe_parse_message(error.kind()))
+}
+
+fn parse_command(root: &ArgMatches, leaf: &ArgMatches) -> Result<Command, &'static str> {
+    Ok(match root.subcommand() {
+        Some(("project", project))
+            if project
+                .subcommand_name()
+                .is_some_and(ProjectWrite::has_subcommand) =>
+        {
+            Command::ProjectWrite(decode_args(project)?)
+        }
+        Some(("project", project)) => Command::ProjectRead(decode_args(project)?),
+        Some(("conversation", conversation)) if conversation.subcommand_name() == Some("list") => {
+            Command::ConversationList(decode_args(leaf)?)
+        }
+        Some(("conversation", conversation))
+            if conversation.subcommand_name() == Some("import") =>
+        {
+            Command::ConversationImport(decode_args(leaf)?)
+        }
+        Some(("artifact", artifact)) => Command::DoltArtifact(match artifact.subcommand_name() {
+            Some("list") => DoltArtifactCommand::List(decode_args(leaf)?),
+            Some("show") => DoltArtifactCommand::Show(decode_args(leaf)?),
+            Some("create") => DoltArtifactCommand::Create(decode_args(leaf)?),
+            Some("update") => DoltArtifactCommand::Update(decode_args(leaf)?),
+            _ => return Err(safe_parse_message(ErrorKind::InvalidSubcommand)),
+        }),
+        Some(("bot", bot)) if bot.subcommand_name() == Some("register") => {
+            Command::Bot(BotCommand::Register(decode_args(leaf)?))
+        }
+        Some(("bot", bot)) if bot.subcommand_name() == Some("retire") => {
+            Command::Bot(BotCommand::Retire(decode_args(leaf)?))
+        }
+        Some(("issue", issue)) => issue::parse(root, issue, leaf)?,
+        Some(("resource", resource)) => Command::Resource(decode_args(resource)?),
+        Some(("workspace", workspace)) => Command::Workspace(decode_args(workspace)?),
+        Some(("backup", backup)) => Command::Backup(decode_args(backup)?),
+        Some(("operation", operation)) => Command::Operation(decode_args(operation)?),
+        Some(("label", label)) => Command::Label(decode_args(label)?),
+        _ => decode_args::<Cli>(root)?.command,
+    })
 }
 
 fn invalid_parse(
@@ -1614,47 +1628,15 @@ fn parse_dolt_artifact(
         return Some(Err(invalid(safe_parse_message(error))));
     }
 
-    Some((|| {
-        let matches = strict.try_get_matches_from(args).map_err(|error| {
-            if error.kind() == ErrorKind::DisplayHelp {
-                ParseFailure::Display(error)
-            } else {
-                invalid(safe_parse_message(error.kind()))
-            }
-        })?;
-        let (_, leaf) = matched_leaf(cli, &matches).expect("matched Dolt Artifact command");
-        let common = CommonArgs::from_arg_matches(&matches)
-            .and_then(|root| CommonArgs::from_arg_matches(leaf).map(|options| (root, options)))
-            .map_err(|error| invalid(safe_parse_message(error.kind())))?;
-        let common = common.0.resolve(common.1).map_err(invalid)?;
-        let command = match command_name.as_str() {
-            "artifact list" => {
-                ArtifactListArgs::from_arg_matches(leaf).map(DoltArtifactCommand::List)
-            }
-            "artifact show" => {
-                ArtifactShowArgs::from_arg_matches(leaf).map(DoltArtifactCommand::Show)
-            }
-            "artifact create" => {
-                ArtifactCreateArgs::from_arg_matches(leaf).map(DoltArtifactCommand::Create)
-            }
-            _ => ArtifactUpdateArgs::from_arg_matches(leaf).map(DoltArtifactCommand::Update),
+    let matches = match strict.try_get_matches_from(args) {
+        Ok(matches) => matches,
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            return Some(Err(ParseFailure::Display(error)));
         }
-        .map_err(|error| invalid(safe_parse_message(error.kind())))?;
-        if common.project.is_some() {
-            return Err(invalid(
-                "Use Artifact --scope or --area instead of --project.",
-            ));
-        }
-        let role = role::resolve(&matches).map_err(invalid)?;
-        let mut command = Command::DoltArtifact(command);
-        command.assign_role(role);
-        Ok(Invocation {
-            role,
-            common,
-            command,
-            command_name: command_name.clone(),
-        })
-    })())
+        Err(error) => return Some(Err(invalid(safe_parse_message(error.kind())))),
+    };
+    let (_, leaf) = matched_leaf(cli, &matches).expect("matched Dolt Artifact command");
+    Some(parse_invocation(&matches, leaf, command_name, format))
 }
 
 fn retry_issue_query(cli: &clap::Command, args: &[OsString]) -> Option<ArgMatches> {
@@ -1861,6 +1843,27 @@ fn one_path(
 }
 
 impl Command {
+    // Preserve the custom parsers' selection errors ahead of malformed role
+    // options. Other commands validate after the role and review are assigned.
+    fn validate_before_role(&self, common: &CommonOptions) -> Result<(), &'static str> {
+        match self {
+            Self::ConversationImport(args) => args.validate(common),
+            Self::ConversationList(_) if common.project.is_some() => {
+                Err("Conversation list accepts only explicit workspace and Queen selection.")
+            }
+            Self::DoltArtifact(_) if common.project.is_some() => {
+                Err("Use Artifact --scope or --area instead of --project.")
+            }
+            Self::ProjectRead(_) if common.project.is_some() => {
+                Err("Dolt Project reads accept only an explicit local database and workspace ID.")
+            }
+            Self::ProjectWrite(_) if common.project.is_some() => Err(
+                "Project mutations require an explicit current workspace and positional record IDs.",
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if common.work_root.is_some()
             && !matches!(
@@ -1881,6 +1884,11 @@ impl Command {
                     | Self::Directive(_)
                     | Self::Bot(_)
                     | Self::Conversation(_)
+                    | Self::ConversationList(_)
+                    | Self::ConversationImport(_)
+                    | Self::DoltArtifact(_)
+                    | Self::ProjectRead(_)
+                    | Self::ProjectWrite(_)
                     | Self::Validate(_)
                     | Self::Context(ContextCommand::Resolve(_))
                     | Self::Operation(OperationCommand::Show(_))

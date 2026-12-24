@@ -152,6 +152,14 @@ fn unavailable(command: clap::Command) -> clap::Command {
 impl Command {
     pub(super) fn assign_role(&mut self, role: Option<AgentRole>) {
         let review = match self {
+            Self::ProjectWrite(ProjectWrite::Create(args)) => {
+                args.request.caller = ProjectCaller::resolve(role);
+                &mut args.review
+            }
+            Self::ProjectWrite(ProjectWrite::AddIssue(args)) => {
+                args.request.caller = ProjectCaller::resolve(role);
+                &mut args.review
+            }
             Self::DoltArtifact(DoltArtifactCommand::Create(args)) => &mut args.review,
             Self::DoltArtifact(DoltArtifactCommand::Update(args)) => &mut args.review,
             Self::Area(AreaCommand::Create(args)) => {

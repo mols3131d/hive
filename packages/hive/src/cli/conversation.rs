@@ -1,11 +1,11 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Arg, ArgAction, Args, FromArgMatches};
+use clap::{Arg, ArgAction, Args};
 
 use super::{
-    Command, CommonArgs, CommonOptions, DoltTargetArgs, Invocation, ParseFailure, matched_leaf,
-    recovery, requested_format, safe_parse_message,
+    CommonArgs, CommonOptions, DoltTargetArgs, Invocation, ParseFailure, matched_leaf, recovery,
+    requested_format, safe_parse_message,
 };
 
 #[derive(Args)]
@@ -45,7 +45,7 @@ pub(crate) struct ConversationImportArgs {
 }
 
 impl ConversationImportArgs {
-    fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if common.project.is_some() {
             return Err("Conversation import accepts only explicit workspace and Queen selection.");
         }
@@ -113,43 +113,14 @@ pub(super) fn parse(
         )));
     }
     let format = requested_format(Some(&matches), Some(leaf));
-    let parsed = || -> Result<Invocation, &'static str> {
-        if let Some(error) = error {
-            return Err(safe_parse_message(error));
-        }
-        let root = CommonArgs::from_arg_matches(&matches)
-            .map_err(|error| safe_parse_message(error.kind()))?;
-        let options =
-            CommonArgs::from_arg_matches(leaf).map_err(|error| safe_parse_message(error.kind()))?;
-        let common = root.resolve(options)?;
-        if action == "import" {
-            let args = ConversationImportArgs::from_arg_matches(leaf)
-                .map_err(|error| safe_parse_message(error.kind()))?;
-            args.validate(&common)?;
-            return Ok(Invocation {
-                role: super::role::resolve(&matches)?,
-                common,
-                command: Command::ConversationImport(args),
-                command_name: name.clone(),
-            });
-        }
-        let args = ConversationListArgs::from_arg_matches(leaf)
-            .map_err(|error| safe_parse_message(error.kind()))?;
-        if common.project.is_some() {
-            return Err("Conversation list accepts only explicit workspace and Queen selection.");
-        }
-        Ok(Invocation {
-            role: super::role::resolve(&matches)?,
-            common,
-            command: Command::ConversationList(args),
-            command_name: name.clone(),
-        })
-    };
-    Some(parsed().map_err(|message| ParseFailure::Invalid {
-        format,
-        command: Some(name),
-        message: message.to_owned(),
-    }))
+    if let Some(error) = error {
+        return Some(Err(ParseFailure::Invalid {
+            format,
+            command: Some(name),
+            message: safe_parse_message(error).to_owned(),
+        }));
+    }
+    Some(super::parse_invocation(&matches, leaf, name, format))
 }
 
 pub(super) fn add_commands(cli: clap::Command) -> clap::Command {

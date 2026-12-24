@@ -1,10 +1,10 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Arg, ArgAction, Args, FromArgMatches, Subcommand};
+use clap::{Arg, ArgAction, Args, Subcommand};
 
 use super::{
-    Command, CommonArgs, DoltTargetArgs, Invocation, ParseFailure, matched_leaf, requested_format,
+    CommonArgs, DoltTargetArgs, Invocation, ParseFailure, matched_leaf, requested_format,
     safe_parse_message,
 };
 
@@ -159,72 +159,18 @@ pub(super) fn parse(
         }
     };
     let (name, leaf) = matched_leaf(&cli, &matches)?;
-    let writes = matches!(
-        name.as_str(),
-        "project create" | "project add-issue" | "project set-slug"
-    );
-    if !(writes || matches!(name.as_str(), "project list" | "project show")) {
+    let ("project", project) = matches.subcommand()? else {
+        return None;
+    };
+    let action = project.subcommand_name()?;
+    if !ProjectWrite::has_subcommand(action) && !ProjectRead::has_subcommand(action) {
         return None;
     }
-    let format = requested_format(Some(&matches), Some(leaf));
-    let parsed = || -> Result<Invocation, &'static str> {
-        if let Some(error) = parse_error {
-            return Err(safe_parse_message(error));
-        }
-        let root = CommonArgs::from_arg_matches(&matches)
-            .map_err(|error| safe_parse_message(error.kind()))?;
-        let options =
-            CommonArgs::from_arg_matches(leaf).map_err(|error| safe_parse_message(error.kind()))?;
-        let common = root.resolve(options)?;
-        let (_, project) = matches.subcommand().expect("matched project command");
-        if writes {
-            let mut command = ProjectWrite::from_arg_matches(project)
-                .map_err(|error| safe_parse_message(error.kind()))?;
-            if common.project.is_some() {
-                return Err(
-                    "Project mutations require an explicit current workspace and positional record IDs.",
-                );
-            }
-            let role = super::role::resolve(&matches)?;
-            let caller = ProjectCaller::resolve(role);
-            match &mut command {
-                ProjectWrite::Create(args) => {
-                    args.request.caller = caller;
-                    args.review.role = role;
-                }
-                ProjectWrite::AddIssue(args) => {
-                    args.request.caller = caller;
-                    args.review.role = role;
-                }
-                ProjectWrite::SetSlug(_) => {}
-            }
-            return Ok(Invocation {
-                role,
-                common,
-                command: Command::ProjectWrite(command),
-                command_name: name.clone(),
-            });
-        }
-        let command = ProjectRead::from_arg_matches(project)
-            .map_err(|error| safe_parse_message(error.kind()))?;
-        if common.project.is_some() {
-            return Err(
-                "Dolt Project reads accept only an explicit local database and workspace ID.",
-            );
-        }
-        Ok(Invocation {
-            role: super::role::resolve(&matches)?,
-            common,
-            command: Command::ProjectRead(command),
-            command_name: name.clone(),
-        })
-    };
     if matches!(
         parse_error,
         None | Some(clap::error::ErrorKind::MissingRequiredArgument)
     ) && leaf.get_flag("help")
     {
-        let (_, action) = name.split_once(' ').expect("matched project action");
         let help = cli.mut_subcommand("project", |project| {
             project.mut_subcommand(action, |leaf| {
                 leaf.mut_arg("help", |arg| arg.action(ArgAction::Help))
@@ -235,11 +181,15 @@ pub(super) fn parse(
                 .expect_err("matched project help"),
         )));
     }
-    Some(parsed().map_err(|message| ParseFailure::Invalid {
-        format,
-        command: Some(name),
-        message: message.to_owned(),
-    }))
+    let format = requested_format(Some(&matches), Some(leaf));
+    if let Some(error) = parse_error {
+        return Some(Err(ParseFailure::Invalid {
+            format,
+            command: Some(name),
+            message: safe_parse_message(error).to_owned(),
+        }));
+    }
+    Some(super::parse_invocation(&matches, leaf, name, format))
 }
 
 fn add_options(command: clap::Command) -> clap::Command {
