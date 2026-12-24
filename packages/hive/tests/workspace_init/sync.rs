@@ -4,6 +4,8 @@ use super::*;
 use first_ready::Request;
 use project_slug::{init, with_running};
 
+#[path = "sync/local.rs"]
+mod local;
 #[path = "sync/view.rs"]
 mod view;
 

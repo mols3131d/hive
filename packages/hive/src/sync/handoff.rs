@@ -118,16 +118,22 @@ impl Journal {
         target: &Path,
         include: bool,
     ) -> Result<Value, HiveError> {
-        if !target.is_absolute()
-            || matches!(
-                self.phase,
-                Phase::Owned { .. } | Phase::Frozen(_) | Phase::Uploading(_)
-            )
-        {
+        if !target.is_absolute() {
             return Err(invalid(
                 "Receive only on the blocked peer, using a fresh absolute target.",
             ));
         }
+        let access = match self.phase {
+            Phase::Waiting => transfer::RequiredAccess::Waiting,
+            Phase::Publishing(_) | Phase::Offered(_) => transfer::RequiredAccess::Frozen,
+            Phase::Received(_) | Phase::Accepting(_) => transfer::RequiredAccess::Incoming,
+            _ => {
+                return Err(invalid(
+                    "Receive only on the blocked peer, using a fresh absolute target.",
+                ));
+            }
+        };
+        restore::check_handoff_target(&self.pair.workspace_id, target)?;
         let chain = self.chain()?;
         let pending = chain.pending.ok_or_else(unverified)?;
         let offer = &pending.offer;
@@ -161,12 +167,20 @@ impl Journal {
             return Err(unverified());
         }
         diagnostics::stage(Stage::Write);
-        restore::handoff(backup.path(), target, include)?;
-        let pins = transfer::restored(target, include)?;
-        check_snapshot(&manifest, &pins, include)?;
+        let restored = restore::handoff(
+            backup.path(),
+            target,
+            include,
+            transfer::Receive {
+                expected: self.encode()?,
+                access,
+            },
+        )?;
+        check_snapshot(&manifest, transfer::restored(&restored)?, include)?;
         // A racing cancellation can leave an inactive restore. Never accept
         // its replacement at this root, even when the revisions match.
-        if self.chain()?.pending.as_ref() != Some(&pending) {
+        let current = self.chain()?;
+        if current.anchor != chain.anchor || current.pending.as_ref() != Some(&pending) {
             return Err(unverified());
         }
         let next = Self {
@@ -175,7 +189,7 @@ impl Journal {
             phase: Phase::Received(pending),
             ..self.clone()
         };
-        transfer::incoming(target, Some(&self.encode()?), &next.encode()?, &pins)?;
+        transfer::incoming(&restored, &next.encode()?)?;
         next.status(false)
     }
 

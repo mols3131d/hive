@@ -8,7 +8,7 @@ use crate::dolt::{
     PROJECT_SLUG_SCHEMA_VERSION, conversation_archive, is_commit_hash,
     offline_maintenance::verify_db, validate_restored_records,
 };
-use crate::workspace::init::{Installed, fd_path, reserve_state};
+use crate::workspace::init::{Installed, fd_path, reserve_state, same_directory};
 use crate::workspace::state::{Registration, check_identity, lookup_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -52,6 +52,26 @@ impl Access {
             Self::Reserved => None,
             Self::Active(copy) | Self::Frozen(copy) | Self::Incoming(copy) => Some(copy),
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RequiredAccess {
+    Waiting,
+    Frozen,
+    Incoming,
+}
+
+impl RequiredAccess {
+    fn matches(self, access: &Access) -> bool {
+        matches!(
+            (self, access),
+            (
+                Self::Waiting,
+                Access::Reserved | Access::Frozen(_) | Access::Incoming(_)
+            ) | (Self::Frozen, Access::Frozen(_))
+                | (Self::Incoming, Access::Incoming(_))
+        )
     }
 }
 
@@ -244,11 +264,22 @@ impl Locked {
     }
 
     fn replace(&mut self, id: &str, access: Access, journal: &str) -> Result<(), HiveError> {
+        self.replace_checked(id, access, journal, || Ok(()))
+    }
+
+    fn replace_checked(
+        &mut self,
+        id: &str,
+        access: Access,
+        journal: &str,
+        check_target: impl FnOnce() -> Result<(), HiveError>,
+    ) -> Result<(), HiveError> {
         let entry = Enrolled::new(id, access, journal)?;
         let bytes = entry.bytes()?;
         self.check(id)?;
         write_new(&self.state, STAGED, &bytes)?;
         self.check(id)?;
+        check_target()?;
         fs::rename(at(&self.state, STAGED), at(&self.state, NAME)).map_err(io_error)?;
         sync(&self.state).map_err(|_| {
             HiveError::new(
@@ -354,6 +385,31 @@ fn digest(value: &Value) -> Result<String, HiveError> {
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
+fn projects(
+    installed: &Installed<'_>,
+    db: &Path,
+    revision: &str,
+    schema: u32,
+) -> Result<Vec<Value>, HiveError> {
+    let slug = if schema == PROJECT_SLUG_SCHEMA_VERSION {
+        "slug"
+    } else {
+        "NULL"
+    };
+    Ok(installed
+        .query(
+            db,
+            &format!("SELECT id, {slug} AS slug FROM projects AS OF '{revision}' ORDER BY id"),
+        )?
+        .into_iter()
+        .map(|row| json!({"id":row["id"], "slug":row["slug"]}))
+        .collect())
+}
+
+fn conversation_digest(section: &conversation_archive::Conversations) -> Result<String, HiveError> {
+    digest(&serde_json::to_value(section).map_err(|_| refused())?)
+}
+
 fn inspect(
     locked: &Locked,
     workspace: &Candidate,
@@ -393,19 +449,7 @@ fn inspect(
             unverified("Could not verify receipt evidence and committed effects on a private copy.")
         })?;
     }
-    let slug = if schema == PROJECT_SLUG_SCHEMA_VERSION {
-        "slug"
-    } else {
-        "NULL"
-    };
-    let projects = installed
-        .query(
-            &db,
-            &format!("SELECT id, {slug} AS slug FROM projects AS OF '{revision}' ORDER BY id"),
-        )?
-        .into_iter()
-        .map(|row| json!({"id":row["id"], "slug":row["slug"]}))
-        .collect();
+    let projects = projects(&installed, &db, &revision, schema)?;
     with_handoff_asset_bundle(
         &workspace.root,
         scratch.path(),
@@ -417,9 +461,7 @@ fn inspect(
                 })?;
             let conversations_sha256 = if include {
                 let section = conversation_archive::inspect(&workspace.root, None, id, &queens)?;
-                Some(digest(
-                    &serde_json::to_value(section).map_err(|_| refused())?,
-                )?)
+                Some(conversation_digest(&section)?)
             } else {
                 None
             };
@@ -557,35 +599,114 @@ fn receive(
     inspect(locked, workspace, include, previous)
 }
 
-pub(crate) fn restored(root: &Path, include: bool) -> Result<Pins, HiveError> {
-    let workspace = read_explicit(root)?;
-    let locked = Locked::open(workspace.workspace_id())?;
-    let Record::Paired(entry) = &locked.record else {
-        return Err(refused());
-    };
-    Ok(receive(&locked, &workspace, include, &entry.access)?.pins)
+pub(crate) struct Receive {
+    pub(crate) expected: String,
+    pub(crate) access: RequiredAccess,
 }
 
-pub(crate) fn incoming(
-    root: &Path,
-    expected: Option<&str>,
-    next: &str,
-    pins: &Pins,
-) -> Result<(), HiveError> {
-    let workspace = read_explicit(root)?;
-    let id = workspace.workspace_id();
-    let mut locked = Locked::open(id)?;
-    let access = locked.expect(expected.ok_or_else(refused)?)?;
-    let copy = receive(
-        &locked,
-        &workspace,
-        pins.conversations_sha256.is_some(),
-        access,
-    )?;
-    if copy.pins != *pins {
-        return Err(refused());
+impl Receive {
+    fn require<'a>(&self, locked: &'a Locked) -> Result<&'a Access, HiveError> {
+        let access = locked.expect(&self.expected)?;
+        if !self.access.matches(access) || matches!(access, Access::Active(_)) {
+            return Err(refused());
+        }
+        Ok(access)
     }
-    locked.replace(id, Access::Incoming(copy), next)
+}
+
+pub(in crate::workspace) fn staged_pins(
+    installed: &Installed<'_>,
+    db: &Path,
+    manifest: &crate::workspace::backup::Manifest,
+    conversations: Option<&conversation_archive::Conversations>,
+) -> Result<Pins, HiveError> {
+    Ok(Pins {
+        workspace_id: manifest.workspace_id.clone(),
+        policy_revision: manifest.policy_revision.clone(),
+        dolt_commit: manifest.dolt_commit.clone(),
+        asset_git_commit: manifest.asset_git_commit.clone(),
+        projects: projects(
+            installed,
+            db,
+            &manifest.dolt_commit,
+            manifest.storage_schema_version,
+        )?,
+        conversations_sha256: conversations.map(conversation_digest).transpose()?,
+    })
+}
+
+// Keep an independent, unlocked descriptor across the remote confirmation.
+// A different directory with identical snapshot contents is not this restore.
+pub(crate) struct RestoredTarget {
+    directory: File,
+    copy: Copy,
+    receive: Receive,
+}
+
+pub(in crate::workspace) fn publish_inactive(
+    receive: Receive,
+    directory: File,
+    root: &Path,
+    pins: Pins,
+    publish: impl FnOnce() -> Result<(), HiveError>,
+) -> Result<RestoredTarget, HiveError> {
+    let copy = Copy {
+        root: json_path(root)?.to_owned(),
+        inode: directory.metadata().map_err(io_error)?.ino(),
+        pins,
+    };
+    let id = &copy.pins.workspace_id;
+    let locked = Locked::open(id)?;
+    receive.require(&locked)?;
+    locked.check(id)?;
+    publish()?;
+    Ok(RestoredTarget {
+        directory,
+        copy,
+        receive,
+    })
+}
+
+impl RestoredTarget {
+    fn verify(&self, locked: &Locked) -> Result<(), HiveError> {
+        let access = self.receive.require(locked)?;
+        let workspace = read_explicit(Path::new(&self.copy.root))?;
+        if !self.copy.matches(&workspace)?
+            || !same_directory(&self.directory, workspace.root.directory_file())?
+            || receive(
+                locked,
+                &workspace,
+                self.copy.pins.conversations_sha256.is_some(),
+                access,
+            )? != self.copy
+        {
+            return Err(refused());
+        }
+        self.check_directory()
+    }
+
+    fn check_directory(&self) -> Result<(), HiveError> {
+        let current = ScopedDirectory::open_absolute(Path::new(&self.copy.root))?;
+        if !same_directory(&self.directory, current.directory_file())? {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn restored(target: &RestoredTarget) -> Result<&Pins, HiveError> {
+    let locked = Locked::open(&target.copy.pins.workspace_id)?;
+    target.verify(&locked)?;
+    Ok(&target.copy.pins)
+}
+
+pub(crate) fn incoming(target: &RestoredTarget, next: &str) -> Result<(), HiveError> {
+    let id = &target.copy.pins.workspace_id;
+    let mut locked = Locked::open(id)?;
+    target.verify(&locked)?;
+    locked.replace_checked(id, Access::Incoming(target.copy.clone()), next, || {
+        target.check_directory()
+    })
 }
 
 /// Recover the received preview without granting authority or inspecting a

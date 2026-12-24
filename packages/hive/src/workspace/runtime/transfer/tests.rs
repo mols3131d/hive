@@ -175,11 +175,38 @@ fn frozen_restart_and_return() {
         assert!(freeze(&root, ACTIVATED, retry, base, true, &pins).is_err());
         freeze(&root, retry, retry, &destination, true, &pins).unwrap();
         advance(id, retry, OFFERED).unwrap();
+        let restore = |path: &Path| {
+            crate::workspace::restore::handoff(
+                &destination,
+                path,
+                true,
+                Receive {
+                    expected: OFFERED.to_owned(),
+                    access: RequiredAccess::Frozen,
+                },
+            )
+        };
+        let published = restore(&target).unwrap();
+        assert_eq!(restored(&published).unwrap(), &pins);
+        assert!(restore(&root).is_err());
+        // A new restore with the same commits, conversations and projects is
+        // still a different directory. Neither recheck may accept it.
+        let original = base.join("original");
+        fs::rename(&target, &original).unwrap();
         crate::workspace::restore::run(&destination, &target, true).unwrap();
-        assert_eq!(restored(&target, true).unwrap(), pins);
-        assert!(incoming(&target, Some(FROZEN), RECEIVED, &pins).is_err());
-        assert!(incoming(&root, Some(OFFERED), RECEIVED, &pins).is_err());
-        incoming(&target, Some(OFFERED), RECEIVED, &pins).unwrap();
+        assert!(restored(&published).is_err());
+        assert!(incoming(&published, RECEIVED).is_err());
+        assert_eq!(read(id).unwrap().as_deref(), Some(OFFERED));
+        let replacement = base.join("replacement");
+        fs::rename(&target, &replacement).unwrap();
+        fs::rename(&original, &target).unwrap();
+        incoming(&published, RECEIVED).unwrap();
+        // A second request that started from OFFERED cannot publish after
+        // this request registered its copy.
+        let late = base.join("late");
+        assert!(restore(&late).is_err());
+        assert!(!late.exists());
+        assert!(replacement.join("db").is_dir());
         blocked(&target);
         assert!(reopen(&root, OFFERED, ACTIVATED).is_err());
         let dirty = target.join("assets/untracked");

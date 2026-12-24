@@ -3,6 +3,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::error::HiveError;
+#[cfg(target_os = "linux")]
+use crate::workspace::runtime::transfer;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::check_handoff_target;
 
 pub(crate) fn run(
     source: &Path,
@@ -17,6 +21,7 @@ pub(crate) fn run(
             include_conversations,
             linux::Purpose::Restore,
         )
+        .map(|result| result.summary)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -33,13 +38,21 @@ pub(crate) fn handoff(
     source: &Path,
     target: &Path,
     include_conversations: bool,
-) -> Result<Value, HiveError> {
+    receive: transfer::Receive,
+) -> Result<transfer::RestoredTarget, HiveError> {
     linux::restore(
         source,
         target,
         include_conversations,
-        linux::Purpose::Handoff,
-    )
+        linux::Purpose::Handoff(receive),
+    )?
+    .handoff
+    .ok_or_else(|| {
+        HiveError::new(
+            crate::error::ErrorCode::InternalError,
+            "Missing handoff restore.",
+        )
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -50,7 +63,7 @@ pub(crate) fn import(source: &Path, target: &Path) -> Result<Value, HiveError> {
             "Use hive-dev to import a backup into development.",
         ));
     }
-    linux::restore(source, target, false, linux::Purpose::Import)
+    linux::restore(source, target, false, linux::Purpose::Import).map(|result| result.summary)
 }
 
 #[cfg(target_os = "linux")]
@@ -79,13 +92,23 @@ mod linux {
         Installed, fd_path, inspect_target_parent, lock_target, require_entries, restrict_db_modes,
         same_directory, sync_tree_with_links, verify_target_directory,
     };
-    use crate::workspace::runtime::require_local_filesystem;
+    use crate::workspace::runtime::{require_local_filesystem, transfer};
     use crate::workspace::state::find_state;
 
     pub(super) enum Purpose {
         Restore,
-        Handoff,
+        Handoff(transfer::Receive),
         Import,
+    }
+
+    pub(super) struct Restored {
+        pub(super) summary: Value,
+        pub(super) handoff: Option<transfer::RestoredTarget>,
+    }
+
+    pub(crate) fn check_handoff_target(id: &str, target: &Path) -> Result<(), HiveError> {
+        let target = InactiveTarget::inspect(None, target, true)?;
+        target.verify_inactive(id)
     }
 
     pub(super) fn restore(
@@ -93,12 +116,14 @@ mod linux {
         target: &Path,
         include_conversations: bool,
         purpose: Purpose,
-    ) -> Result<Value, HiveError> {
+    ) -> Result<Restored, HiveError> {
         let source = ScopedDirectory::open_absolute(&absolute_path(source)?)?;
         require_local_filesystem(&source)?;
-        let (target, target_json) = InactiveTarget::inspect(&source.path, target)?;
+        let handoff = matches!(purpose, Purpose::Handoff(_));
+        let target = InactiveTarget::inspect(Some(&source.path), target, handoff)?;
+        let target_json = json_path(&target.path)?;
 
-        let manifest = read_manifest(&source)?;
+        let mut manifest = read_manifest(&source)?;
         let import = matches!(purpose, Purpose::Import);
         if import && find_state(&manifest.workspace_id, &target.path)?.is_some() {
             return Err(HiveError::new(
@@ -133,7 +158,7 @@ mod linux {
         copy_payload(
             &source,
             &snapshot,
-            manifest.files,
+            std::mem::take(&mut manifest.files),
             manifest.conversations_included,
         )?;
 
@@ -177,7 +202,7 @@ mod linux {
             &format!("{snapshot_path}/assets.bundle"),
             &manifest.asset_git_commit,
             match purpose {
-                Purpose::Handoff => crate::config_git::AssetCheckout::Handoff,
+                Purpose::Handoff(_) => crate::config_git::AssetCheckout::Handoff,
                 Purpose::Restore | Purpose::Import => crate::config_git::AssetCheckout::Local,
             },
         )?
@@ -192,7 +217,7 @@ mod linux {
             manifest.storage_schema_version,
             |path| installed.read_committed_soul(&assets, &manifest.asset_git_commit, path),
         )?;
-        if let Some(conversations) = conversations {
+        if let Some(conversations) = &conversations {
             conversations.restore(&source, &conversation_dir, &manifest.workspace_id, &queens)?;
         }
         verify_bootstrap_layout(&payload_dir)?;
@@ -207,24 +232,49 @@ mod linux {
                 .as_bytes(),
             )
             .map_err(io_error)?;
+        let staged = if let Purpose::Handoff(receive) = purpose {
+            let pins = transfer::staged_pins(&installed, &db, &manifest, conversations.as_ref())?;
+            Some((receive, pins))
+        } else {
+            None
+        };
         sync_tree_with_links(&payload_dir, Path::new(""), &links)?;
 
         let publish = || {
             crate::local_path::check_layout()?;
             target.publish(&manifest.workspace_id, &stage_dir, &payload_dir)
         };
-        if import {
-            crate::workspace::init::register_import(
-                &source.path,
+        let handoff = if let Some((receive, pins)) = staged {
+            // A duplicate descriptor would retain the initialization flock.
+            let directory = open_target(&payload)?.ok_or_else(changed_target)?;
+            if !same_directory(&directory, &payload_dir)? {
+                return Err(changed_target());
+            }
+            Some(transfer::publish_inactive(
+                receive,
+                directory,
                 &target.path,
-                &manifest.workspace_id,
-                publish,
-            )?;
+                pins,
+                || {
+                    target.check_working_directory()?;
+                    publish()
+                },
+            )?)
         } else {
-            publish()?;
-        }
+            if import {
+                crate::workspace::init::register_import(
+                    &source.path,
+                    &target.path,
+                    &manifest.workspace_id,
+                    publish,
+                )?;
+            } else {
+                publish()?;
+            }
+            None
+        };
 
-        Ok(json!({
+        let summary = json!({
             "workspace_root": target_json,
             "workspace_id": manifest.workspace_id,
             "storage_schema_version": manifest.storage_schema_version,
@@ -234,7 +284,8 @@ mod linux {
             "asset_commit": manifest.asset_git_commit,
             "active_root": if import { "matched" } else { "inactive" },
             "conversations_restored": include_conversations,
-        }))
+        });
+        Ok(Restored { summary, handoff })
     }
 
     // Hold the original target lock from admission through verification and publication.
@@ -245,33 +296,51 @@ mod linux {
     }
 
     impl InactiveTarget {
-        fn inspect(source: &Path, target: &Path) -> Result<(Self, String), HiveError> {
+        fn inspect(source: Option<&Path>, target: &Path, handoff: bool) -> Result<Self, HiveError> {
+            if handoff {
+                crate::workspace::config::validate_path(target)?;
+            }
             let path = absolute_path(target)?;
             if crate::local_path::development() {
                 // A published import must be selectable by the registered runtime.
                 crate::workspace::config::validate_path(&path)?;
             }
             crate::local_path::check_workspace_path(&path)?;
-            if path.starts_with(source) || source.starts_with(&path) {
+            if source.is_some_and(|source| path.starts_with(source) || source.starts_with(&path)) {
                 return Err(invalid("Select a target separate from the source."));
             }
-            let target_json = json_path(&path)?.to_owned();
+            json_path(&path)?;
             let parent = inspect_target_parent(&path)?;
             let name = path.file_name().expect("inspected target name");
             let original = open_target(&fd_path(&parent).join(name))?;
-            if let Some(original) = &original {
-                verify_target_directory(&parent, original)?;
+            let target = Self {
+                path,
+                parent,
+                original,
+            };
+            if handoff {
+                target.check_working_directory()?;
+            }
+            if let Some(original) = &target.original {
+                verify_target_directory(&target.parent, original)?;
                 lock_target(original)?;
                 require_entries(original, &[])?;
             }
-            Ok((
-                Self {
-                    path,
-                    parent,
-                    original,
-                },
-                target_json,
-            ))
+            Ok(target)
+        }
+
+        fn check_working_directory(&self) -> Result<(), HiveError> {
+            crate::local_path::current_dir()?;
+            let working = open_target(Path::new("."))?.ok_or_else(changed_target)?;
+            if let Some(original) = &self.original
+                && same_directory(original, &working)?
+            {
+                return Err(HiveError::new(
+                    ErrorCode::InvalidConfig,
+                    "The handoff target cannot replace the current working directory.",
+                ));
+            }
+            Ok(())
         }
 
         fn verify_inactive(&self, workspace_id: &str) -> Result<(), HiveError> {
