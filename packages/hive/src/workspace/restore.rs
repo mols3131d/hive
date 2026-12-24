@@ -83,14 +83,17 @@ mod linux {
     use crate::config_git::{is_full_lowercase_oid, restore_asset_bundle};
     use crate::dolt::{DOLT_VERSION, offline_maintenance::verify_db, validate_restored_records};
     use crate::error::{ErrorCode, HiveError};
-    use crate::local_path::json_path;
+    use crate::local_path::{absolute_env, json_path, normalized_root};
     use crate::workspace::backup::{
         DigestEntry, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, Manifest, digest_file, visit_payload,
     };
-    use crate::workspace::config::{MARKER, bootstrap_descriptor, verify_bootstrap_layout};
+    use crate::workspace::config::{
+        MARKER, bootstrap_descriptor, verify_bootstrap_layout, xdg_root,
+    };
     use crate::workspace::init::{
-        Installed, fd_path, inspect_target_parent, lock_target, require_entries, restrict_db_modes,
-        same_directory, sync_tree_with_links, verify_target_directory,
+        Installed, check_target_access, fd_path, inspect_target_parent, lock_target,
+        require_entries, restrict_db_modes, same_directory, sync_tree_with_links,
+        verify_target_directory,
     };
     use crate::workspace::runtime::{require_local_filesystem, transfer};
     use crate::workspace::state::find_state;
@@ -256,7 +259,7 @@ mod linux {
                 &target.path,
                 pins,
                 || {
-                    target.check_working_directory()?;
+                    target.check_handoff()?;
                     publish()
                 },
             )?)
@@ -319,7 +322,7 @@ mod linux {
                 original,
             };
             if handoff {
-                target.check_working_directory()?;
+                target.check_handoff()?;
             }
             if let Some(original) = &target.original {
                 verify_target_directory(&target.parent, original)?;
@@ -329,7 +332,23 @@ mod linux {
             Ok(target)
         }
 
-        fn check_working_directory(&self) -> Result<(), HiveError> {
+        fn check_handoff(&self) -> Result<(), HiveError> {
+            // Stopping any registered workspace can remove its entire run directory.
+            let state = xdg_root(
+                "XDG_STATE_HOME",
+                absolute_env("HOME").as_deref(),
+                ".local/state",
+            )?;
+            if self
+                .path
+                .starts_with(normalized_root(&state).join("workspaces"))
+            {
+                return Err(HiveError::new(
+                    ErrorCode::InvalidConfig,
+                    "The handoff target must be outside workspace runtime state.",
+                ));
+            }
+            check_target_access(&self.parent, self.original.as_ref())?;
             crate::local_path::current_dir()?;
             let working = open_target(Path::new("."))?.ok_or_else(changed_target)?;
             if let Some(original) = &self.original

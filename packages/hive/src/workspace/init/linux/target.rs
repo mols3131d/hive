@@ -44,34 +44,7 @@ pub(crate) fn inspect_empty_target(target: &Path) -> Result<Value, HiveError> {
     })?;
     require_entries(&original, &[])?;
 
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: The parent directory descriptor and output buffer are valid.
-    if unsafe { libc::fstatvfs(parent.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return Err(io_error(
-            "Could not determine available workspace filesystem blocks.",
-        ));
-    }
-    // SAFETY: fstatvfs succeeded.
-    let stat = unsafe { stat.assume_init() };
-    if stat.f_flag & libc::ST_RDONLY != 0 || stat.f_bavail == 0 {
-        return Err(invalid_target(
-            "Workspace initialization requires a writable filesystem with available blocks.",
-        ));
-    }
-    for directory in [&parent, &original] {
-        if rustix::fs::accessat(
-            directory,
-            ".",
-            rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
-            rustix::fs::AtFlags::EACCESS,
-        )
-        .is_err()
-        {
-            return Err(invalid_target(
-                "Workspace initialization requires write and search access to the target and its parent.",
-            ));
-        }
-    }
+    let stat = check_target_access(&parent, Some(&original))?;
     let filesystem = if filesystem_kind(&parent)? == libc::TMPFS_MAGIC {
         "tmpfs"
     } else {
@@ -85,6 +58,43 @@ pub(crate) fn inspect_empty_target(target: &Path) -> Result<Value, HiveError> {
         "block_size_bytes": stat.f_frsize,
         "directory_lock": "acquired",
     }))
+}
+
+// Restore may create a missing target. Its staging and final rename both
+// require access to the exact parent directory that was inspected.
+pub(crate) fn check_target_access(
+    parent: &File,
+    original: Option<&File>,
+) -> Result<libc::statvfs, HiveError> {
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: The parent directory descriptor and output buffer are valid.
+    if unsafe { libc::fstatvfs(parent.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(io_error(
+            "Could not determine available workspace filesystem blocks.",
+        ));
+    }
+    // SAFETY: fstatvfs succeeded.
+    let stat = unsafe { stat.assume_init() };
+    if stat.f_flag & libc::ST_RDONLY != 0 || stat.f_bavail == 0 {
+        return Err(invalid_target(
+            "The workspace target requires a writable filesystem with available blocks.",
+        ));
+    }
+    for directory in std::iter::once(parent).chain(original) {
+        if rustix::fs::accessat(
+            directory,
+            ".",
+            rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_err()
+        {
+            return Err(invalid_target(
+                "Write and search access is required for the target parent and any existing target.",
+            ));
+        }
+    }
+    Ok(stat)
 }
 
 pub(super) fn check_target_path(

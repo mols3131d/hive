@@ -14,8 +14,8 @@ pub(crate) use linux::{
 };
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{
-    inspect_target_parent, lock_target, require_entries, restrict_db_modes, same_directory,
-    sync_tree_with_links, verify_target_directory,
+    check_target_access, inspect_target_parent, lock_target, require_entries, restrict_db_modes,
+    same_directory, sync_tree_with_links, verify_target_directory,
 };
 
 pub(crate) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveError> {

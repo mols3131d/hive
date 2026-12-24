@@ -14,6 +14,14 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
     let linked = root.0.join("linked");
     symlink(&current, &linked).unwrap();
     let empty = root.dir("empty\n");
+    let registration = registration(&b, ISSUE);
+    let initial = fs::read(&registration).unwrap();
+    let other_run = root
+        .0
+        .join(format!("state/hive/workspaces/{AREA}/run-{REQUEST}"));
+    fs::create_dir_all(&other_run).unwrap();
+    let protected = root.dir("protected");
+    fs::set_permissions(&protected, fs::Permissions::from_mode(0o555)).unwrap();
     let gh = root.0.join("bin/gh");
     fs::write(gh, "#!/bin/sh\n: > \"$FAKE_GH_DIR/contacted\"\nexit 1\n").unwrap();
     for target in [
@@ -25,6 +33,8 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
         root.0.join("current/../elsewhere"),
         linked,
         root.0.join(format!("state/hive/workspaces/{ISSUE}/target")),
+        protected.join("incoming"),
+        other_run.join("incoming"),
     ] {
         let output = b
             .command(&b.device.binary)
@@ -50,6 +60,9 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
         }
         assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
         assert_eq!(fs::read_dir(&current).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&other_run).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&protected).unwrap().count(), 0);
+        assert_eq!(fs::read(&registration).unwrap(), initial);
     }
     assert_eq!(b.sync(ISSUE, "status", &[], 0)["phase"], "waiting");
 }
