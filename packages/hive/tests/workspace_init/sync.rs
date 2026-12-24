@@ -320,7 +320,6 @@ exit "$code"
     assert_eq!(waiting["generation"], 1);
     a.blocked(&source);
     let updated = with_running(&b.device, &laptop, |_| {
-        let updated = edit(&b.device, &laptop, &area, &issue["result"], "Second title");
         let args = [
             "--issue",
             "#1",
@@ -335,7 +334,20 @@ exit "$code"
             "--verification",
             "Passed",
         ];
+        let before_edit = b.sync(&id, "view", &args, 0);
+        let updated = edit(&b.device, &laptop, &area, &issue["result"], "Second title");
+        // A private title edit changes the source revision even though the
+        // reviewed text and public status stay the same.
+        b.sync(
+            &id,
+            "view",
+            &[&args[..], &["--approve", text(&before_edit["approval"])]].concat(),
+            5,
+        );
         let preview = b.sync(&id, "view", &args, 0);
+        assert_eq!(preview["parent"], before_edit["parent"]);
+        assert_ne!(preview["readme"], before_edit["readme"]);
+        assert_ne!(preview["approval"], before_edit["approval"]);
         assert!(!text(&preview["readme"]).contains("Second title"));
         let published = b.sync(
             &id,
