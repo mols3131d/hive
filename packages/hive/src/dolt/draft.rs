@@ -78,11 +78,11 @@ pub(crate) fn run(
                 let requests = selected
                     .into_iter()
                     .map(|(id, evidence)| {
-                        let entry = unique(&entries, id).and_then(|(path, draft)| {
+                        let entry = unique(&entries, id).and_then(|draft| {
                             draft.validate(workspace.workspace_id(), area)?;
                             draft.authorize(role)?;
                             check_apply_base(&ctx, snapshot, draft)?;
-                            Ok((path, draft))
+                            Ok(draft)
                         });
                         Selected {
                             id,
@@ -298,12 +298,12 @@ fn checkout(
     }
 }
 
-fn unique<'a>(entries: &'a [Entry], id: &str) -> Result<(&'a str, &'a Draft), HiveError> {
+fn unique<'a>(entries: &'a [Entry], id: &str) -> Result<&'a Draft, HiveError> {
     let mut matched = entries.iter().filter_map(|entry| {
         let draft = entry.draft.as_ref().ok()?;
-        (draft.header.request_id == id).then_some((entry.path.as_str(), draft))
+        (draft.header.request_id == id).then_some(draft)
     });
-    let pair = matched.next().ok_or_else(|| {
+    let draft = matched.next().ok_or_else(|| {
         HiveError::new(
             ErrorCode::NotFound,
             "No readable local draft matches this request UUID.",
@@ -315,7 +315,7 @@ fn unique<'a>(entries: &'a [Entry], id: &str) -> Result<(&'a str, &'a Draft), Hi
             "More than one draft uses this request UUID.",
         ));
     }
-    Ok(pair)
+    Ok(draft)
 }
 
 fn inspect(
@@ -340,10 +340,7 @@ fn inspect(
         check_base(ctx, snapshot, draft)?;
     }
     let request = if changed {
-        draft
-            .request(ctx, actor, &entry.path, request::Mode::Preview)?
-            .data["request"]
-            .clone()
+        draft.request(ctx, actor, request::Mode::Preview)?.data["request"].clone()
     } else {
         Value::Null
     };
@@ -429,7 +426,7 @@ fn check_base(ctx: &Context<'_>, snapshot: &mut Snapshot, draft: &Draft) -> Resu
 struct Selected<'a> {
     id: &'a str,
     evidence: Option<&'a Path>,
-    entry: Result<(&'a str, &'a Draft), HiveError>,
+    entry: Result<&'a Draft, HiveError>,
 }
 
 fn select(
@@ -471,9 +468,7 @@ fn apply(
             results.push(json!({"request_id":id,"outcome":"not_attempted"}));
             continue;
         }
-        match entry.and_then(|(path, draft)| {
-            draft.request(ctx, actor, path, request::Mode::Apply(evidence))
-        }) {
+        match entry.and_then(|draft| draft.request(ctx, actor, request::Mode::Apply(evidence))) {
             Ok(success) => results.push(success.data),
             Err(error) => {
                 stop = matches!(

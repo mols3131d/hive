@@ -4,6 +4,7 @@ use serde_json::json;
 use time::OffsetDateTime;
 
 use super::{CommonOptions, DoltSuccess, ErrorCode, HiveError, IssueCreateArgs};
+use crate::cli::WriteReview;
 use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
@@ -13,8 +14,8 @@ use crate::dolt::{
     scope::{require_active_area, require_active_area_at},
     workflow,
     writes::{
-        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
-        invalid, new_uuid_v7, valid_title,
+        self, Kind, Mutation, Proof, StagedMutation, TextInput, VerifiedReceipt, WriteIdentity,
+        digest, invalid, new_uuid_v7, valid_title,
     },
 };
 use crate::error::pending_commit_uncertain;
@@ -156,12 +157,25 @@ impl CreateEvidence {
     }
 }
 
+pub(in crate::dolt) struct Input<'a> {
+    pub(in crate::dolt) area: &'a str,
+    pub(in crate::dolt) actor: &'a str,
+    pub(in crate::dolt) request_id: &'a str,
+    pub(in crate::dolt) kind: &'a str,
+    pub(in crate::dolt) title: &'a str,
+    pub(in crate::dolt) body: Option<TextInput<'a>>,
+    pub(in crate::dolt) acceptance: Option<&'a str>,
+}
+
 struct Create<'a> {
-    args: &'a IssueCreateArgs,
+    request_id: &'a str,
+    actor: &'a str,
+    kind: &'a str,
+    title: &'a str,
     area: &'a str,
     workspace: &'a str,
-    body: Option<String>,
-    acceptance: Option<String>,
+    body: Option<&'a str>,
+    acceptance: Option<&'a str>,
     fingerprint: String,
     decision: CreateProof,
 }
@@ -187,97 +201,105 @@ pub(in crate::dolt) fn write_resolved(
     args: &IssueCreateArgs,
     area: &str,
 ) -> Result<DoltSuccess, HiveError> {
-    write_content(workspace, target, args, area, || {
-        let body = args
-            .file
-            .as_ref()
-            .map(|path| {
-                let bytes = read_evidence_bytes(path, MAX_BODY_BYTES).map_err(|error| {
-                    let message = if matches!(error.code, ErrorCode::ContextLimit) {
-                        "The Issue body exceeds the supported byte limit."
-                    } else {
-                        "Could not read the explicit regular Issue body file."
-                    };
-                    HiveError::new(error.code, message)
-                })?;
-                String::from_utf8(bytes).map_err(|_| invalid("The Issue body must be UTF-8."))
-            })
-            .transpose()?;
-        Ok((body, None))
-    })
-}
-
-pub(in crate::dolt) fn write_content(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
-    args: &IssueCreateArgs,
-    area: &str,
-    read: impl FnOnce() -> Result<(Option<String>, Option<String>), HiveError>,
-) -> Result<DoltSuccess, HiveError> {
-    if !is_uuid_v7(area) || !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {
-        return Err(invalid(
-            "Select an exact Area UUIDv7, a request UUID and an actor reference.",
-        ));
-    }
-    if !valid_title(&args.title) {
-        return Err(invalid(
-            "Supply a nonblank Issue title of at most 255 characters without control characters.",
-        ));
-    }
-    let (body, acceptance) = read()?;
-    if !is_issue_type(&args.kind)
-        || acceptance
-            .as_deref()
-            .is_some_and(|text| !crate::dolt::issue_update::valid_text(text))
-    {
-        return Err(invalid(
-            "Supply a supported Issue type and nonblank acceptance criteria when present.",
-        ));
-    }
-    let bytes = body.as_ref().map_or(0, String::len)
-        + acceptance
-            .as_ref()
-            .map_or(0, |text| text.len() + args.title.len());
-    if bytes > MAX_BODY_BYTES {
-        return Err(HiveError::new(
-            ErrorCode::ContextLimit,
-            "The Issue body exceeds the supported byte limit.",
-        ));
-    }
-    let body_sha256 = body.as_deref().map(|text| digest(text.as_bytes()));
-    let mut content = json!({"type": args.kind, "title": args.title, "body_sha256": body_sha256});
-    if let Some(text) = &acceptance {
-        content["acceptance_sha256"] = json!(digest(text.as_bytes()));
-    }
-    writes::review::Request {
-        kind: Kind::Create,
+    Input {
+        area,
         actor: &args.actor,
         request_id: &args.request_id,
-        fingerprint: fingerprint(
-            workspace.workspace_id(),
-            area,
-            &args.actor,
-            &args.kind,
-            &args.title,
-            body_sha256.as_deref(),
-            acceptance.as_deref(),
-        ),
-        scope: json!({"area_id": area}),
-        content,
-        effect: "Allocate one Issue number and create a backlog Issue in the selected Area.",
+        body: args.file.as_deref().map(TextInput::File),
+        kind: &args.kind,
+        title: &args.title,
+        acceptance: None,
     }
-    .run_routine(workspace, target, &args.review, |fingerprint, decision| {
-        let create = Create {
-            args,
-            area,
-            workspace: workspace.workspace_id(),
-            body,
-            acceptance,
-            fingerprint,
-            decision,
+    .write(workspace, target, &args.review)
+}
+
+impl Input<'_> {
+    pub(in crate::dolt) fn write(
+        self,
+        workspace: &crate::workspace_config::Candidate,
+        target: crate::workspace_runtime::RuntimeTarget<'_>,
+        review: &WriteReview,
+    ) -> Result<DoltSuccess, HiveError> {
+        let area = self.area;
+        if !is_uuid_v7(area) || !is_uuid(self.request_id) || !workflow::valid_ref(self.actor) {
+            return Err(invalid(
+                "Select an exact Area UUIDv7, a request UUID and an actor reference.",
+            ));
+        }
+        if !valid_title(self.title) {
+            return Err(invalid(
+                "Supply a nonblank Issue title of at most 255 characters without control characters.",
+            ));
+        }
+        let body = self.body.map(|input| input.read(read_body)).transpose()?;
+        let body = body.as_deref();
+        let acceptance = self.acceptance;
+        if !is_issue_type(self.kind)
+            || acceptance.is_some_and(|text| !crate::dolt::issue_update::valid_text(text))
+        {
+            return Err(invalid(
+                "Supply a supported Issue type and nonblank acceptance criteria when present.",
+            ));
+        }
+        let bytes =
+            body.map_or(0, str::len) + acceptance.map_or(0, |text| text.len() + self.title.len());
+        if bytes > MAX_BODY_BYTES {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                "The Issue body exceeds the supported byte limit.",
+            ));
+        }
+        let body_sha256 = body.map(|text| digest(text.as_bytes()));
+        let mut content =
+            json!({"type": self.kind, "title": self.title, "body_sha256": body_sha256});
+        if let Some(text) = acceptance {
+            content["acceptance_sha256"] = json!(digest(text.as_bytes()));
+        }
+        writes::review::Request {
+            kind: Kind::Create,
+            actor: self.actor,
+            request_id: self.request_id,
+            fingerprint: fingerprint(
+                workspace.workspace_id(),
+                area,
+                self.actor,
+                self.kind,
+                self.title,
+                body_sha256.as_deref(),
+                acceptance,
+            ),
+            scope: json!({"area_id": area}),
+            content,
+            effect: "Allocate one Issue number and create a backlog Issue in the selected Area.",
+        }
+        .run_routine(workspace, target, review, |fingerprint, decision| {
+            let create = Create {
+                request_id: self.request_id,
+                actor: self.actor,
+                title: self.title,
+                kind: self.kind,
+                area,
+                workspace: workspace.workspace_id(),
+                body,
+                acceptance,
+                fingerprint,
+                decision,
+            };
+            writes::execute(workspace, target, &create)
+        })
+    }
+}
+
+fn read_body(path: &std::path::Path) -> Result<String, HiveError> {
+    let bytes = read_evidence_bytes(path, MAX_BODY_BYTES).map_err(|error| {
+        let message = if matches!(error.code, ErrorCode::ContextLimit) {
+            "The Issue body exceeds the supported byte limit."
+        } else {
+            "Could not read the explicit regular Issue body file."
         };
-        writes::execute(workspace, target, &create)
-    })
+        HiveError::new(error.code, message)
+    })?;
+    String::from_utf8(bytes).map_err(|_| invalid("The Issue body must be UTF-8."))
 }
 
 fn fingerprint(
@@ -317,22 +339,21 @@ impl Mutation for Create<'_> {
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
             kind: Kind::Create,
-            request_id: &self.args.request_id,
+            request_id: self.request_id,
             area_id: Some(self.area),
             record_id: None,
-            actor: &self.args.actor,
+            actor: self.actor,
             fingerprint: &self.fingerprint,
             authorization_ref: self.decision.authorization_ref(|e| &e.authorization_ref),
         }
     }
 
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
-        let args = self.args;
         if self.decision.verifies(
             self.workspace,
-            &args.request_id,
+            self.request_id,
             &self.fingerprint,
-            &args.actor,
+            self.actor,
             self.area,
             now,
         ) {
@@ -422,7 +443,6 @@ impl Mutation for Create<'_> {
         now: OffsetDateTime,
         sql_time: &str,
     ) -> Result<StagedMutation, HiveError> {
-        let args = self.args;
         let result = CreateResult {
             version: 1,
             area_id: self.area.to_owned(),
@@ -442,7 +462,7 @@ impl Mutation for Create<'_> {
         db.exec_drop(
             "INSERT INTO issues (id, number, area_id, title, body, acceptance_criteria, type, status, revision, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, 'backlog', ?, ?, ?)",
-            (&result.issue_id, number, self.area, &args.title, &self.body, &self.acceptance, &args.kind, &result.issue_revision, sql_time, sql_time),
+            (&result.issue_id, number, self.area, self.title, self.body, self.acceptance, self.kind, &result.issue_revision, sql_time, sql_time),
         ).map_err(read_error)?;
         let encoded = writes::encode(&result, Kind::Create)?;
         Ok(StagedMutation {

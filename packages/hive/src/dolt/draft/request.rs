@@ -2,15 +2,12 @@
 //! between deciding which operation is permitted and hashing the input.
 use std::path::Path;
 
-use crate::cli::{
-    AgentRole, ArtifactCreateArgs, ArtifactUpdateArgs, IssueCreateArgs, IssueUpdateArgs,
-    WriteReview, draft::Record,
-};
+use crate::cli::{AgentRole, WriteReview, draft::Record};
 use crate::dolt::{
     DoltSuccess,
     artifact::{self, linked},
     issue_create, issue_update,
-    writes::invalid,
+    writes::{TextInput, invalid},
 };
 use crate::error::{ErrorCode, HiveError};
 
@@ -39,7 +36,6 @@ impl Draft {
         &self,
         ctx: &Context<'_>,
         actor: &str,
-        path: &str,
         mode: Mode<'_>,
     ) -> Result<DoltSuccess, HiveError> {
         self.validate(ctx.workspace.workspace_id(), ctx.area)?;
@@ -49,7 +45,7 @@ impl Draft {
             return Err(invalid("The draft has no changes."));
         }
         let h = &self.header;
-        let review = Box::new(WriteReview {
+        let review = WriteReview {
             role: ctx.role,
             draft_preview: matches!(mode, Mode::Preview),
             evidence_file: match mode {
@@ -57,56 +53,42 @@ impl Draft {
                 _ => None,
             },
             ..Default::default()
-        });
+        };
         let area = ctx.area;
         let workspace = ctx.workspace;
         let target = ctx.target;
-        let request_id = h.request_id.clone();
+        let request_id = h.request_id.as_str();
         let base = h.base.as_ref();
-        let criteria = &h.acceptance_criteria;
-        let if_match = |base: &super::files::Base| format!("{}={}", base.id, base.revision);
+        let criteria = h.acceptance_criteria.as_deref();
+        let body = TextInput::Draft(&self.body);
 
         match (h.record, base) {
-            (Record::Issue, None) => {
-                let args = IssueCreateArgs {
-                    area: h.area_id.clone(),
-                    kind: h.kind.clone(),
-                    title: h.title.clone(),
-                    actor: actor.into(),
-                    request_id,
-                    file: None,
-                    review,
-                    target: Default::default(),
-                };
-                issue_create::write_content(workspace, target, &args, area, || {
-                    Ok((Some(self.body.clone()), criteria.clone()))
-                })
+            (Record::Issue, None) => issue_create::Input {
+                area,
+                actor,
+                request_id,
+                kind: &h.kind,
+                title: &h.title,
+                body: Some(body),
+                acceptance: criteria,
             }
-            (Record::Issue, Some(base)) => {
-                let args = IssueUpdateArgs {
-                    issue: base.id.clone(),
-                    area: h.area_id.clone(),
-                    title: changes.contains(&"title").then(|| h.title.clone()),
-                    file: None,
-                    acceptance_file: None,
-                    priority: None,
-                    hold: None,
-                    clear_hold: false,
-                    actor: actor.into(),
-                    if_match: if_match(base),
-                    request_id,
-                    review,
-                    target: Default::default(),
-                };
-                issue_update::write_content(workspace, target, &args, area, || {
-                    Ok((
-                        changes.contains(&"body").then(|| self.body.clone()),
-                        criteria
-                            .clone()
-                            .filter(|_| changes.contains(&"acceptance_criteria")),
-                    ))
-                })
+            .write(workspace, target, &review),
+            (Record::Issue, Some(base)) => issue_update::Input {
+                area,
+                actor,
+                request_id,
+                issue: &base.id,
+                expected: Some(&base.revision),
+                title: changes.contains(&"title").then_some(h.title.as_str()),
+                body: changes.contains(&"body").then_some(body),
+                acceptance: criteria
+                    .filter(|_| changes.contains(&"acceptance_criteria"))
+                    .map(TextInput::Draft),
+                priority: None,
+                hold: None,
+                clear_hold: false,
             }
+            .write(workspace, target, &review),
             (Record::Artifact, _)
                 if let Some(link) = &h.link
                     && (link.relation == Relation::Issue
@@ -121,55 +103,33 @@ impl Draft {
                         expected_artifact_revision: base.map(|b| b.revision.clone()),
                     },
                     actor,
-                    request: &request_id,
+                    request: request_id,
                     kind: &h.kind,
                     title: &h.title,
                     body: &self.body,
                 }
                 .write(workspace, target, &review)
             }
-            (Record::Artifact, None) => {
-                let args = ArtifactCreateArgs {
-                    area: h.link.as_ref().map(|link| link.id.clone()),
-                    if_match: h.link.as_ref().and_then(|link| {
-                        link.revision.as_ref().map(|r| format!("{}={r}", link.id))
-                    }),
-                    kind: h.kind.clone(),
-                    title: h.title.clone(),
-                    file: path.into(),
-                    actor: actor.into(),
-                    request_id,
-                    review,
-                    delegation_source: None,
-                    target: Default::default(),
-                };
-                artifact::create::write_content(
-                    workspace,
-                    target,
-                    &args,
-                    args.area.as_deref(),
-                    || Ok(self.body.clone()),
-                )
+            (Record::Artifact, None) => artifact::create::Input {
+                area: h.link.as_ref().map(|link| link.id.as_str()),
+                expected: h.link.as_ref().and_then(|link| link.revision.as_deref()),
+                actor,
+                request_id,
+                kind: &h.kind,
+                title: &h.title,
+                body,
+                delegation_source: None,
             }
-            (Record::Artifact, Some(base)) => {
-                let args = ArtifactUpdateArgs {
-                    id: base.id.clone(),
-                    area: h.link.as_ref().map(|link| link.id.clone()),
-                    if_match: if_match(base),
-                    file: path.into(),
-                    actor: actor.into(),
-                    request_id,
-                    review,
-                    target: Default::default(),
-                };
-                artifact::update::write_content(
-                    workspace,
-                    target,
-                    &args,
-                    args.area.as_deref(),
-                    || Ok(self.body.clone()),
-                )
+            .write(workspace, target, &review),
+            (Record::Artifact, Some(base)) => artifact::update::Input {
+                area: h.link.as_ref().map(|link| link.id.as_str()),
+                actor,
+                request_id,
+                artifact: &base.id,
+                expected: Some(&base.revision),
+                body,
             }
+            .write(workspace, target, &review),
         }
     }
 }

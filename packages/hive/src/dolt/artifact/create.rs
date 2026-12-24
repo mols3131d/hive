@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{ArtifactCreateArgs, CommonOptions};
+use crate::cli::{ArtifactCreateArgs, CommonOptions, WriteReview};
 use crate::dolt::{
     DoltSuccess, DoltTarget, Snapshot,
     context_resolve::observe_time,
@@ -15,8 +15,8 @@ use crate::dolt::{
     scope::{require_active_area, require_active_area_at},
     workflow,
     writes::{
-        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
-        invalid, new_uuid_v7, valid_revision, valid_title,
+        self, Kind, Mutation, Proof, StagedMutation, TextInput, VerifiedReceipt, WriteIdentity,
+        digest, invalid, new_uuid_v7, valid_revision, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
@@ -204,10 +204,23 @@ impl Scope<'_> {
     }
 }
 
+pub(in crate::dolt) struct Input<'a> {
+    pub(in crate::dolt) area: Option<&'a str>,
+    pub(in crate::dolt) actor: &'a str,
+    pub(in crate::dolt) request_id: &'a str,
+    pub(in crate::dolt) expected: Option<&'a str>,
+    pub(in crate::dolt) body: TextInput<'a>,
+    pub(in crate::dolt) kind: &'a str,
+    pub(in crate::dolt) title: &'a str,
+    pub(in crate::dolt) delegation_source: Option<&'a Path>,
+}
+
 struct Create<'a> {
-    args: &'a ArtifactCreateArgs,
+    request_id: &'a str,
+    kind: &'a str,
+    title: &'a str,
     scope: Scope<'a>,
-    body: String,
+    body: &'a str,
     fingerprint: String,
     authorization: Authorization<'a>,
 }
@@ -233,7 +246,7 @@ impl Create<'_> {
             version: DELEGATED_SNAPSHOT,
             operation: current.operation,
             workspace_id: current.workspace_id,
-            request_id: self.args.request_id.clone(),
+            request_id: self.request_id.to_owned(),
             fingerprint: self.fingerprint.clone(),
             actor_ref: current.actor_ref,
             bot_id: None,
@@ -250,7 +263,7 @@ impl Create<'_> {
         };
         if !self
             .scope
-            .verifies(&evidence, &self.args.request_id, &self.fingerprint, now)
+            .verifies(&evidence, self.request_id, &self.fingerprint, now)
         {
             return Err(workflow::unverified());
         }
@@ -275,98 +288,114 @@ pub(in crate::dolt) fn write_resolved(
     args: &ArtifactCreateArgs,
     area: Option<&str>,
 ) -> Result<DoltSuccess, HiveError> {
-    write_content(workspace, target, args, area, || read_body(&args.file))
-}
-
-pub(in crate::dolt) fn write_content(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
-    args: &ArtifactCreateArgs,
-    area: Option<&str>,
-    read: impl FnOnce() -> Result<String, HiveError>,
-) -> Result<DoltSuccess, HiveError> {
     if args.delegation_source.is_some() && area.is_none() {
         return Err(invalid("Artifact delegation requires a linked Area."));
     }
-    let expected = match (
-        area,
-        args.if_match
-            .as_deref()
-            .and_then(|value| value.split_once('=')),
-    ) {
-        (None, None) if args.if_match.is_none() => None,
-        (Some(area), Some((id, rev))) if is_uuid_v7(area) && id == area && valid_revision(rev) => {
-            Some(rev)
+    let expected = match (area, args.if_match.as_deref()) {
+        (None, None) => None,
+        (Some(area), Some(value)) => {
+            Some(writes::matched_revision(area, value).ok_or_else(invalid_link)?)
         }
-        _ => {
-            return Err(invalid(
-                "For a direct link, supply an exact --area UUIDv7 and one --if-match AREA=REV. Standalone creation takes neither option.",
-            ));
-        }
+        _ => return Err(invalid_link()),
     };
-    if !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {
-        return Err(invalid("Supply a request UUID and an actor reference."));
-    }
-    if !is_artifact_kind(&args.kind) || !valid_title(&args.title) {
-        return Err(invalid(
-            "Supply a documented lowercase Artifact kind and a nonblank title of up to 255 characters without control characters.",
-        ));
-    }
-    let body = read()?;
-    if body.len() > MAX_BODY_BYTES as usize {
-        return Err(HiveError::new(
-            ErrorCode::ContextLimit,
-            "The Artifact body exceeds 64 KiB.",
-        ));
-    }
-    let scope = Scope {
-        workspace: workspace.workspace_id(),
-        actor: &args.actor,
+    Input {
         area,
-        expected,
-    };
-    let body_sha256 = digest(body.as_bytes());
-    let fingerprint = scope.fingerprint(&args.kind, &args.title, &body_sha256);
-    let execute = |fingerprint, authorization| {
-        let create = Create {
-            args,
-            scope,
-            fingerprint,
-            body,
-            authorization,
-        };
-        writes::execute(workspace, target, &create)
-    };
-    if let Some(source) = args.delegation_source.as_deref() {
-        let path = args
-            .review
-            .evidence_file
-            .as_deref()
-            .ok_or_else(workflow::unverified)?;
-        return execute(
-            fingerprint,
-            Authorization::Delegated {
-                reference: read_delegation(path)?,
-                source,
-            },
-        );
-    }
-    writes::review::Request {
-        kind: Kind::ArtifactCreate,
         actor: &args.actor,
         request_id: &args.request_id,
-        fingerprint,
-        scope: json!({"area_id": area, "expected_area_revision": expected}),
-        content: json!({"kind": args.kind, "title": args.title, "body_sha256": body_sha256}),
-        effect: if area.is_some() {
-            "Create one Artifact, link it directly to the Area and advance the Area revision."
-        } else {
-            "Create one standalone Artifact."
-        },
+        body: TextInput::File(&args.file),
+        expected,
+        kind: &args.kind,
+        title: &args.title,
+        delegation_source: args.delegation_source.as_deref(),
     }
-    .run_routine(workspace, target, &args.review, |fingerprint, proof| {
-        execute(fingerprint, Authorization::Request(proof))
-    })
+    .write(workspace, target, &args.review)
+}
+
+fn invalid_link() -> HiveError {
+    invalid(
+        "For a direct link, supply an exact --area UUIDv7 and one --if-match AREA=REV. Standalone creation takes neither option.",
+    )
+}
+
+impl Input<'_> {
+    pub(in crate::dolt) fn write(
+        self,
+        workspace: &crate::workspace_config::Candidate,
+        target: crate::workspace_runtime::RuntimeTarget<'_>,
+        review: &WriteReview,
+    ) -> Result<DoltSuccess, HiveError> {
+        let area = self.area;
+        let expected = match (area, self.expected) {
+            (None, None) => None,
+            (Some(id), Some(rev)) if is_uuid_v7(id) && valid_revision(rev) => Some(rev),
+            _ => return Err(invalid_link()),
+        };
+        if !is_uuid(self.request_id) || !workflow::valid_ref(self.actor) {
+            return Err(invalid("Supply a request UUID and an actor reference."));
+        }
+        if !is_artifact_kind(self.kind) || !valid_title(self.title) {
+            return Err(invalid(
+                "Supply a documented lowercase Artifact kind and a nonblank title of up to 255 characters without control characters.",
+            ));
+        }
+        let body = self.body.read(read_body)?;
+        let body = body.as_ref();
+        if body.len() > MAX_BODY_BYTES as usize {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                "The Artifact body exceeds 64 KiB.",
+            ));
+        }
+        let scope = Scope {
+            workspace: workspace.workspace_id(),
+            actor: self.actor,
+            area,
+            expected,
+        };
+        let body_sha256 = digest(body.as_bytes());
+        let fingerprint = scope.fingerprint(self.kind, self.title, &body_sha256);
+        let execute = |fingerprint, authorization| {
+            let create = Create {
+                request_id: self.request_id,
+                title: self.title,
+                kind: self.kind,
+                scope,
+                fingerprint,
+                body,
+                authorization,
+            };
+            writes::execute(workspace, target, &create)
+        };
+        if let Some(source) = self.delegation_source {
+            let path = review
+                .evidence_file
+                .as_deref()
+                .ok_or_else(workflow::unverified)?;
+            return execute(
+                fingerprint,
+                Authorization::Delegated {
+                    reference: read_delegation(path)?,
+                    source,
+                },
+            );
+        }
+        writes::review::Request {
+            kind: Kind::ArtifactCreate,
+            actor: self.actor,
+            request_id: self.request_id,
+            fingerprint,
+            scope: json!({"area_id": area, "expected_area_revision": expected}),
+            content: json!({"kind": self.kind, "title": self.title, "body_sha256": body_sha256}),
+            effect: if area.is_some() {
+                "Create one Artifact, link it directly to the Area and advance the Area revision."
+            } else {
+                "Create one standalone Artifact."
+            },
+        }
+        .run_routine(workspace, target, review, |fingerprint, proof| {
+            execute(fingerprint, Authorization::Request(proof))
+        })
+    }
 }
 
 impl Mutation for Create<'_> {
@@ -375,7 +404,7 @@ impl Mutation for Create<'_> {
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
             kind: Kind::ArtifactCreate,
-            request_id: &self.args.request_id,
+            request_id: self.request_id,
             area_id: self.scope.area,
             record_id: None,
             actor: self.scope.actor,
@@ -400,7 +429,7 @@ impl Mutation for Create<'_> {
             return Ok(());
         };
         if matches!(proof, Proof::Reviewed(evidence) if evidence.version != 1)
-            || !proof.verifies(self.scope, &self.args.request_id, &self.fingerprint, now)
+            || !proof.verifies(self.scope, self.request_id, &self.fingerprint, now)
         {
             return Err(workflow::unverified());
         }
@@ -487,7 +516,7 @@ impl Mutation for Create<'_> {
         db.exec_drop(
             "INSERT INTO artifacts (id, kind, title, body, author_ref, revision, created_at, substantive_updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (&artifact, &self.args.kind, &self.args.title, &self.body, self.scope.actor, &revision, sql_time, sql_time),
+            (&artifact, self.kind, self.title, self.body, self.scope.actor, &revision, sql_time, sql_time),
         ).map_err(read_error)?;
         let area_revision = if let (Some(area), Some(expected)) =
             (self.scope.area, self.scope.expected)
@@ -764,21 +793,9 @@ mod tests {
             area: Some("01900000-0000-7000-8000-000000000002"),
             expected: Some("area-r1"),
         };
-        let args = ArtifactCreateArgs {
-            area: scope.area.map(str::to_owned),
-            if_match: Some(format!("{}=area-r1", scope.area.unwrap())),
-            kind: "report".into(),
-            title: "Fixture".into(),
-            file: scratch.path().join("artifact.md"),
-            actor: scope.actor.into(),
-            request_id: "01900000-0000-7000-8000-000000000003".into(),
-            review: Box::new(crate::cli::WriteReview {
-                evidence_file: Some(scratch.path().join("reference.json")),
-                ..Default::default()
-            }),
-            delegation_source: Some(source.clone()),
-            target: Default::default(),
-        };
+        let request_id = "01900000-0000-7000-8000-000000000003";
+        let kind = "report";
+        let title = "Fixture";
         let reference = DelegationReference {
             version: 1,
             authorization_ref: "fixture-auth".into(),
@@ -797,10 +814,12 @@ mod tests {
         let publish = |value: &Value| std::fs::write(&source, value.to_string()).unwrap();
         publish(&current);
         let create = Create {
-            args: &args,
+            request_id,
+            kind,
+            title,
             scope,
-            body: String::new(),
-            fingerprint: scope.fingerprint(&args.kind, &args.title, &digest(b"")),
+            body: "",
+            fingerprint: scope.fingerprint(kind, title, &digest(b"")),
             authorization: Authorization::Delegated {
                 reference,
                 source: &source,
@@ -810,7 +829,7 @@ mod tests {
         let staged = create.write_evidence(now).unwrap();
         let historical: CreateProof = serde_json::from_str(&staged).unwrap();
         assert!(historical.routine().is_none());
-        assert!(historical.verifies(scope, &args.request_id, &create.fingerprint, now));
+        assert!(historical.verifies(scope, request_id, &create.fingerprint, now));
         create.verify_commit_delegation(&staged).unwrap();
 
         current["issuer_ref"] = json!("fixture-replacement-issuer");

@@ -36,4 +36,4 @@ mod linux;
 pub(super) use linux::{KIND, ScopedUpdate, check_scope, verify_effect};
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::{write_content, write_resolved};
+pub(super) use linux::{Input, write_resolved};

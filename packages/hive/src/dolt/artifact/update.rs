@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{ArtifactUpdateArgs, CommonOptions};
+use crate::cli::{ArtifactUpdateArgs, CommonOptions, WriteReview};
 use crate::dolt::{
     DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
@@ -11,8 +11,8 @@ use crate::dolt::{
     scope::{require_active_area, require_active_area_at},
     workflow,
     writes::{
-        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
-        invalid, new_uuid_v7, valid_revision, valid_title,
+        self, Kind, Mutation, Proof, StagedMutation, TextInput, VerifiedReceipt, WriteIdentity,
+        digest, invalid, new_uuid_v7, valid_revision, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
@@ -150,10 +150,19 @@ impl Scope<'_> {
     }
 }
 
+pub(in crate::dolt) struct Input<'a> {
+    pub(in crate::dolt) area: Option<&'a str>,
+    pub(in crate::dolt) actor: &'a str,
+    pub(in crate::dolt) request_id: &'a str,
+    pub(in crate::dolt) expected: Option<&'a str>,
+    pub(in crate::dolt) body: TextInput<'a>,
+    pub(in crate::dolt) artifact: &'a str,
+}
+
 struct Update<'a> {
     scope: Scope<'a>,
     request: &'a str,
-    body: String,
+    body: &'a str,
     fingerprint: String,
     proof: UpdateProof,
 }
@@ -175,67 +184,76 @@ pub(in crate::dolt) fn write_resolved(
     args: &ArtifactUpdateArgs,
     area: Option<&str>,
 ) -> Result<DoltSuccess, HiveError> {
-    write_content(workspace, target, args, area, || read_body(&args.file))
-}
-
-pub(in crate::dolt) fn write_content(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
-    args: &ArtifactUpdateArgs,
-    area: Option<&str>,
-    read: impl FnOnce() -> Result<String, HiveError>,
-) -> Result<DoltSuccess, HiveError> {
-    if !is_uuid_v7(&args.id) || area.is_some_and(|id| !is_uuid_v7(id)) {
-        return Err(invalid(
-            "Supply exact lowercase UUIDv7 Artifact and optional Area IDs.",
-        ));
-    }
-    let expected = args
-        .if_match
-        .split_once('=')
-        .filter(|(id, rev)| *id == args.id && valid_revision(rev))
-        .map(|(_, rev)| rev)
-        .ok_or_else(|| invalid("Supply one exact --if-match ARTIFACT=REV."))?;
-    if !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {
-        return Err(invalid("Supply a request UUID and an actor reference."));
-    }
-
-    let body = read()?;
-    if body.len() > MAX_BODY_BYTES as usize {
-        return Err(HiveError::new(
-            ErrorCode::ContextLimit,
-            "The Artifact body exceeds 64 KiB.",
-        ));
-    }
-    let scope = Scope {
-        workspace: workspace.workspace_id(),
+    Input {
         area,
-        artifact: &args.id,
-        actor: &args.actor,
-        expected,
-    };
-    let body_sha256 = digest(body.as_bytes());
-    writes::review::Request {
-        kind: Kind::ArtifactUpdate,
         actor: &args.actor,
         request_id: &args.request_id,
-        fingerprint: scope.fingerprint(&body_sha256),
-        scope: json!({
-            "area_id": area, "artifact_id": args.id, "expected_artifact_revision": expected,
-        }),
-        content: json!({"body_sha256": body_sha256}),
-        effect: "Replace the Artifact body and advance its revision without changing links.",
+        body: TextInput::File(&args.file),
+        artifact: &args.id,
+        expected: writes::matched_revision(&args.id, &args.if_match),
     }
-    .run_routine(workspace, target, &args.review, |fingerprint, proof| {
-        let update = Update {
-            fingerprint,
-            scope,
-            request: &args.request_id,
-            body,
-            proof,
+    .write(workspace, target, &args.review)
+}
+
+impl Input<'_> {
+    pub(in crate::dolt) fn write(
+        self,
+        workspace: &crate::workspace_config::Candidate,
+        target: crate::workspace_runtime::RuntimeTarget<'_>,
+        review: &WriteReview,
+    ) -> Result<DoltSuccess, HiveError> {
+        let area = self.area;
+        if !is_uuid_v7(self.artifact) || area.is_some_and(|id| !is_uuid_v7(id)) {
+            return Err(invalid(
+                "Supply exact lowercase UUIDv7 Artifact and optional Area IDs.",
+            ));
+        }
+        let expected = self
+            .expected
+            .filter(|revision| valid_revision(revision))
+            .ok_or_else(|| invalid("Supply one exact --if-match ARTIFACT=REV."))?;
+        if !is_uuid(self.request_id) || !workflow::valid_ref(self.actor) {
+            return Err(invalid("Supply a request UUID and an actor reference."));
+        }
+
+        let body = self.body.read(read_body)?;
+        let body = body.as_ref();
+        if body.len() > MAX_BODY_BYTES as usize {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                "The Artifact body exceeds 64 KiB.",
+            ));
+        }
+        let scope = Scope {
+            workspace: workspace.workspace_id(),
+            area,
+            artifact: self.artifact,
+            actor: self.actor,
+            expected,
         };
-        writes::execute(workspace, target, &update)
-    })
+        let body_sha256 = digest(body.as_bytes());
+        writes::review::Request {
+            kind: Kind::ArtifactUpdate,
+            actor: self.actor,
+            request_id: self.request_id,
+            fingerprint: scope.fingerprint(&body_sha256),
+            scope: json!({
+                "area_id": area, "artifact_id": self.artifact, "expected_artifact_revision": expected,
+            }),
+            content: json!({"body_sha256": body_sha256}),
+            effect: "Replace the Artifact body and advance its revision without changing links.",
+        }
+        .run_routine(workspace, target, review, |fingerprint, proof| {
+            let update = Update {
+                fingerprint,
+                scope,
+                request: self.request_id,
+                body,
+                proof,
+            };
+            writes::execute(workspace, target, &update)
+        })
+    }
 }
 
 impl Mutation for Update<'_> {
@@ -307,7 +325,7 @@ impl Mutation for Update<'_> {
                 "SELECT kind, title, author_ref, revision, archived_at IS NOT NULL,
                         archive_reason IS NOT NULL, CAST(body AS BINARY) = CAST(? AS BINARY)
                  FROM artifacts WHERE CAST(id AS BINARY) = ? LIMIT 2",
-                (&self.body, self.scope.artifact),
+                (self.body, self.scope.artifact),
             )
             .map_err(read_error)?;
         let [(kind, title, author, revision, archived, has_reason, same_body)] = rows.as_slice()
@@ -350,7 +368,7 @@ impl Mutation for Update<'_> {
             "UPDATE artifacts SET body = ?, revision = ?, substantive_updated_at = ?
              WHERE CAST(id AS BINARY) = ? AND CAST(revision AS BINARY) = ?",
             (
-                &self.body,
+                self.body,
                 &revision,
                 sql_time,
                 self.scope.artifact,

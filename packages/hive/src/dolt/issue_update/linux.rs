@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use super::{CommonOptions, DoltSuccess, IssueUpdateArgs, MAX_TEXT_BYTES, valid_text};
+use crate::cli::WriteReview;
 use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
@@ -14,8 +15,8 @@ use crate::dolt::{
     scope::{require_active_area, require_active_area_at},
     workflow,
     writes::{
-        self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
-        invalid, new_uuid_v7, valid_revision, valid_title,
+        self, Kind, Mutation, Proof, StagedMutation, TextInput, VerifiedReceipt, WriteIdentity,
+        digest, invalid, new_uuid_v7, valid_revision, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
@@ -173,12 +174,30 @@ impl Scope<'_> {
     }
 }
 
+pub(in crate::dolt) struct Input<'a> {
+    pub(in crate::dolt) area: &'a str,
+    pub(in crate::dolt) actor: &'a str,
+    pub(in crate::dolt) request_id: &'a str,
+    pub(in crate::dolt) issue: &'a str,
+    pub(in crate::dolt) expected: Option<&'a str>,
+    pub(in crate::dolt) title: Option<&'a str>,
+    pub(in crate::dolt) body: Option<TextInput<'a>>,
+    pub(in crate::dolt) acceptance: Option<TextInput<'a>>,
+    pub(in crate::dolt) priority: Option<u8>,
+    pub(in crate::dolt) hold: Option<&'a str>,
+    pub(in crate::dolt) clear_hold: bool,
+}
+
 struct Update<'a> {
     scope: Scope<'a>,
     expected: &'a str,
-    args: &'a IssueUpdateArgs,
-    body: Option<String>,
-    acceptance: Option<String>,
+    request_id: &'a str,
+    title: Option<&'a str>,
+    priority: Option<u8>,
+    hold: Option<&'a str>,
+    clear_hold: bool,
+    body: Option<&'a str>,
+    acceptance: Option<&'a str>,
     values: Values,
     fingerprint: String,
     decision: UpdateProof,
@@ -205,120 +224,143 @@ pub(in crate::dolt) fn write_resolved(
     args: &IssueUpdateArgs,
     area: &str,
 ) -> Result<DoltSuccess, HiveError> {
-    write_content(workspace, target, args, area, || {
-        let body = read_file(args.file.as_deref(), MAX_REQUEST_BYTES)?;
-        let acceptance = read_file(args.acceptance_file.as_deref(), MAX_TEXT_BYTES)?;
-        Ok((body, acceptance))
-    })
-}
-
-pub(in crate::dolt) fn write_content(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
-    args: &IssueUpdateArgs,
-    area: &str,
-    read: impl FnOnce() -> Result<(Option<String>, Option<String>), HiveError>,
-) -> Result<DoltSuccess, HiveError> {
-    if !is_uuid_v7(area)
-        || !is_uuid_v7(&args.issue)
-        || !is_uuid(&args.request_id)
-        || !workflow::valid_ref(&args.actor)
-    {
-        return Err(invalid(
-            "Select exact Area and Issue UUIDv7s, a request UUID and an actor reference.",
-        ));
-    }
-    let expected = args
-        .if_match
-        .split_once('=')
-        .filter(|(issue, revision)| *issue == args.issue && valid_revision(revision))
-        .map(|(_, revision)| revision)
-        .ok_or_else(|| invalid("Supply one Issue revision as --if-match ISSUE=REV."))?;
-    let scope = Scope {
-        workspace: workspace.workspace_id(),
-        actor: &args.actor,
+    Input {
         area,
-        issue: &args.issue,
-    };
-
-    if args
-        .title
-        .as_deref()
-        .is_some_and(|title| !valid_title(title))
-    {
-        return Err(invalid(
-            "Supply a nonblank Issue title of at most 255 characters without control characters.",
-        ));
-    }
-    if args.hold.as_deref().is_some_and(|hold| !valid_hold(hold)) {
-        return Err(invalid(
-            "Supply a nonblank Issue hold reason without control characters, within the supported byte limit.",
-        ));
-    }
-    let (body, acceptance) = read()?;
-    if acceptance.as_deref().is_some_and(|text| !valid_text(text)) {
-        return Err(invalid(
-            "An explicit Issue acceptance file must contain nonblank criteria.",
-        ));
-    }
-    let bytes = [&args.title, &body, &acceptance, &args.hold]
-        .into_iter()
-        .filter_map(Option::as_ref)
-        .map(String::len)
-        .sum::<usize>();
-    if bytes > MAX_REQUEST_BYTES {
-        return Err(HiveError::new(
-            ErrorCode::ContextLimit,
-            "The Issue edit exceeds the supported byte limit.",
-        ));
-    }
-    let hold = match &args.hold {
-        Some(reason) => json!([digest(reason.as_bytes())]),
-        None if args.clear_hold => json!([null]),
-        None => Value::Null,
-    };
-    let values = [
-        json!(args.title),
-        json!(text_digest(body.as_deref())),
-        json!(text_digest(acceptance.as_deref())),
-        json!(args.priority),
-        hold,
-    ];
-    if values.iter().all(Value::is_null) {
-        return Err(invalid("Supply at least one Issue edit."));
-    }
-    let [title, body_sha256, acceptance_sha256, priority, hold_edit] = &values;
-    writes::review::Request {
-        kind: Kind::Update,
-        actor: scope.actor,
+        actor: &args.actor,
         request_id: &args.request_id,
-        fingerprint: scope.fingerprint(expected, &values),
-        scope: json!({"area_id": area, "issue_id": args.issue, "expected_issue_revision": expected}),
-        content: json!({
-            "title": title, "body_sha256": body_sha256, "acceptance_sha256": acceptance_sha256,
-            "priority": priority, "hold_edit": hold_edit,
-        }),
-        effect: "Update specified fields and advance the Issue revision. Null keeps a field. A hold edit of [null] clears it.",
+        body: args.file.as_deref().map(TextInput::File),
+        issue: &args.issue,
+        expected: writes::matched_revision(&args.issue, &args.if_match),
+        title: args.title.as_deref(),
+        acceptance: args.acceptance_file.as_deref().map(TextInput::File),
+        priority: args.priority,
+        hold: args.hold.as_deref(),
+        clear_hold: args.clear_hold,
     }
-    .run_routine(workspace, target, &args.review, |fingerprint, decision| {
-        let update = Update { scope, expected, args, body, acceptance, values, fingerprint, decision };
-        writes::execute(workspace, target, &update)
-    })
+    .write(workspace, target, &args.review)
 }
 
-fn read_file(path: Option<&Path>, limit: usize) -> Result<Option<String>, HiveError> {
-    path.map(|path| {
-        let bytes = read_evidence_bytes(path, limit).map_err(|error| {
-            let message = if matches!(error.code, ErrorCode::ContextLimit) {
-                "An Issue edit file exceeds its supported byte limit."
-            } else {
-                "Could not read the explicit regular Issue edit file."
+impl Input<'_> {
+    pub(in crate::dolt) fn write(
+        self,
+        workspace: &crate::workspace_config::Candidate,
+        target: crate::workspace_runtime::RuntimeTarget<'_>,
+        review: &WriteReview,
+    ) -> Result<DoltSuccess, HiveError> {
+        let area = self.area;
+        if !is_uuid_v7(area)
+            || !is_uuid_v7(self.issue)
+            || !is_uuid(self.request_id)
+            || !workflow::valid_ref(self.actor)
+        {
+            return Err(invalid(
+                "Select exact Area and Issue UUIDv7s, a request UUID and an actor reference.",
+            ));
+        }
+        let expected = self
+            .expected
+            .filter(|revision| valid_revision(revision))
+            .ok_or_else(|| invalid("Supply one Issue revision as --if-match ISSUE=REV."))?;
+        let scope = Scope {
+            workspace: workspace.workspace_id(),
+            actor: self.actor,
+            area,
+            issue: self.issue,
+        };
+
+        if self.title.is_some_and(|title| !valid_title(title)) {
+            return Err(invalid(
+                "Supply a nonblank Issue title of at most 255 characters without control characters.",
+            ));
+        }
+        if self.hold.is_some_and(|hold| !valid_hold(hold)) {
+            return Err(invalid(
+                "Supply a nonblank Issue hold reason without control characters, within the supported byte limit.",
+            ));
+        }
+        let body = self
+            .body
+            .map(|input| input.read(|path| read_file(path, MAX_REQUEST_BYTES)))
+            .transpose()?;
+        let acceptance = self
+            .acceptance
+            .map(|input| input.read(|path| read_file(path, MAX_TEXT_BYTES)))
+            .transpose()?;
+        let (body, acceptance) = (body.as_deref(), acceptance.as_deref());
+        if acceptance.is_some_and(|text| !valid_text(text)) {
+            return Err(invalid(
+                "An explicit Issue acceptance file must contain nonblank criteria.",
+            ));
+        }
+        let bytes = [self.title, body, acceptance, self.hold]
+            .into_iter()
+            .flatten()
+            .map(str::len)
+            .sum::<usize>();
+        if bytes > MAX_REQUEST_BYTES {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                "The Issue edit exceeds the supported byte limit.",
+            ));
+        }
+        let hold = match self.hold {
+            Some(reason) => json!([digest(reason.as_bytes())]),
+            None if self.clear_hold => json!([null]),
+            None => Value::Null,
+        };
+        let values = [
+            json!(self.title),
+            json!(text_digest(body)),
+            json!(text_digest(acceptance)),
+            json!(self.priority),
+            hold,
+        ];
+        if values.iter().all(Value::is_null) {
+            return Err(invalid("Supply at least one Issue edit."));
+        }
+        let [title, body_sha256, acceptance_sha256, priority, hold_edit] = &values;
+        writes::review::Request {
+            kind: Kind::Update,
+            actor: scope.actor,
+            request_id: self.request_id,
+            fingerprint: scope.fingerprint(expected, &values),
+            scope: json!({"area_id": area, "issue_id": self.issue, "expected_issue_revision": expected}),
+            content: json!({
+                "title": title, "body_sha256": body_sha256, "acceptance_sha256": acceptance_sha256,
+                "priority": priority, "hold_edit": hold_edit,
+            }),
+            effect: "Update specified fields and advance the Issue revision. Null keeps a field. A hold edit of [null] clears it.",
+        }
+        .run_routine(workspace, target, review, |fingerprint, decision| {
+            let update = Update {
+                scope,
+                expected,
+                request_id: self.request_id,
+                title: self.title,
+                priority: self.priority,
+                hold: self.hold,
+                clear_hold: self.clear_hold,
+                body,
+                acceptance,
+                values,
+                fingerprint,
+                decision,
             };
-            HiveError::new(error.code, message)
-        })?;
-        String::from_utf8(bytes).map_err(|_| invalid("Issue edit files must be UTF-8."))
-    })
-    .transpose()
+            writes::execute(workspace, target, &update)
+        })
+    }
+}
+
+fn read_file(path: &Path, limit: usize) -> Result<String, HiveError> {
+    let bytes = read_evidence_bytes(path, limit).map_err(|error| {
+        let message = if matches!(error.code, ErrorCode::ContextLimit) {
+            "An Issue edit file exceeds its supported byte limit."
+        } else {
+            "Could not read the explicit regular Issue edit file."
+        };
+        HiveError::new(error.code, message)
+    })?;
+    String::from_utf8(bytes).map_err(|_| invalid("Issue edit files must be UTF-8."))
 }
 
 fn valid_hold(reason: &str) -> bool {
@@ -339,7 +381,7 @@ impl Mutation for Update<'_> {
     fn identity(&self) -> WriteIdentity<'_> {
         WriteIdentity {
             kind: Kind::Update,
-            request_id: &self.args.request_id,
+            request_id: self.request_id,
             area_id: Some(self.scope.area),
             record_id: Some(self.scope.issue),
             actor: self.scope.actor,
@@ -351,7 +393,7 @@ impl Mutation for Update<'_> {
     fn verify_decision(&self, now: OffsetDateTime) -> Result<(), HiveError> {
         self.scope.verify(
             &self.decision,
-            &self.args.request_id,
+            self.request_id,
             &self.fingerprint,
             self.expected,
             now,
@@ -397,10 +439,7 @@ impl Mutation for Update<'_> {
                 !self.values[index].is_null() && self.values[index] != before[index]
             })
             .collect::<Vec<_>>();
-        issue.check_changes(
-            &changed,
-            self.acceptance.as_deref().or(issue.acceptance.as_deref()),
-        )
+        issue.check_changes(&changed, self.acceptance.or(issue.acceptance.as_deref()))
     }
 
     fn stage(
@@ -426,8 +465,8 @@ impl Mutation for Update<'_> {
              hold_reason = CASE WHEN ? THEN NULL ELSE COALESCE(?, hold_reason) END,
              revision = ?, updated_at = ?
              WHERE CAST(id AS BINARY) = ? AND CAST(area_id AS BINARY) = ? AND CAST(revision AS BINARY) = ?",
-            (&self.args.title, &self.body, &self.acceptance, self.args.priority,
-             self.args.clear_hold, &self.args.hold, &result.issue_revision, sql_time,
+            (self.title, self.body, self.acceptance, self.priority,
+             self.clear_hold, self.hold, &result.issue_revision, sql_time,
              self.scope.issue, self.scope.area, self.expected),
         ).map_err(read_error)?;
         if db.affected_rows() != 1 {

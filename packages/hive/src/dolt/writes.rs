@@ -7,6 +7,7 @@ mod transfer;
 pub(crate) use pending::Pending;
 pub(crate) use transfer::verify_transfer_receipts;
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use mysql::{Transaction, TxOpts, prelude::Queryable};
@@ -1142,6 +1143,30 @@ pub(super) fn digest(bytes: &[u8]) -> String {
 
 pub(super) fn invalid(message: &'static str) -> HiveError {
     HiveError::new(ErrorCode::InvalidArgument, message)
+}
+
+// Read explicit files only after operation-specific metadata checks.
+// Drafts already hold the exact bytes reviewed by the caller.
+pub(super) enum TextInput<'a> {
+    File(&'a Path),
+    Draft(&'a str),
+}
+
+impl<'a> TextInput<'a> {
+    pub(super) fn read(
+        self,
+        read_file: impl FnOnce(&Path) -> Result<String, HiveError>,
+    ) -> Result<Cow<'a, str>, HiveError> {
+        match self {
+            Self::File(path) => read_file(path).map(Cow::Owned),
+            Self::Draft(text) => Ok(Cow::Borrowed(text)),
+        }
+    }
+}
+
+pub(super) fn matched_revision<'a>(id: &str, value: &'a str) -> Option<&'a str> {
+    let (target, revision) = value.split_once('=')?;
+    (target == id).then_some(revision)
 }
 
 pub(super) fn valid_revision(revision: &str) -> bool {
