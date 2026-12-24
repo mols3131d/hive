@@ -1,15 +1,25 @@
-use std::ffi::{OsStr, OsString};
-use std::fmt::Write as _;
-use std::fs::{self, File, Metadata, OpenOptions, Permissions};
+mod launch;
+mod migration;
+mod pending;
+mod process;
+mod recovery;
+pub(crate) mod transfer;
+
+use launch::{path_flag, spawn_configured, verify_server_launch};
+use process::{
+    exited, owns_listener, owns_store, pidfd, proc_dir, send_signal, stop_child, verify_pidfd,
+    wait_for_listener,
+};
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::num::NonZeroU16;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,10 +39,6 @@ use crate::workspace_state::{
 const WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(25);
 const DATABASE: &str = "db";
-const SERVER_CONFIG: &str = "server-config.yaml";
-const CONFIG_ID: &str = "config-id";
-const CONFIG_SEALS: i32 =
-    libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
 
 pub(super) fn run<Resolve>(
     options: &CommonOptions,
@@ -308,14 +314,7 @@ fn start(
         regular(&run, "privileges.db")?
             .sync_all()
             .map_err(io_error)?;
-        let bytes = server_config(&db.path, &run.path, port)?;
-        let config = seal_config(&bytes)?;
-        write_new(&run, SERVER_CONFIG, &bytes)?;
-        let identity = config_identity(config.as_raw_fd(), &config.metadata().map_err(io_error)?);
-        write_new(&run, CONFIG_ID, identity.as_bytes())?;
-        require_private_dir(&run)?;
-        require_private_file(&regular(&run, SERVER_CONFIG)?)?;
-        require_private_file(&regular(&run, CONFIG_ID)?)?;
+        let config = launch::prepare(&db.path, &run, port)?;
         sync(&run)?;
         check_selection()?;
         record_launch_intent(state, &run, db, &nonce)?;
@@ -805,11 +804,6 @@ fn schema_mismatch() -> HiveError {
     )
 }
 
-mod migration;
-mod pending;
-mod recovery;
-pub(crate) mod transfer;
-
 fn verify(
     server: &Server,
     state: &ScopedDirectory,
@@ -880,170 +874,6 @@ fn verify_with<T>(
     read(&mut snapshot, &check)
 }
 
-fn owns_store(proc: &Path, noms: &ScopedDirectory, pid: i32) -> Result<bool, HiveError> {
-    let store_lock = regular(noms, "LOCK")?.metadata().map_err(io_error)?;
-    for entry in fs::read_dir(proc.join("fd")).map_err(io_error)? {
-        let entry = entry.map_err(io_error)?;
-        let Ok(file) = fs::metadata(entry.path()) else {
-            continue;
-        };
-        if (file.dev(), file.ino()) != (store_lock.dev(), store_lock.ino()) {
-            continue;
-        }
-        let info =
-            fs::read_to_string(proc.join("fdinfo").join(entry.file_name())).map_err(io_error)?;
-        let pid = pid.to_string();
-        if info.lines().filter_map(|line| line.strip_prefix("lock:")).any(|lock| {
-            let fields: Vec<_> = lock.split_ascii_whitespace().collect();
-            matches!(fields.get(1..5), Some(["FLOCK", "ADVISORY", "WRITE", owner]) if *owner == pid)
-        }) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn owns_listener(proc: &Path, port: NonZeroU16) -> Result<bool, HiveError> {
-    let ours = fs::metadata("/proc/self/ns/net").map_err(io_error)?;
-    let theirs = fs::metadata(proc.join("ns/net")).map_err(io_error)?;
-    if (ours.dev(), ours.ino()) != (theirs.dev(), theirs.ino()) {
-        return Ok(false);
-    }
-    let sockets: Vec<_> = fs::read_dir(proc.join("fd"))
-        .map_err(io_error)?
-        .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
-        .filter_map(|target| {
-            target
-                .to_str()?
-                .strip_prefix("socket:[")?
-                .strip_suffix(']')
-                .map(str::to_owned)
-        })
-        .collect();
-    let mut listeners = Vec::new();
-    for protocol in ["tcp", "tcp6"] {
-        let table = fs::read_to_string(proc.join("net").join(protocol)).map_err(io_error)?;
-        for line in table.lines().skip(1) {
-            let fields: Vec<_> = line.split_ascii_whitespace().collect();
-            if fields.len() >= 10
-                && fields[3] == "0A"
-                && sockets.iter().any(|inode| inode == fields[9])
-            {
-                listeners.push(fields[1].to_owned());
-            }
-        }
-    }
-    let unix = fs::read_to_string(proc.join("net/unix")).map_err(io_error)?;
-    let unix_listener = unix.lines().skip(1).any(|line| {
-        let fields: Vec<_> = line.split_ascii_whitespace().collect();
-        fields.len() >= 7
-            && fields[3] == "00010000"
-            && sockets.iter().any(|inode| inode == fields[6])
-    });
-    Ok(!unix_listener && listeners == [format!("0100007F:{:04X}", port.get())])
-}
-
-fn wait_for_listener(handle: &OwnedFd, process: &Path, port: NonZeroU16) -> Result<(), HiveError> {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if exited(handle, Duration::ZERO)? {
-            return Err(unavailable("Dolt exited before becoming ready."));
-        }
-        if owns_listener(process, port)? {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(unavailable(
-                "Dolt did not acquire the requested loopback listener.",
-            ));
-        }
-        thread::sleep(RETRY);
-    }
-}
-
-fn pidfd(pid: i32) -> Result<OwnedFd, HiveError> {
-    // SAFETY: pidfd_open takes a PID and flags only.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if fd < 0 {
-        return Err(unavailable("Could not acquire a Linux process handle."));
-    }
-    // SAFETY: successful pidfd_open returned a new owned descriptor.
-    let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    verify_pidfd(&handle, pid)?;
-    Ok(handle)
-}
-
-fn verify_pidfd(handle: &OwnedFd, pid: i32) -> Result<(), HiveError> {
-    // The kernel translates Pid to this procfs mount's PID namespace.
-    // Match that view before trusting evidence from /proc/<pid>.
-    let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", handle.as_raw_fd()))
-        .map_err(|_| unverified("The pidfd's procfs identity is unavailable."))?;
-    if !pidfd_matches(&info, pid) {
-        return Err(unverified(
-            "The pidfd does not identify the selected PID in procfs.",
-        ));
-    }
-    Ok(())
-}
-
-fn pidfd_matches(info: &str, pid: i32) -> bool {
-    let mut fields = info.lines().filter_map(|line| line.strip_prefix("Pid:"));
-    pid > 0
-        && fields
-            .next()
-            .and_then(|value| value.trim().parse::<i32>().ok())
-            == Some(pid)
-        && fields.next().is_none()
-}
-
-fn send_signal(handle: &OwnedFd, signal: i32) -> Result<(), HiveError> {
-    // SAFETY: the descriptor remains open and the optional siginfo pointer is null.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            handle.as_raw_fd(),
-            signal,
-            0usize,
-            0,
-        )
-    };
-    if result != 0 {
-        return Err(unavailable(
-            "Could not signal the owned Linux process handle.",
-        ));
-    }
-    Ok(())
-}
-
-fn exited(handle: &OwnedFd, timeout: Duration) -> Result<bool, HiveError> {
-    let mut fd = libc::pollfd {
-        fd: handle.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: poll receives one initialized descriptor held alive by handle.
-    let result = unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as i32) };
-    if result < 0 || fd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
-        return Err(unavailable("Could not observe Linux process exit."));
-    }
-    Ok(fd.revents & libc::POLLIN != 0)
-}
-
-fn stop_child(handle: &OwnedFd, child: &mut Child) -> Result<(), HiveError> {
-    if !exited(handle, Duration::ZERO)? {
-        send_signal(handle, libc::SIGTERM)?;
-        if !exited(handle, WAIT)? {
-            return Err(unavailable("Dolt exit was not confirmed."));
-        }
-    }
-    child.wait().map_err(io_error)?;
-    Ok(())
-}
-
-fn proc_dir(pid: i32) -> PathBuf {
-    PathBuf::from(format!("/proc/{pid}"))
-}
-
 fn boot() -> Result<String, HiveError> {
     read_uuid("/proc/sys/kernel/random/boot_id")
 }
@@ -1068,178 +898,6 @@ fn credential_name(role: &str, nonce: &str) -> String {
 
 fn reader_name(nonce: &str) -> String {
     credential_name("reader", nonce)
-}
-
-fn path_flag(flag: &str, path: &Path) -> OsString {
-    let mut arg = OsString::from(flag);
-    arg.push(path);
-    arg
-}
-
-fn server_args(fd: i32) -> [OsString; 4] {
-    [
-        "sql-server".into(),
-        "--config".into(),
-        format!("/proc/self/fd/{fd}").into(),
-        "--skip-root-user-initialization".into(),
-    ]
-}
-
-fn spawn_configured(mut command: Command, config: &File) -> io::Result<Child> {
-    let fd = config.as_raw_fd();
-    command.args(server_args(fd));
-    // SAFETY: config stays open across spawn. Only the forked child clears
-    // close-on-exec, using the async-signal-safe fcntl call.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    command.spawn()
-}
-
-fn legacy_server_args(db: &Path, run: &Path, port: NonZeroU16) -> [OsString; 9] {
-    [
-        "sql-server".into(),
-        "--skip-root-user-initialization".into(),
-        "--host=127.0.0.1".into(),
-        format!("--port={port}").into(),
-        path_flag("--data-dir=", db),
-        path_flag("--doltcfg-dir=", run),
-        path_flag("--privilege-file=", &run.join("privileges.db")),
-        "--event-scheduler=OFF".into(),
-        "--loglevel=error".into(),
-    ]
-}
-
-fn server_config(db: &Path, run: &Path, port: NonZeroU16) -> Result<Vec<u8>, HiveError> {
-    // Dolt expands environment variables before parsing YAML. Double each
-    // dollar so paths are literal, and use JSON quoting for YAML scalars.
-    let literal = |path: &Path| json_path(path).map(|path| path.replace('$', "$$"));
-    let json = serde_json::to_string(&json!({
-        "log_level": "error",
-        "behavior": { "event_scheduler": "OFF" },
-        "listener": { "host": "127.0.0.1", "port": port },
-        "data_dir": literal(db)?,
-        "cfg_dir": literal(run)?,
-        "privilege_file": literal(&run.join("privileges.db"))?,
-    }))
-    .map_err(|_| unavailable("Could not encode the Dolt launch configuration."))?;
-    // JSON emits these characters literally. YAML rejects some of them and
-    // interprets NEL, LS and PS as line breaks even inside quoted scalars.
-    let mut yaml = String::with_capacity(json.len());
-    for ch in json.chars() {
-        match ch {
-            '\u{007f}'..='\u{009f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}' => {
-                write!(yaml, "\\u{:04x}", u32::from(ch)).expect("writing to a String cannot fail");
-            }
-            _ => yaml.push(ch),
-        }
-    }
-    Ok(yaml.into_bytes())
-}
-
-fn seal_config(bytes: &[u8]) -> Result<File, HiveError> {
-    // SAFETY: the name is NUL-terminated and the flags permit sealing.
-    let fd = unsafe {
-        libc::memfd_create(
-            c"hive-dolt-config".as_ptr(),
-            libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
-        )
-    };
-    if fd == -1 {
-        return Err(io_error(io::Error::last_os_error()));
-    }
-    // SAFETY: memfd_create returned a fresh descriptor owned by this call.
-    let mut file = unsafe { File::from_raw_fd(fd) };
-    if fd < 3 {
-        return Err(unavailable(
-            "Dolt configuration requires a non-stdio descriptor.",
-        ));
-    }
-    file.set_permissions(Permissions::from_mode(0o600))
-        .map_err(io_error)?;
-    file.write_all(bytes).map_err(io_error)?;
-    // SAFETY: file owns fd, and these seals freeze its bytes and size.
-    if unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, CONFIG_SEALS) } == -1 {
-        return Err(io_error(io::Error::last_os_error()));
-    }
-    Ok(file)
-}
-
-fn config_identity(fd: i32, metadata: &Metadata) -> String {
-    format!("{fd}:{}:{}", metadata.dev(), metadata.ino())
-}
-
-fn verify_server_launch(
-    proc: &Path,
-    cmdline: &[u8],
-    db: &Path,
-    run: &ScopedDirectory,
-    port: NonZeroU16,
-) -> Result<(), HiveError> {
-    let actual = cmdline
-        .strip_suffix(&[0])
-        .ok_or_else(|| unverified("Dolt launch arguments are unavailable."))?;
-    let matches = |args: &[OsString]| {
-        actual
-            .split(|byte| *byte == 0)
-            .skip(1)
-            .eq(args.iter().map(|arg| arg.as_bytes()))
-    };
-    if matches(&legacy_server_args(db, &run.path, port)) {
-        return Ok(());
-    }
-    let identity = read_private(run, CONFIG_ID)?;
-    let fd = identity
-        .split_once(':')
-        .and_then(|(fd, _)| fd.parse::<i32>().ok())
-        .filter(|fd| *fd >= 3)
-        .ok_or_else(|| unverified("The Dolt launch configuration identity is invalid."))?;
-    if !matches(&server_args(fd)) {
-        return Err(unverified("Dolt launch arguments changed."));
-    }
-    let path = proc.join("fd").join(fd.to_string());
-    let matches_file = |metadata: &Metadata| {
-        metadata.is_file()
-            && metadata.nlink() == 0
-            && metadata.mode() & 0o777 == 0o600
-            && config_identity(fd, metadata) == identity
-    };
-    if !matches_file(&fs::metadata(&path).map_err(io_error)?) {
-        return Err(unverified(
-            "The Dolt launch configuration descriptor changed.",
-        ));
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(&path)
-        .map_err(io_error)?;
-    // SAFETY: file is open for the duration of the call.
-    let seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
-    if !matches_file(&file.metadata().map_err(io_error)?)
-        || seals == -1
-        || seals & CONFIG_SEALS != CONFIG_SEALS
-    {
-        return Err(unverified(
-            "Dolt's configuration descriptor is not the sealed launch file.",
-        ));
-    }
-    let expected = server_config(db, &run.path, port)?;
-    let mut contents = Vec::new();
-    file.take(expected.len() as u64 + 1)
-        .read_to_end(&mut contents)
-        .map_err(io_error)?;
-    if contents != expected {
-        return Err(unverified(
-            "The sealed Dolt launch configuration does not match.",
-        ));
-    }
-    Ok(())
 }
 
 fn dolt_command(executable: &Path, directory: &Path) -> Command {
@@ -1502,106 +1160,6 @@ mod tests {
         assert!(!state.contains(c"server.json").unwrap());
         assert!(retained.is_dir());
         require_current_directory(&replacement).unwrap();
-    }
-
-    #[test]
-    fn pidfd_requires_one_matching_positive_procfs_pid() {
-        assert!(pidfd_matches("pos:\t0\nPid:\t123\nNSpid:\t123\t45\n", 123));
-        for info in [
-            "Pid:\t45\nNSpid:\t45\t123\n",
-            "NSpid:\t123\n",
-            "Pid:\t0\n",
-            "Pid:\t-1\n",
-            "Pid:\tabc\n",
-            "Pid:\t123\nPid:\t123\n",
-        ] {
-            assert!(!pidfd_matches(info, 123), "{info:?}");
-        }
-        assert!(!pidfd_matches("Pid:\t0\n", 0));
-    }
-
-    #[test]
-    fn verifies_exact_configured_and_legacy_launches() {
-        let directory = tempfile::Builder::new()
-            .prefix("hive-runtime-$HOME-")
-            .tempdir()
-            .unwrap();
-        let root = directory.path();
-        let run = ScopedDirectory::open_absolute(root).unwrap();
-        let db = root.join("data ${HOME} $$ ' \"\\\n\u{7f}\u{85}\u{2028}\u{2029}");
-        let proc = Path::new("/proc/self");
-        let port = NonZeroU16::new(3307).unwrap();
-        let encode = |args: &[OsString]| {
-            let mut cmdline = b"/fixture/dolt\0".to_vec();
-            for arg in args {
-                cmdline.extend_from_slice(arg.as_bytes());
-                cmdline.push(0);
-            }
-            cmdline
-        };
-        let legacy = encode(&legacy_server_args(&db, root, port));
-        verify_server_launch(proc, &legacy, &db, &run, port).unwrap();
-        assert!(
-            verify_server_launch(
-                proc,
-                &[legacy, b"--config=other\0".to_vec()].concat(),
-                &db,
-                &run,
-                port
-            )
-            .is_err()
-        );
-
-        let bytes = server_config(&db, root, port).unwrap();
-        let yaml = std::str::from_utf8(&bytes).unwrap();
-        assert!(yaml.contains(r"\u007f\u0085\u2028\u2029"));
-        let config: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(config["data_dir"], db.to_str().unwrap().replace('$', "$$"));
-        assert_eq!(config["behavior"]["event_scheduler"], "OFF");
-
-        let mut sealed = seal_config(&bytes).unwrap();
-        let fd = sealed.as_raw_fd();
-        let configured = encode(&server_args(fd));
-        assert!(verify_server_launch(proc, &configured, &db, &run, port).is_err());
-        let identity = config_identity(fd, &sealed.metadata().unwrap());
-        write_new(&run, CONFIG_ID, identity.as_bytes()).unwrap();
-        write_new(&run, SERVER_CONFIG, &bytes).unwrap();
-        verify_server_launch(proc, &configured, &db, &run, port).unwrap();
-        assert!(
-            verify_server_launch(proc, &configured, &db, &run, NonZeroU16::new(3308).unwrap())
-                .is_err()
-        );
-
-        fs::rename(root.join(SERVER_CONFIG), root.join("moved-config")).unwrap();
-        write_new(&run, SERVER_CONFIG, b"replacement").unwrap();
-        verify_server_launch(proc, &configured, &db, &run, port).unwrap();
-        assert_eq!(
-            sealed.write_all(b"changed").unwrap_err().raw_os_error(),
-            Some(libc::EPERM)
-        );
-        assert_eq!(
-            sealed.set_len(0).unwrap_err().raw_os_error(),
-            Some(libc::EPERM)
-        );
-
-        let mut command = Command::new("/bin/sh");
-        command
-            .args(["-c", "exec /bin/cat \"$3\"", "fixture"])
-            .stdout(Stdio::piped());
-        let output = spawn_configured(command, &sealed)
-            .unwrap()
-            .wait_with_output()
-            .unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, bytes);
-
-        let replacement = seal_config(&bytes).unwrap();
-        let other_fd = replacement.as_raw_fd();
-        let original = sealed.metadata().unwrap();
-        fs::write(root.join(CONFIG_ID), config_identity(other_fd, &original)).unwrap();
-        assert!(
-            verify_server_launch(proc, &encode(&server_args(other_fd)), &db, &run, port).is_err()
-        );
     }
 
     #[test]

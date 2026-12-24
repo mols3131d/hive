@@ -12,6 +12,8 @@ use crate::workspace_init::{Installed, fd_path, reserve_state};
 use crate::workspace_state::{Registration, check_identity, lookup_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 
 const NAME: &str = "active-root.json";
 const STAGED: &str = ".active-root.next";
