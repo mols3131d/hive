@@ -1,7 +1,9 @@
-use super::{
-    dir_metadata, fd_path, open_directory, refuse_workspace_ancestor, rename_entry,
-    require_local_filesystem, require_trusted_component, same_directory, same_inode,
-    sync_directory, verify_entry,
+use super::directory::{
+    dir_metadata, fd_path, lock_target, open_directory, rename_entry, require_entries,
+    same_directory, same_inode, sync_directory, verify_entry,
+};
+use super::target::{
+    refuse_workspace_ancestor, require_local_filesystem, require_trusted_component,
 };
 use crate::config_file::{MAX_FILE_BYTES, ScopedDirectory};
 use crate::error::{ErrorCode, HiveError};
@@ -106,7 +108,7 @@ impl FreshRegistration {
                 .map_err(state_io)?;
             record.write_all(&bytes).map_err(state_io)?;
             record.sync_all().map_err(state_io)?;
-            super::require_entries(&state, &["lock", TEMP_RECORD])?;
+            require_entries(&state, &["lock", TEMP_RECORD])?;
             verify_entry(&state, TEMP_RECORD, &record)?;
             rename_entry(&state, TEMP_RECORD, &state, ACTIVE_ROOT)?;
             sync_directory(&state)?;
@@ -224,7 +226,7 @@ fn publish_import(
     let parent = open_state_parent(path, None)?;
     let (staging, files) = stage_state(&parent, &bytes)?;
     // Serialize concurrent imports of this UUID across different targets.
-    super::lock_target(&parent)?;
+    lock_target(&parent)?;
     match fs::symlink_metadata(fd_path(&parent).join(id)) {
         Ok(_) => {
             return Err(HiveError::new(

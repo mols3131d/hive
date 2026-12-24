@@ -6,7 +6,9 @@ use std::path::Path;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use super::directory::open_directory;
 use super::{Installed, restrict_db_modes};
+use crate::config_git::EMPTY_GIT_TREE;
 use crate::dolt::{INITIAL_SCHEMA, STORAGE_SCHEMA_VERSION, is_commit_hash, offline_maintenance};
 use crate::error::{ErrorCode, HiveError};
 
@@ -30,7 +32,7 @@ impl Installed<'_> {
             None,
         )?;
 
-        let native = super::open_directory(&db.join(".dolt"))?;
+        let native = open_directory(&db.join(".dolt"))?;
         let digest = format!("{:x}", Sha256::digest(INITIAL_SCHEMA));
         let mut sql = INITIAL_SCHEMA.to_vec();
         // These interpolations are an internally generated UUID, integer and digest.
@@ -117,7 +119,7 @@ impl Installed<'_> {
 
     pub(super) fn initialize_assets(&self, assets: &Path) -> Result<(String, File), HiveError> {
         self.git(assets, &["init", "--initial-branch=main", "--template="])?;
-        let native = super::open_directory(&assets.join(".git"))?;
+        let native = open_directory(&assets.join(".git"))?;
         self.git(
             assets,
             &[
@@ -149,7 +151,7 @@ impl Installed<'_> {
             || self
                 .git(assets, &["rev-parse", "--verify", "HEAD^{tree}"])?
                 .trim()
-                != super::EMPTY_GIT_TREE
+                != EMPTY_GIT_TREE
             || !self.git(assets, &["ls-tree", "HEAD"])?.is_empty()
             || !self
                 .git(assets, &["status", "--porcelain", "--untracked-files=all"])?
