@@ -465,7 +465,7 @@ fn require_no_launch_intent(state: &ScopedDirectory) -> Result<(), HiveError> {
 }
 
 /// Optional endpoint assertions for an already selected data workspace.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct RuntimeTarget<'a> {
     id: Option<&'a str>,
     database: Option<&'a str>,

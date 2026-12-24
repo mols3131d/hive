@@ -3,9 +3,7 @@ use crate::cli::{
     AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, DoltArtifactCommand, Format,
     IssueCommand, IssueListArgs, IssueTransitionCommand, OperationCommand,
 };
-use crate::error::ErrorCode;
-#[cfg(not(target_os = "linux"))]
-use crate::error::HiveError;
+use crate::error::{ErrorCode, HiveError};
 use crate::workspace_config::ScopeNeeds;
 #[cfg(target_os = "linux")]
 use crate::workspace_config::{record_output_preferences, resolve_records};
@@ -220,6 +218,37 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
 #[cfg(target_os = "linux")]
 pub(crate) fn uses_output_preferences(command: &Command, common: &CommonOptions) -> bool {
     selection(command, common).is_some_and(|route| route.uses_output_preferences())
+}
+
+#[cfg(target_os = "linux")]
+fn needs_inspection(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::AuthorityUnverified | ErrorCode::RuntimeUnavailable | ErrorCode::NotFound
+    )
+}
+
+/// Read from the workspace owned by the sync journal. No CLI command or
+/// saved work-root selection is involved.
+#[cfg(target_os = "linux")]
+pub(crate) fn issue_revision(
+    root: &std::path::Path,
+    selector: &str,
+) -> Result<issue::IssueRevision, HiveError> {
+    use crate::diagnostics::{self, Stage};
+    diagnostics::stage(Stage::Validation);
+    let selector = issue::parse_selector(selector)?;
+    diagnostics::stage(Stage::Target);
+    let selected = crate::workspace_config::resolve_explicit_records(root, None, None)?;
+    diagnostics::stage(Stage::Operation);
+    let source = ReadSource::Owned(&selected.workspace, RuntimeTarget::default());
+    issue::read_revision(&selector, source).map_err(|failure| {
+        let mut error = failure.error;
+        if needs_inspection(error.code) {
+            selected.add_inspection(&mut error, None, None);
+        }
+        error
+    })
 }
 
 /// Fully specified existing invocations retain their previous connection
@@ -447,13 +476,7 @@ pub(crate) fn dispatch(
                     .input
                     .as_ref()
                     .is_some_and(|input| input.kind == "area");
-            if matches!(
-                failure.error.code,
-                ErrorCode::AuthorityUnverified
-                    | ErrorCode::RuntimeUnavailable
-                    | ErrorCode::NotFound
-            ) || transition_area_mismatch
-            {
+            if needs_inspection(failure.error.code) || transition_area_mismatch {
                 selected.add_inspection(
                     &mut failure.error,
                     area,

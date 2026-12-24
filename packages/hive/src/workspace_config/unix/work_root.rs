@@ -1201,30 +1201,38 @@ pub(crate) fn resolve_records(
         && (needs.area.is_none() || selected_area.is_some())
         && (needs.project.is_none() || selected_project.is_some())
     {
-        validate_scope_ids(
-            selected_area,
-            selected_project,
-            ErrorCode::InvalidArgument,
-            "cli",
-        )?;
-        let workspace = read_explicit(workspace).map_err(|mut error| {
-            error.add_hint(&workspace_inspection(workspace));
-            error.with_input("workspace", "cli")
-        })?;
-        return Ok(Effective {
-            workspace,
-            workspace_source: "cli",
-            work_root: None,
-            saved_workspace: false,
-            area: selected_area.map(str::to_owned),
-            area_source: "cli",
-            project: selected_project.map(str::to_owned),
-            project_source: "cli",
-            binding: None,
-        });
+        return resolve_explicit_records(workspace, selected_area, selected_project);
     }
     let root = WorkRoot::discover(options.work_root.as_deref(), home.as_deref())?;
     Effective::select(&root, options, area, needs)
+}
+
+pub(crate) fn resolve_explicit_records(
+    workspace: &Path,
+    selected_area: Option<&str>,
+    selected_project: Option<&str>,
+) -> Result<Effective, HiveError> {
+    validate_scope_ids(
+        selected_area,
+        selected_project,
+        ErrorCode::InvalidArgument,
+        "cli",
+    )?;
+    let workspace = read_explicit(workspace).map_err(|mut error| {
+        error.add_hint(&workspace_inspection(workspace));
+        error.with_input("workspace", "cli")
+    })?;
+    Ok(Effective {
+        workspace,
+        workspace_source: "cli",
+        work_root: None,
+        saved_workspace: false,
+        area: selected_area.map(str::to_owned),
+        area_source: "cli",
+        project: selected_project.map(str::to_owned),
+        project_source: "cli",
+        binding: None,
+    })
 }
 
 /// Drafts always require a connected work root, including when every selector

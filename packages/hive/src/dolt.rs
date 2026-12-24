@@ -63,6 +63,8 @@ use crate::cli::{
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError};
 
+#[cfg(target_os = "linux")]
+pub(crate) use issue::IssueRevision;
 pub(crate) use issue::show as issue_show;
 pub(crate) use issue_list::{IssueView, list as issue_list};
 pub(crate) use project::read as project_read;
@@ -98,21 +100,17 @@ enum ReadSource<'a> {
 }
 
 impl ReadSource<'_> {
-    fn read(
+    fn read<T>(
         self,
-        query: impl FnOnce(&mut Snapshot, &str) -> Result<DoltSuccess, Box<DoltFailure>>,
-    ) -> Result<DoltSuccess, Box<DoltFailure>> {
+        query: impl FnOnce(&mut Snapshot, &str) -> Result<T, Box<DoltFailure>>,
+    ) -> Result<T, Box<DoltFailure>> {
         self.read_with_endpoint(|snapshot, workspace, _| query(snapshot, workspace))
     }
 
-    fn read_with_endpoint(
+    fn read_with_endpoint<T>(
         self,
-        query: impl FnOnce(
-            &mut Snapshot,
-            &str,
-            Option<DoltTarget<'_>>,
-        ) -> Result<DoltSuccess, Box<DoltFailure>>,
-    ) -> Result<DoltSuccess, Box<DoltFailure>> {
+        query: impl FnOnce(&mut Snapshot, &str, Option<DoltTarget<'_>>) -> Result<T, Box<DoltFailure>>,
+    ) -> Result<T, Box<DoltFailure>> {
         match self {
             Self::Explicit(target) => {
                 #[cfg(target_os = "linux")]
