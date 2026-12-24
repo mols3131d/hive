@@ -374,6 +374,25 @@ mod tests {
             .unwrap();
         let accept = Decision::Accept(offer().attempt.id);
         let original = chain.message(&pair, &accept).unwrap();
+        // Existing signatures and encrypted backups depend on these exact v1
+        // bytes, including field order in the private destination and offer.
+        assert_eq!(
+            digest(&original),
+            "2d065fe19fb68abc9216ef6c149c58c8b3c96276ac4235550605dcfedd4de129"
+        );
+        let offered = offer();
+        let backup = context(
+            &pair,
+            &chain.anchor,
+            &offered.attempt,
+            &offered.manifest_sha256,
+        )
+        .unwrap();
+        assert_eq!(
+            digest(&backup),
+            "33bc8b03d6bfd3f8b0b6789348afb372548d1daaed852beac242627c3b010ae9"
+        );
+
         let changed = |p: &Pair, c: &Chain| assert_ne!(original, c.message(p, &accept).unwrap());
         pair.github.control_branch.push_str("-other");
         changed(&pair, &chain);
