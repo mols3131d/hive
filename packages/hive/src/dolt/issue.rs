@@ -1,5 +1,18 @@
+pub(crate) mod create;
+pub(crate) mod dependency;
+pub(super) mod list;
+pub(crate) mod note;
+pub(crate) mod parent;
+pub(super) mod readiness;
+#[cfg(target_os = "linux")]
+pub(super) mod relation;
+pub(crate) mod transition;
+pub(crate) mod update;
+
+pub(crate) use list::{IssueView, list};
+
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::error::{ErrorCode, HiveError};
 
@@ -169,6 +182,17 @@ struct IssueShowData {
     updates: BoundedIds,
 }
 
+impl IssueShowData {
+    fn into_response(self) -> Result<serde_json::Value, HiveError> {
+        serde_json::to_value(self).map_err(|_| {
+            HiveError::new(
+                ErrorCode::InternalError,
+                "Failed to build Issue response value.",
+            )
+        })
+    }
+}
+
 pub(crate) fn show(args: &IssueShowArgs) -> Result<DoltSuccess, Box<DoltFailure>> {
     show_selected(args, ReadSource::Explicit(&args.target))
 }
@@ -185,14 +209,44 @@ pub(super) fn show_selected(
             "scope": "issue",
         });
 
-        match show_in_snapshot(snapshot, &selector) {
+        match show_in_snapshot(snapshot, &selector).and_then(IssueShowData::into_response) {
             Ok(data) => Ok(DoltSuccess { context, data }),
             Err(error) => Err(DoltFailure::with_context(context, error)),
         }
     })
 }
 
-fn show_in_snapshot(snapshot: &mut Snapshot, selector: &IssueSelector) -> Result<Value, HiveError> {
+/// Only the fields needed to bind a progress summary to a committed Issue.
+#[cfg(target_os = "linux")]
+pub(crate) struct IssueRevision {
+    pub(crate) id: String,
+    pub(crate) revision: String,
+    pub(crate) status: String,
+    pub(crate) commit: String,
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn read_revision(
+    selector: &IssueSelector,
+    source: ReadSource<'_>,
+) -> Result<IssueRevision, Box<DoltFailure>> {
+    source.read(|snapshot, _| {
+        let issue = show_in_snapshot(snapshot, selector)
+            .map_err(DoltFailure::without_context)?
+            .issue;
+        Ok(IssueRevision {
+            id: issue.id,
+            revision: issue.revision,
+            status: issue.status,
+            commit: snapshot.commit.clone(),
+        })
+    })
+}
+
+fn show_in_snapshot(
+    snapshot: &mut Snapshot,
+    selector: &IssueSelector,
+) -> Result<IssueShowData, HiveError> {
     let meta = load_issue_meta(snapshot, selector)?;
     let issue = load_issue_detail(snapshot, meta.clone(), MAX_INLINE_BYTES)?;
     let mut diagnostics = Diagnostics::default();
@@ -298,12 +352,7 @@ fn show_in_snapshot(snapshot: &mut Snapshot, selector: &IssueSelector) -> Result
             ),
         ));
     }
-    serde_json::to_value(detail).map_err(|_| {
-        HiveError::new(
-            ErrorCode::InternalError,
-            "Failed to build Issue response value.",
-        )
-    })
+    Ok(detail)
 }
 
 fn load_issue_detail(

@@ -664,6 +664,31 @@ fn issue_queries_preserve_explicit_scopes_and_guide_missing_setup() {
 }
 
 #[test]
+fn issue_queries_recover_only_actual_output_options_after_unknown_flags() {
+    let sandbox = Sandbox::new();
+    for view in ["list", "ready", "blocked"] {
+        let command = format!("issue {view}");
+        for options in [
+            &["--json", "--all", "--bogus"][..],
+            &["--all", "--bogus", "--json"],
+            &["--all", "--bogus", "--format", "json"],
+        ] {
+            let args = [&["issue", view][..], options].concat();
+            let output = sandbox.run(&args);
+            assert_json_failure(&output, &args, &command, "INVALID_ARGUMENT", 2);
+            assert!(output.stderr.is_empty(), "{args:?}");
+        }
+
+        let args = ["issue", view, "--all", "--bogus=--json"];
+        let output = sandbox.run(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(!output.stderr.is_empty(), "{args:?}");
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
 fn malformed_dolt_list_project_preserves_late_and_json_options() {
     let sandbox = Sandbox::new();
     let target = [
@@ -746,6 +771,47 @@ fn configured_early_errors_use_cli_and_global_output_preferences() {
         "INVALID_ARGUMENT",
         2,
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn dedicated_parsers_preserve_work_root_at_root_and_leaf() {
+    let sandbox = Sandbox::new();
+    let options = ["--work-root", sandbox.0.to_str().unwrap(), "--json"];
+    let id = "01900000-0000-7000-8000-000000000001";
+    for command in [
+        &["project", "list"][..],
+        &[
+            "project",
+            "create",
+            "--name",
+            "Synthetic",
+            "--actor",
+            "fixture",
+            "--request-id",
+            id,
+            "--evidence-file",
+            FILE,
+        ],
+        &["artifact", "list"],
+        &["conversation", "list", "--bot", id],
+    ] {
+        let name = command[..2].join(" ");
+        for args in [
+            [&options[..], command].concat(),
+            [command, &options].concat(),
+        ] {
+            let output = sandbox.run(&args);
+            assert_json_failure(&output, &args, &name, "INVALID_CONFIG", 2);
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                report["error"]["input"],
+                serde_json::json!({"kind": "work_root", "source": "cli"}),
+                "{args:?}"
+            );
+        }
+    }
+    sandbox.assert_empty();
 }
 
 #[cfg(target_os = "linux")]
@@ -3536,6 +3602,45 @@ fn dolt_artifact_update_requires_one_explicit_body_and_revision() {
     sandbox.assert_empty();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn issue_select_requires_workspace_and_area_for_explicit_dispatch() {
+    let sandbox = Sandbox::new();
+    let workspace = sandbox.0.to_str().unwrap();
+    let id = "01900000-0000-7000-8000-000000000001";
+    let revision = format!("{id}={id}");
+    let command = [
+        "issue",
+        "select",
+        id,
+        "--actor",
+        "fixture",
+        "--request-id",
+        id,
+        "--if-match",
+        &revision,
+        "--evidence-file",
+        FILE,
+        "--json",
+        "--workspace-id",
+        id,
+        "--database",
+        "fixture_db",
+        "--port",
+        "3307",
+    ];
+    // Only a complete selection reaches the missing workspace descriptor.
+    for (options, code, status) in [
+        (&["--workspace", workspace][..], "INVALID_CONFIG", 2),
+        (&["--area", id], "INVALID_CONFIG", 2),
+        (&["--workspace", workspace, "--area", id], "NOT_FOUND", 3),
+    ] {
+        let args = [command.as_slice(), options].concat();
+        assert_json_failure(&sandbox.run(&args), &args, "issue select", code, status);
+    }
+    sandbox.assert_empty();
+}
+
 #[test]
 fn stopped_issue_transitions_keep_output_options_and_literal_boundaries() {
     let sandbox = Sandbox::new();
@@ -3745,7 +3850,20 @@ fn issue_set_parent_keeps_late_errors_and_literal_argument_boundaries() {
         assert!(report.get("data").is_none());
         assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-"));
     }
+    let unknown = [
+        "--unknown=--json",
+        "--clear",
+        "--evidence-file",
+        "fixture.json",
+    ];
+    let early = sandbox.run(&[&["--json"][..], &command, &unknown].concat());
+    let late = sandbox.run(&[&command[..], &unknown, &["--json"]].concat());
+    for output in [&early, &late] {
+        assert_json_failure(output, &command, "issue set-parent", "INVALID_ARGUMENT", 2);
+    }
+    assert_eq!(early.stdout, late.stdout);
     for suffix in [
+        &unknown[..],
         &[
             "--parent",
             parent,

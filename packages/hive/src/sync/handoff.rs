@@ -8,8 +8,8 @@ use super::{
     Attempt, Chain, HiveError, Journal, Offer, Outcome, Phase, Stage, approve, bytes, diagnostics,
     digest, invalid, nonce, package, transfer, unverified,
 };
-use crate::workspace_runtime::transfer::Pins;
-use crate::{error::ErrorCode, workspace_restore};
+use crate::workspace::runtime::transfer::Pins;
+use crate::{error::ErrorCode, workspace::restore};
 
 impl Journal {
     pub(super) fn offer(&self, scope: &Scope, approved: Option<&str>) -> Result<Value, HiveError> {
@@ -161,7 +161,7 @@ impl Journal {
             return Err(unverified());
         }
         diagnostics::stage(Stage::Write);
-        workspace_restore::handoff(backup.path(), target, include)?;
+        restore::handoff(backup.path(), target, include)?;
         let pins = transfer::restored(target, include)?;
         check_snapshot(&manifest, &pins, include)?;
         // A racing cancellation can leave an inactive restore. Never accept
@@ -272,7 +272,7 @@ fn read_manifest(backup: &Path) -> Result<Vec<u8>, HiveError> {
     crate::config_file::ScopedDirectory::open_absolute(backup)?
         .read_bounded(
             &[OsStr::new("manifest.json")],
-            crate::workspace_backup::MAX_MANIFEST_BYTES,
+            crate::workspace::backup::MAX_MANIFEST_BYTES,
         )?
         .ok_or_else(unverified)
 }

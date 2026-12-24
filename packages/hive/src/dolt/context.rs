@@ -7,7 +7,7 @@ mod assembly;
 mod directives;
 mod references;
 mod resume;
-use crate::dolt::context_workflow as workflow;
+use crate::dolt::workflow;
 #[cfg(target_os = "linux")]
 pub(super) use directives::verify_activation_history;
 
@@ -17,8 +17,7 @@ use crate::dolt::{
     Snapshot,
     area::select_area,
     is_uuid_v7,
-    issue::{IssueDetail, MAX_INLINE_BYTES, SelectedIssue},
-    issue_readiness::NON_WHITESPACE,
+    issue::{IssueDetail, MAX_INLINE_BYTES, SelectedIssue, readiness::NON_WHITESPACE},
     project::is_project_status,
     records::{IssueStatus, is_issue_type},
 };

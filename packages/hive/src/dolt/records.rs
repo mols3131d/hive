@@ -160,7 +160,7 @@ pub(super) enum RecordReader<'a> {
     },
     #[cfg(target_os = "linux")]
     Offline {
-        installed: &'a crate::workspace_init::Installed<'a>,
+        installed: &'a crate::workspace::init::Installed<'a>,
         db: &'a std::path::Path,
         commit: &'a str,
     },
@@ -205,7 +205,7 @@ impl RecordReader<'_> {
             #[cfg(target_os = "linux")]
             Self::Historical { connection, commit } => {
                 if !super::is_commit_hash(commit) {
-                    return Err(super::context_workflow::unverified());
+                    return Err(super::workflow::unverified());
                 }
                 super::query_rows(
                     connection,

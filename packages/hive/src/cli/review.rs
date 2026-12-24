@@ -193,8 +193,8 @@ fn file_only(command: clap::Command) -> clap::Command {
 #[cfg(test)]
 mod tests {
     use crate::cli::{
-        Format, ParseFailure, command_tree, matched_leaf, parse_args, requested_format,
-        retry_write_failure,
+        Format, ParseFailure, command_tree, matched_leaf, parse_args,
+        recovery::retry_write_failure, requested_format,
     };
 
     #[test]

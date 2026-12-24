@@ -554,6 +554,10 @@ fn exercise_stop(
     assert_eq!(storage_state(&mut reader), before);
 
     let released = release(0);
+    assert_eq!(
+        stored_receipt(&mut reader, &release_request).0,
+        "issue.release"
+    );
     let result = &released["data"]["result"];
     assert_eq!(result["status"], "todo");
     assert_eq!(result["former_claim_id"], first_claim["claim_id"]);
@@ -632,6 +636,10 @@ fn exercise_stop(
     wait_for_session_exit(&mut observer, session);
     drop(observer);
     let recovered = recover(0);
+    assert_eq!(
+        stored_receipt(&mut reader, &recover_request).0,
+        "issue.recover"
+    );
     assert_eq!(recovered["data"]["result"]["status"], "todo");
     assert_eq!(
         recovered["data"]["result"]["former_claim_id"],

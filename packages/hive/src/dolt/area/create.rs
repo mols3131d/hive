@@ -5,10 +5,10 @@ use time::OffsetDateTime;
 
 use crate::cli::{AgentRole, AreaCreateArgs, CommonOptions, is_slug};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
-    read_error,
+    DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
     scope::{require_active_area, require_active_area_at},
+    workflow,
     writes::{
         self, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest, invalid,
         new_uuid_v7, valid_revision, valid_title,
@@ -192,15 +192,15 @@ pub(super) fn write(
     args: &AreaCreateArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), args)
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     args: &AreaCreateArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let parent = match (args.parent.as_deref(), args.if_match.as_deref()) {

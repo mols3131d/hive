@@ -10,8 +10,8 @@ use time::OffsetDateTime;
 
 use crate::cli::{CommonOptions, ProjectCaller, ProjectWrite, WriteReview};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, context_workflow as workflow,
-    is_uuid, is_uuid_v7, read_error, valid_project_slug,
+    DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, is_uuid, is_uuid_v7,
+    read_error, valid_project_slug, workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, WriteIdentity, digest, invalid,
         new_uuid_v7, valid_revision, valid_title,
@@ -178,8 +178,8 @@ impl<M> Proof<M> {
 }
 
 fn plan<M: serde::de::DeserializeOwned>(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     caller: Option<ProjectCaller>,
     review: &WriteReview,
     request: writes::review::Request<'_>,
@@ -214,6 +214,23 @@ struct ResultRow<M> {
     membership: M,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     slug: Option<String>,
+}
+
+impl<M: Serialize> ResultRow<M> {
+    fn stage(self, kind: Kind) -> Result<StagedMutation, HiveError> {
+        Ok(StagedMutation {
+            result: writes::encode(&self, kind)?,
+            record_id: self.project_id,
+        })
+    }
+}
+
+pub(in crate::dolt) fn transfer_target(
+    result: serde_json::Value,
+) -> Result<(Option<String>, String), HiveError> {
+    let row: ResultRow<Option<()>> =
+        serde_json::from_value(result).map_err(|_| crate::error::pending_commit_uncertain())?;
+    Ok((None, row.project_id))
 }
 
 enum Intent<'a> {
@@ -268,15 +285,15 @@ pub(super) fn write(
 ) -> Result<DoltSuccess, HiveError> {
     let args = command.request();
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), command)
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     command: &ProjectWrite,
 ) -> Result<DoltSuccess, HiveError> {
     let args = command.request();
@@ -447,10 +464,7 @@ impl Mutation for Planning<'_> {
                 .slug_assignment()
                 .map(|assignment| assignment.slug.clone()),
         };
-        Ok(StagedMutation {
-            record_id: result.project_id.clone(),
-            result: writes::encode(&result, self.intent.kind())?,
-        })
+        result.stage(self.intent.kind())
     }
 }
 

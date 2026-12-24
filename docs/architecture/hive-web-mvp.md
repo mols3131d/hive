@@ -169,7 +169,7 @@ revisions. Fetch current state separately.
 A confirmed write and a blocked workspace can coexist. If the writer stops
 after commit but before removing its pending marker, Hive can still
 [inspect supported receipts](dolt-workspace-contract.md#configured-record-commands)
-while [ordinary reads](../../packages/hive/src/workspace_runtime.rs) remain
+while [ordinary reads](../../packages/hive/src/workspace/runtime.rs) remain
 blocked. Planning receipt lookup leaves the marker intact. Keep the
 write confirmed and show that current data is unavailable. If Hive reports
 that recovery is required, wait for authorized Hive recovery and recheck

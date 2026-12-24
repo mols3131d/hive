@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::{is_commit_hash, schema_ledger, schema_tables, table_shape};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_init::Installed;
+use crate::workspace::init::Installed;
 
 pub(crate) struct StoreRevisions {
     pub(crate) head: String,
@@ -113,7 +113,9 @@ pub(crate) fn verify_schema(
 ) -> Result<(), HiveError> {
     let tables = installed.query(db, &format!("SHOW FULL TABLES AS OF '{commit}'"))?;
     if tables.len() != schema_tables(storage_schema_version).count() {
-        return Err(unverified_initial_db());
+        return Err(unverified(
+            "The Dolt table count differs from the pinned storage schema.",
+        ));
     }
     for (table, digest) in schema_tables(storage_schema_version) {
         verify_table_shape(installed, db, commit, table, digest)?;
@@ -170,12 +172,6 @@ pub(crate) fn verify_db(
         storage_schema_version,
     )?;
     Ok(revisions.head)
-}
-
-pub(crate) fn unverified_initial_db() -> HiveError {
-    unverified(
-        "Could not verify the initial Dolt main commit, ledger, workspace identity, or counter.",
-    )
 }
 
 fn unverified(message: &'static str) -> HiveError {

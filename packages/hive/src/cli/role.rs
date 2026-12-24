@@ -152,6 +152,14 @@ fn unavailable(command: clap::Command) -> clap::Command {
 impl Command {
     pub(super) fn assign_role(&mut self, role: Option<AgentRole>) {
         let review = match self {
+            Self::ProjectWrite(ProjectWrite::Create(args)) => {
+                args.request.caller = ProjectCaller::resolve(role);
+                &mut args.review
+            }
+            Self::ProjectWrite(ProjectWrite::AddIssue(args)) => {
+                args.request.caller = ProjectCaller::resolve(role);
+                &mut args.review
+            }
             Self::DoltArtifact(DoltArtifactCommand::Create(args)) => &mut args.review,
             Self::DoltArtifact(DoltArtifactCommand::Update(args)) => &mut args.review,
             Self::Area(AreaCommand::Create(args)) => {
@@ -170,14 +178,7 @@ impl Command {
             Self::IssueCreate(args) => &mut args.review,
             Self::IssueUpdate(args) => &mut args.review,
             Self::IssueNote(args) => &mut args.review,
-            Self::IssueSelect(args) => &mut args.review,
-            Self::IssueClaim(args) => &mut args.transition.review,
-            Self::IssueCancel(args) | Self::IssueReopen(args) => &mut args.transition.review,
-            Self::IssueRelease(args, false) => &mut args.stopped.claim_args.transition.review,
-            Self::IssueSubmit(args) => &mut args.stopped.claim_args.transition.review,
-            Self::IssueSubmitEpic(args) => &mut args.transition.review,
-            Self::IssueRequestChanges(args) => &mut args.transition.review,
-            Self::IssueAccept(args) => &mut args.review.transition.review,
+            Self::IssueTransition(transition) => return transition.assign_role(role),
             _ => return,
         };
         review.role = role;
@@ -244,19 +245,8 @@ impl AgentRole {
             Command::IssueNote(args) => self.issue_write() && args.review.permits_agent(),
             Command::IssueCreate(args) => self.issue_write() && args.review.permits_agent(),
             Command::IssueUpdate(args) => self.issue_write() && args.review.permits_agent(),
-            Command::IssueSelect(_)
-            | Command::IssueClaim(_)
-            | Command::IssueCancel(_)
-            | Command::IssueReopen(_)
-            | Command::IssueRelease(..)
-            | Command::IssueSubmit(_)
-            | Command::IssueSubmitEpic(_)
-            | Command::IssueRequestChanges(_)
-            | Command::IssueAccept(_) => {
-                self.issue_write()
-                    && command
-                        .issue_transition_args()
-                        .is_some_and(|args| args.review.permits_agent())
+            Command::IssueTransition(transition) => {
+                self.issue_write() && transition.args().review.permits_agent()
             }
             Command::IssueDependency(..) | Command::IssueParent(_) => self.issue_write(),
             #[cfg(target_os = "linux")]

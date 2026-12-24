@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::cli::{Command, CommonOptions, Format, IssueCommand, IssueShowArgs};
+use crate::cli::CommonOptions;
 use crate::diagnostics::{self, Stage};
 use crate::dolt::{self, is_uuid};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_runtime::{token as nonce, transfer};
+use crate::workspace::runtime::{token as nonce, transfer};
 
 pub(crate) use args::SyncCommand;
 use args::{Device, Enrollment};
@@ -338,25 +338,9 @@ impl Journal {
         if !matches!(self.phase, Phase::Owned { .. }) {
             return Err(unverified());
         }
-        let common = CommonOptions {
-            workspace: Some(self.root()?.to_owned()),
-            work_root: None,
-            project: None,
-            format: Some(Format::Json),
-        };
-        let request = Command::Issue(IssueCommand::Show(IssueShowArgs {
-            issue: args.issue.clone(),
-            target: Default::default(),
-        }));
-        let read = dolt::configured::dispatch(&request, &common, &mut Format::default())
-            .ok_or_else(unverified)?
-            .map_err(|failure| failure.error)?;
-        let revision = read.data["issue"]["revision"]
-            .as_str()
-            .ok_or_else(unverified)?;
+        let read = dolt::issue_revision(self.root()?, &args.issue)?;
         let snippet = view::render(
             &read,
-            revision,
             &args.timestamp,
             &args.progress,
             &args.result,
@@ -369,7 +353,7 @@ impl Journal {
             "readme",
             self,
             &args.issue,
-            &read.context["db_commit"],
+            &read.commit,
             &parent,
             &markdown,
         ))?);

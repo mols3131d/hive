@@ -1,59 +1,44 @@
-pub(crate) mod area;
-pub(crate) mod artifact;
-pub(crate) mod bot;
-pub(crate) mod configured;
+mod area;
+mod artifact;
+mod bot;
 #[cfg(any(test, target_os = "linux"))]
 mod context;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod context_evidence;
-pub(crate) mod context_resolve;
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
-#[path = "dolt/context/workflow.rs"]
-mod context_workflow;
+mod context_resolve;
 #[cfg(unix)]
 mod conversation;
 #[cfg(target_os = "linux")]
 pub(crate) use conversation::archive as conversation_archive;
-pub(crate) mod directive;
+mod directive;
 #[cfg(any(test, target_os = "linux"))]
 mod directive_receipt;
+mod dispatch;
 #[cfg(target_os = "linux")]
 pub(crate) mod draft;
 mod graph;
-mod issue;
-pub(crate) mod issue_create;
-pub(crate) mod issue_dependency;
-mod issue_list;
-pub(crate) mod issue_note;
-#[cfg(any(test, target_os = "linux"))]
-mod issue_note_fingerprint;
-#[cfg(target_os = "linux")]
-mod issue_note_receipt;
-pub(crate) mod issue_parent;
-mod issue_readiness;
-#[cfg(target_os = "linux")]
-mod issue_relation;
-pub(crate) mod issue_transition;
-pub(crate) mod issue_update;
-pub(crate) mod label;
+pub(crate) mod issue;
+mod label;
 #[cfg(target_os = "linux")]
 pub(crate) mod offline_maintenance;
-pub(crate) mod operation;
+mod operation;
 mod project;
 #[cfg(target_os = "linux")]
 pub(crate) mod readiness;
 #[cfg(any(test, target_os = "linux"))]
 mod receipt_history;
 mod records;
-pub(crate) mod resource;
+mod resource;
+mod schema;
 #[cfg(unix)]
 mod scope;
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
+mod workflow;
 #[cfg(target_os = "linux")]
 pub(crate) mod writes;
 
 use std::ffi::OsStr;
 use std::num::NonZeroU16;
-use std::path::Path;
 use std::time::Duration;
 
 use mysql::prelude::{FromRow, Queryable};
@@ -61,17 +46,13 @@ use mysql::{Conn, OptsBuilder, Params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::cli::{
-    CommonOptions, ConversationImportArgs, ConversationListArgs, ConversationSelectionArgs,
-    DoltTargetArgs, IssueShowArgs, ValidateArgs,
-};
+use crate::cli::{DoltTargetArgs, IssueShowArgs, ValidateArgs};
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError};
 
-pub(crate) use issue::show as issue_show;
-pub(crate) use issue_list::{IssueView, list as issue_list};
-pub(crate) use project::read as project_read;
-pub(crate) use project::write as project_write;
+pub(crate) use dispatch::dispatch;
+#[cfg(target_os = "linux")]
+pub(crate) use dispatch::{issue_revision, uses_output_preferences};
 #[cfg(target_os = "linux")]
 pub(crate) use project::{
     ProjectSelection, read_project_selection, resolve_project_slug, valid_project_slug,
@@ -81,15 +62,15 @@ pub(crate) use scope::{ScopeRef, verify_scope};
 #[cfg(target_os = "linux")]
 pub(crate) use scope::{area_slug_path, resolve_area_path, verify_scope_at};
 
+#[cfg(any(test, target_os = "linux"))]
+pub(crate) use schema::INITIAL_SCHEMA;
+#[cfg(unix)]
+pub(crate) use schema::supported_storage_schema;
+#[cfg(target_os = "linux")]
+pub(crate) use schema::{PROJECT_SLUG_MIGRATION, schema_ledger, schema_tables, table_shape};
+pub(crate) use schema::{PROJECT_SLUG_SCHEMA_VERSION, STORAGE_SCHEMA_VERSION};
+
 pub(crate) const DOLT_VERSION: &str = "2.7.6";
-// Fresh workspaces still use the pinned bootstrap schema.
-pub(crate) const STORAGE_SCHEMA_VERSION: u32 = 1;
-pub(crate) const PROJECT_SLUG_SCHEMA_VERSION: u32 = 2;
-pub(crate) const PROJECT_SLUG_MIGRATION: &str =
-    include_str!("../assets/schema/dolt/0002_project_slug.sql");
-const PROJECT_SLUG_SCHEMA_DIGEST: &str = include_str!("../assets/schema/dolt/0002_projects.sha256");
-pub(crate) const INITIAL_SCHEMA: &[u8] = include_bytes!("../assets/schema/dolt/0001_initial.sql");
-const INITIAL_SCHEMA_MANIFEST: &str = include_str!("../assets/schema/dolt/0001_schema.sha256");
 const MAX_ROWS_PER_TABLE: usize = 100_000;
 
 /// Open the legacy explicit endpoint or validate the selected registered launch.
@@ -97,34 +78,30 @@ enum ReadSource<'a> {
     Explicit(&'a DoltTargetArgs),
     #[cfg(target_os = "linux")]
     Owned(
-        &'a crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'a>,
+        &'a crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'a>,
     ),
 }
 
 impl ReadSource<'_> {
-    fn read(
+    fn read<T>(
         self,
-        query: impl FnOnce(&mut Snapshot, &str) -> Result<DoltSuccess, Box<DoltFailure>>,
-    ) -> Result<DoltSuccess, Box<DoltFailure>> {
+        query: impl FnOnce(&mut Snapshot, &str) -> Result<T, Box<DoltFailure>>,
+    ) -> Result<T, Box<DoltFailure>> {
         self.read_with_endpoint(|snapshot, workspace, _| query(snapshot, workspace))
     }
 
-    fn read_with_endpoint(
+    fn read_with_endpoint<T>(
         self,
-        query: impl FnOnce(
-            &mut Snapshot,
-            &str,
-            Option<DoltTarget<'_>>,
-        ) -> Result<DoltSuccess, Box<DoltFailure>>,
-    ) -> Result<DoltSuccess, Box<DoltFailure>> {
+        query: impl FnOnce(&mut Snapshot, &str, Option<DoltTarget<'_>>) -> Result<T, Box<DoltFailure>>,
+    ) -> Result<T, Box<DoltFailure>> {
         match self {
             Self::Explicit(target) => {
                 #[cfg(target_os = "linux")]
                 if crate::local_path::development() {
                     let endpoint =
                         DoltTarget::parse(target).map_err(DoltFailure::without_context)?;
-                    return crate::workspace_runtime::with_explicit_reader(endpoint, |snapshot| {
+                    return crate::workspace::runtime::with_explicit_reader(endpoint, |snapshot| {
                         Ok(query(snapshot, endpoint.workspace_id, Some(endpoint)))
                     })
                     .map_err(DoltFailure::without_context)?;
@@ -134,7 +111,7 @@ impl ReadSource<'_> {
                 query(&mut snapshot, &workspace, None)
             }
             #[cfg(target_os = "linux")]
-            Self::Owned(workspace, target) => crate::workspace_runtime::with_owned_target(
+            Self::Owned(workspace, target) => crate::workspace::runtime::with_owned_target(
                 workspace,
                 target,
                 |snapshot, endpoint| Ok(query(snapshot, workspace.workspace_id(), Some(endpoint))),
@@ -170,100 +147,7 @@ impl DoltFailure {
     }
 }
 
-pub(crate) fn conversation_import(
-    common: &CommonOptions,
-    args: &ConversationImportArgs,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    #[cfg(target_os = "linux")]
-    {
-        conversation::import(common, args, bot_id).map_err(DoltFailure::without_context)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (common, bot_id, &args.title, &args.session_ref);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            "Conversation import is unavailable on this platform.",
-        )))
-    }
-}
-
-pub(crate) fn conversation_read(
-    common: &CommonOptions,
-    args: &ConversationSelectionArgs,
-    destination: Option<&Path>,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    let conversation_id = conversation_selector(args.id.as_deref(), "--id")?;
-    #[cfg(unix)]
-    {
-        conversation::read(common, args, bot_id, conversation_id, destination)
-            .map_err(DoltFailure::without_context)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (common, bot_id, conversation_id);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            if destination.is_some() {
-                "Conversation export is unavailable on this platform."
-            } else {
-                "Conversation inspection is unavailable on this platform."
-            },
-        )))
-    }
-}
-
-pub(crate) fn conversation_list(
-    common: &CommonOptions,
-    args: &ConversationListArgs,
-) -> Result<DoltSuccess, Box<DoltFailure>> {
-    let bot_id = conversation_selector(args.bot.as_deref(), "--bot")?;
-    let limit = conversation_limit(args)?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        conversation::list(common, args, bot_id, limit)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (common, bot_id, limit, &args.cursor);
-        Err(DoltFailure::without_context(HiveError::new(
-            ErrorCode::NotImplemented,
-            "Conversation listing is unavailable on this platform.",
-        )))
-    }
-}
-
-fn conversation_limit(args: &ConversationListArgs) -> Result<usize, Box<DoltFailure>> {
-    args.limit
-        .parse::<usize>()
-        .ok()
-        .filter(|limit| (1..=100).contains(limit))
-        .ok_or_else(|| {
-            DoltFailure::without_context(HiveError::new(
-                ErrorCode::InvalidArgument,
-                "Use a page size between 1 and 100.",
-            ))
-        })
-}
-
-fn conversation_selector<'a>(
-    value: Option<&'a OsStr>,
-    flag: &str,
-) -> Result<&'a str, Box<DoltFailure>> {
-    value
-        .and_then(OsStr::to_str)
-        .filter(|id| is_uuid_v7(id))
-        .ok_or_else(|| {
-            DoltFailure::without_context(HiveError::new(
-                ErrorCode::InvalidArgument,
-                format!("Supply {flag} as a canonical lowercase UUIDv7."),
-            ))
-        })
-}
-
-pub(crate) fn validate(args: &ValidateArgs) -> Result<DoltSuccess, Box<DoltFailure>> {
+fn validate(args: &ValidateArgs) -> Result<DoltSuccess, Box<DoltFailure>> {
     validate_selected(ReadSource::Explicit(&args.target))
 }
 
@@ -299,7 +183,7 @@ fn validate_selected(source: ReadSource<'_>) -> Result<DoltSuccess, Box<DoltFail
 
 #[cfg(target_os = "linux")]
 pub(crate) fn validate_restored_records(
-    installed: &crate::workspace_init::Installed<'_>,
+    installed: &crate::workspace::init::Installed<'_>,
     db: &std::path::Path,
     commit: &str,
     workspace_id: &str,
@@ -323,7 +207,7 @@ pub(crate) fn validate_restored_records(
 
 #[cfg(target_os = "linux")]
 pub(crate) fn validate_backup_souls(
-    installed: &crate::workspace_init::Installed<'_>,
+    installed: &crate::workspace::init::Installed<'_>,
     db: &std::path::Path,
     commit: &str,
     workspace_id: &str,
@@ -438,13 +322,13 @@ pub(crate) fn parse_port(port: &OsStr) -> Result<NonZeroU16, HiveError> {
 
 #[cfg(unix)]
 fn with_workspace_reader<T>(
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     target: DoltTarget<'_>,
     read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
 ) -> Result<T, HiveError> {
     #[cfg(target_os = "linux")]
     if crate::local_path::development() {
-        return crate::workspace_runtime::with_owned_snapshot(workspace, target, read);
+        return crate::workspace::runtime::with_owned_snapshot(workspace, target, read);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = workspace;
@@ -454,7 +338,7 @@ fn with_workspace_reader<T>(
 
 #[cfg(unix)]
 pub(crate) fn inspect_workspace_db(
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     target: DoltTarget<'_>,
     doctor: bool,
     pending: bool,
@@ -467,7 +351,7 @@ pub(crate) fn inspect_workspace_db(
     };
     #[cfg(target_os = "linux")]
     if crate::local_path::development() && pending {
-        return crate::workspace_runtime::with_operation_snapshot(
+        return crate::workspace::runtime::with_operation_snapshot(
             workspace,
             target,
             |snapshot, recorded| {
@@ -626,56 +510,6 @@ impl Snapshot {
         diagnostics::stage(Stage::Database);
         Ok((snapshot, workspace_id.to_owned()))
     }
-    fn verify_schema(&mut self) -> Result<(), HiveError> {
-        let tables: Vec<(String, String)> = query_rows(
-            &mut self.connection,
-            format!("SHOW FULL TABLES AS OF '{}'", self.commit),
-        )?;
-        for (required, _) in initial_schema_tables() {
-            if !tables
-                .iter()
-                .any(|(name, kind)| name == required && kind == "BASE TABLE")
-            {
-                return Err(incompatible_schema(format!(
-                    "The committed schema is missing required table {required}."
-                )));
-            }
-        }
-        let ledger: Vec<(u32, String)> = self.rows(
-            "schema_migrations",
-            "version, migration_digest",
-            "ORDER BY version LIMIT 3",
-        )?;
-        let version = ledger.last().map(|(version, _)| *version);
-        self.storage_schema_version = version
-            .filter(|version| {
-                supported_storage_schema(*version) && ledger == schema_ledger(*version)
-            })
-            .ok_or_else(|| {
-                incompatible_schema(
-                    "The committed migration ledger does not match a supported storage schema.",
-                )
-            })?;
-        Ok(())
-    }
-
-    fn verify_table_definitions(&mut self) -> Result<(), HiveError> {
-        for (table, expected_digest) in schema_tables(self.storage_schema_version) {
-            let definitions: Vec<(String, String)> = query_rows(
-                &mut self.connection,
-                format!("SHOW CREATE TABLE {table} AS OF '{}'", self.commit),
-            )?;
-            if !matches!(definitions.as_slice(), [(name, sql)]
-                if name == table && format!("{:x}", Sha256::digest(table_shape(sql))) == expected_digest)
-            {
-                return Err(incompatible_schema(format!(
-                    "The committed definition of {table} differs from storage schema version {}.",
-                    self.storage_schema_version,
-                )));
-            }
-        }
-        Ok(())
-    }
 
     // Dolt 2.7.6 requires a literal in AS OF. Only a verified, fixed-alphabet
     // commit hash and static column and table names are interpolated.
@@ -728,63 +562,6 @@ impl Snapshot {
             ));
         }
         Ok(rows)
-    }
-}
-
-pub(crate) fn initial_schema_tables() -> impl Iterator<Item = (&'static str, &'static str)> {
-    INITIAL_SCHEMA_MANIFEST.lines().map(|entry| {
-        let (digest, table) = entry
-            .split_once("  ")
-            .expect("schema manifest digest and table");
-        (table, digest)
-    })
-}
-
-pub(crate) fn supported_storage_schema(version: u32) -> bool {
-    matches!(
-        version,
-        STORAGE_SCHEMA_VERSION | PROJECT_SLUG_SCHEMA_VERSION
-    )
-}
-
-pub(crate) fn schema_ledger(version: u32) -> Vec<(u32, String)> {
-    let mut ledger = vec![(
-        STORAGE_SCHEMA_VERSION,
-        format!("{:x}", Sha256::digest(INITIAL_SCHEMA)),
-    )];
-    if version == PROJECT_SLUG_SCHEMA_VERSION {
-        ledger.push((
-            PROJECT_SLUG_SCHEMA_VERSION,
-            format!("{:x}", Sha256::digest(PROJECT_SLUG_MIGRATION.as_bytes())),
-        ));
-    }
-    ledger
-}
-
-pub(crate) fn schema_tables(version: u32) -> impl Iterator<Item = (&'static str, &'static str)> {
-    initial_schema_tables().map(move |(table, digest)| {
-        if version == PROJECT_SLUG_SCHEMA_VERSION && table == "projects" {
-            (table, PROJECT_SLUG_SCHEMA_DIGEST.trim_end())
-        } else {
-            (table, digest)
-        }
-    })
-}
-
-pub(crate) fn table_shape(definition: &str) -> &str {
-    // The migration inherits the table-default collation. Preserve the charset and all column clauses.
-    if let Some((shape, collation)) = definition.rsplit_once(" COLLATE=")
-        && shape.ends_with(" DEFAULT CHARSET=utf8mb4")
-        && collation.strip_prefix("utf8mb4_").is_some_and(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        })
-    {
-        shape
-    } else {
-        definition
     }
 }
 

@@ -8,17 +8,17 @@ use time::OffsetDateTime;
 use crate::cli::{BotRegisterArgs, CommonOptions, is_slug};
 use crate::config_git::{PinnedAssets, is_full_lowercase_oid};
 use crate::dolt::{
-    DoltSuccess, DoltTarget, Snapshot, context_workflow as workflow, is_uuid, is_uuid_v7,
-    read_error,
+    DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
+    workflow,
     writes::{
         self, Decision, Kind, Mutation, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
         invalid, new_uuid_v7, valid_title,
     },
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 use super::{BotMetadata, BotRow, COLUMNS, soul_body};
 
@@ -96,7 +96,7 @@ pub(super) fn write(
     args: &BotRegisterArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), args)

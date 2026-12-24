@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 use crate::cli::{CommonOptions, Format, ReadinessArgs};
 use crate::config_file::ScopedDirectory;
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::{Candidate, saved_work_scope};
-use crate::workspace_runtime::{RuntimeTarget, with_operation_snapshot};
+use crate::workspace::config::{Candidate, saved_work_scope};
+use crate::workspace::runtime::{RuntimeTarget, with_operation_snapshot};
 
 use super::context_resolve::{observe_time, verify_references};
-use super::issue_readiness::Readiness;
+use super::issue::readiness::Readiness;
 use super::{DoltFailure, Snapshot, is_uuid_v7, records, writes};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,10 +134,7 @@ pub(crate) fn observe(
     args: &ReadinessArgs,
 ) -> Result<Value, Box<DoltFailure>> {
     let (at, stop) = match assess(common, args) {
-        Ok((at, stopped)) => (
-            Some(super::context_workflow::format_observed_at(at)),
-            stopped,
-        ),
+        Ok((at, stopped)) => (Some(super::workflow::format_observed_at(at)), stopped),
         Err(stop) => (None, Some(stop)),
     };
     let mut reached = true;

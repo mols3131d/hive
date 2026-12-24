@@ -16,8 +16,8 @@ use crate::cli::{CommonOptions, ConversationImportArgs, is_slug};
 use crate::config_file::ScopedDirectory;
 use crate::dolt::{DoltSuccess, DoltTarget};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config;
-use crate::workspace_runtime::{RuntimeTarget, with_exclusive_owned_snapshot};
+use crate::workspace::config;
+use crate::workspace::runtime::{RuntimeTarget, with_exclusive_owned_snapshot};
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -36,12 +36,12 @@ pub(in crate::dolt) fn run(
             "Supply an explicit --workspace.",
         )
     })?;
-    let candidate = workspace_config::read_explicit(workspace)?;
+    let candidate = config::read_explicit(workspace)?;
     run_owned(&candidate, target.into(), args, bot_id)
 }
 
 pub(in crate::dolt) fn run_owned(
-    candidate: &workspace_config::Candidate,
+    candidate: &config::Candidate,
     target: RuntimeTarget<'_>,
     args: &ConversationImportArgs,
     bot_id: &str,

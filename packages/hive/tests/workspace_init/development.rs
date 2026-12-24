@@ -273,6 +273,12 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
             .replace("{project}", PROJECT)
             .replace("{revision}", REV),
     );
+    regular.sql(&source, &format!(
+        "INSERT INTO issues (id, number, area_id, title, type, status, acceptance_criteria, revision, created_at, updated_at)
+         VALUES ('{ISSUE}', 1, '{AREA}', 'Synthetic task', 'task', 'backlog', 'Criteria', '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+         UPDATE workspace_counters SET next_value = 2 WHERE name = 'issue_number';
+         CALL DOLT_COMMIT('-am','Seed transition','--author','Synthetic <fixture@example.invalid>');"
+    ));
     let backup = root.join("snapshot");
     regular.hive(
         repo,
@@ -415,6 +421,61 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
                 7,
             );
             assert_eq!(read(&dev, &areas, dev_port, 0)["data"], changed["data"]);
+            let regular_before = list(&regular, &source);
+            let marker = root
+                .join("state/hive/workspaces")
+                .join(&id)
+                .join("pending-request.json");
+            assert!(!marker.exists());
+            let select = |endpoint, status| {
+                dev.hive(
+                    repo,
+                    &[
+                        "--agent",
+                        "--agent-role",
+                        "overlord",
+                        "--workspace",
+                        path(&copy),
+                        "issue",
+                        "select",
+                        ISSUE,
+                        "--area",
+                        AREA,
+                        "--if-match",
+                        &format!("{ISSUE}={REV}"),
+                        "--actor",
+                        "trial-planner",
+                        "--request-id",
+                        ABSENT,
+                        "--workspace-id",
+                        &id,
+                        "--database",
+                        "db",
+                        "--port",
+                        endpoint,
+                    ],
+                    status,
+                )
+            };
+            let refusal = select(port, 7);
+            assert_eq!(refusal["error"]["code"], "AUTHORITY_UNVERIFIED");
+            // Registered resolution adds the selected workspace and its source.
+            assert!(
+                refusal["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!(
+                        "The selected workspace is '{}' (source cli).",
+                        path(&copy)
+                    )),
+                "{refusal}"
+            );
+            assert_eq!(list(&dev, &copy), changed);
+            let selected = select(dev_port, 0);
+            assert_eq!(selected["data"]["outcome"], "confirmed");
+            assert_eq!(selected["data"]["result"]["status"], "todo");
+            assert_eq!(list(&regular, &source), regular_before);
+            assert!(!marker.exists());
             for args in [
                 &["workspace", "status"][..],
                 &["workspace", "doctor", "--workspace", path(&copy)],

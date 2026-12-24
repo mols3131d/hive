@@ -21,19 +21,19 @@ const MAX_SNAPSHOTS: usize = 2048;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Conversations {
-    files: Vec<Snapshot>,
+    pub(crate) files: Vec<Snapshot>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Snapshot {
-    workspace_id: String,
-    bot_id: String,
-    bot_slug: String,
-    conversation_id: String,
-    path: String,
-    bytes: usize,
-    sha256: String,
+pub(crate) struct Snapshot {
+    pub(crate) workspace_id: String,
+    pub(crate) bot_id: String,
+    pub(crate) bot_slug: String,
+    pub(crate) conversation_id: String,
+    pub(crate) path: String,
+    pub(crate) bytes: usize,
+    pub(crate) sha256: String,
 }
 
 impl Snapshot {

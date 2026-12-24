@@ -5,8 +5,8 @@ use crate::dolt::{
     receipt_history::{HistoricalReceipt, verify_delta},
     scope::{require_active_area, require_active_area_at},
 };
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 use super::*;
 
@@ -61,6 +61,21 @@ struct MemberResult {
     area_id: String,
     issue_id: String,
     issue_revision: String,
+}
+
+pub(in crate::dolt) fn transfer_target(
+    result: serde_json::Value,
+) -> Result<(Option<String>, String), HiveError> {
+    use crate::error::pending_commit_uncertain as uncertain;
+
+    // Structs can also deserialize from arrays. A stored membership must be an object.
+    let row: ResultRow<serde_json::Value> =
+        serde_json::from_value(result).map_err(|_| uncertain())?;
+    if !row.membership.is_object() {
+        return Err(uncertain());
+    }
+    let member: MemberResult = serde_json::from_value(row.membership).map_err(|_| uncertain())?;
+    Ok((Some(member.area_id), row.project_id))
 }
 
 struct AddIssue<'a> {
@@ -306,10 +321,7 @@ impl Mutation for AddIssue<'_> {
             },
             slug: None,
         };
-        Ok(StagedMutation {
-            record_id: result.project_id.clone(),
-            result: writes::encode(&result, Kind::ProjectAddIssue)?,
-        })
+        result.stage(Kind::ProjectAddIssue)
     }
 }
 

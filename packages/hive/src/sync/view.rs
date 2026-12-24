@@ -3,26 +3,24 @@
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::dolt::{DoltSuccess, is_commit_hash, is_uuid_v7};
+use crate::dolt::{is_commit_hash, is_uuid_v7, issue::IssueRevision};
 use crate::error::{ErrorCode, HiveError};
 
 pub(crate) fn render(
-    read: &DoltSuccess,
-    revision: &str,
+    read: &IssueRevision,
     timestamp: &str,
     progress: &str,
     result: &str,
     handoff: &str,
     verification: &str,
 ) -> Result<String, HiveError> {
-    let issue = &read.data["issue"];
-    let id = issue["id"].as_str().unwrap_or_default();
-    let status = issue["status"].as_str().unwrap_or_default();
-    let commit = read.context["db_commit"].as_str().unwrap_or_default();
+    let id = &read.id;
+    let status = read.status.as_str();
+    let commit = &read.commit;
+    let revision = &read.revision;
     if !is_uuid_v7(id)
         || !is_commit_hash(commit)
         || revision.trim().is_empty()
-        || issue["revision"] != revision
         || !matches!(
             status,
             "backlog" | "todo" | "in-progress" | "review" | "done" | "cancelled"
@@ -76,26 +74,15 @@ fn plain(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn summary(revision: &str, progress: &str, stamp: &str) -> Result<String, HiveError> {
-        let read = DoltSuccess {
-            context: json!({"db_commit":"a".repeat(32),"workspace_id":"private"}),
-            data: json!({"issue":{
-                "id":"0195f1b2-5000-7000-8000-000000000001", "revision":"private-revision",
-                "status":"review", "body":"private", "title":"private", "resolution_note":"private",
-                "area_id":"private", "closed_by_ref":"private"
-            }, "claim_id":"private", "updates":["private"], "artifacts":["private"]}),
+        let read = IssueRevision {
+            commit: "a".repeat(32),
+            id: "0195f1b2-5000-7000-8000-000000000001".into(),
+            revision: revision.into(),
+            status: "review".into(),
         };
-        render(
-            &read,
-            revision,
-            stamp,
-            progress,
-            "Ready",
-            "검토 완료",
-            "Tests passed",
-        )
+        render(&read, stamp, progress, "Ready", "검토 완료", "Tests passed")
     }
 
     #[test]
@@ -116,7 +103,11 @@ mod tests {
         for hidden in ["private", "0195f1b2", &"a".repeat(32)] {
             assert!(!text.contains(hidden));
         }
-        assert!(summary("stale", "Work complete", stamp).is_err());
+        assert!(summary(" ", "Work complete.", stamp).is_err());
+        assert_ne!(
+            text,
+            summary("new-revision", "Work complete.", stamp).unwrap()
+        );
         assert!(summary("private-revision", "Work complete", "2026-02-31T00:00:00Z").is_err());
     }
 

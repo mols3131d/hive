@@ -21,8 +21,8 @@ pub(crate) fn show(
 pub(crate) fn show_registered(
     common: &CommonOptions,
     args: &OperationShowArgs,
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     show_inner(common, args, Some((workspace, target)))
 }
@@ -31,8 +31,8 @@ fn show_inner(
     common: &CommonOptions,
     args: &OperationShowArgs,
     #[cfg(target_os = "linux")] registered: Option<(
-        &crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'_>,
+        &crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'_>,
     )>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     let request = exact_id(
@@ -79,7 +79,7 @@ fn show_inner(
     #[cfg(target_os = "linux")]
     {
         use super::context_evidence::read_evidence_bytes;
-        use super::context_workflow as workflow;
+        use super::workflow;
 
         let target = match registered {
             Some((_, target)) => target,
@@ -97,7 +97,7 @@ fn show_inner(
         let workspace = match registered {
             Some((workspace, _)) => workspace,
             None => {
-                explicit = crate::workspace_config::read_explicit(
+                explicit = crate::workspace::config::read_explicit(
                     common.workspace.as_deref().expect("validated workspace"),
                 )
                 .map_err(DoltFailure::without_context)?;
@@ -115,7 +115,7 @@ fn show_inner(
             invocation,
             evidence: &evidence,
         };
-        let report = crate::workspace_runtime::with_operation_snapshot(
+        let report = crate::workspace::runtime::with_operation_snapshot(
             workspace,
             target,
             |snapshot, pending| inspect(snapshot, workspace.policy_revision(), &selected, pending),
@@ -143,8 +143,8 @@ fn inspect_planning(
     request: &str,
     planning: crate::cli::PlanningOperation,
     registered: Option<(
-        &crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'_>,
+        &crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'_>,
     )>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     use super::writes::{Kind, PlanningInspection};
@@ -192,7 +192,7 @@ fn inspect_planning(
     let (workspace, target) = match registered {
         Some(context) => context,
         None => {
-            explicit = crate::workspace_config::read_explicit(workspace_path)
+            explicit = crate::workspace::config::read_explicit(workspace_path)
                 .map_err(DoltFailure::without_context)?;
             (
                 &explicit,
@@ -211,7 +211,7 @@ fn inspect_planning(
         issue,
         fingerprint,
     };
-    crate::workspace_runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
+    crate::workspace::runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
         inspection.inspect(snapshot, pending)
     })
     .map_err(DoltFailure::without_context)
@@ -228,7 +228,7 @@ fn exact_id<'a>(
 }
 
 #[cfg(target_os = "linux")]
-use super::{Snapshot, context_workflow as workflow, receipt_history};
+use super::{Snapshot, receipt_history, workflow};
 #[cfg(target_os = "linux")]
 use serde_json::{Value, json};
 
@@ -304,9 +304,9 @@ fn inspect(
         });
     };
     let (introduced, result) = if let Some(operation) =
-        super::issue_transition::Operation::parse(&receipt.kind)
+        super::issue::transition::Operation::parse(&receipt.kind)
     {
-        let record = super::issue_transition::check_scope(
+        let record = super::issue::transition::check_scope(
             snapshot,
             operation,
             selected.request,
@@ -319,11 +319,11 @@ fn inspect(
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
         let result =
-            super::issue_transition::verify_effect(snapshot, &introduced, &receipt, &record)
+            super::issue::transition::verify_effect(snapshot, &introduced, &receipt, &record)
                 .map_err(|_| uncertain())?;
         (introduced, result)
-    } else if receipt.kind == super::issue_update::KIND {
-        let scoped = super::issue_update::check_scope(
+    } else if receipt.kind == super::issue::update::KIND {
+        let scoped = super::issue::update::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -334,11 +334,11 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        let result = super::issue_update::verify_effect(snapshot, &introduced, &receipt, &scoped)
+        let result = super::issue::update::verify_effect(snapshot, &introduced, &receipt, &scoped)
             .map_err(|_| uncertain())?;
         (introduced, result)
-    } else if receipt.kind == super::issue_create::KIND {
-        let result = super::issue_create::check_scope(
+    } else if receipt.kind == super::issue::create::KIND {
+        let result = super::issue::create::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -349,11 +349,11 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        super::issue_create::verify_effect(snapshot, &introduced, &receipt, &result)
+        super::issue::create::verify_effect(snapshot, &introduced, &receipt, &result)
             .map_err(|_| uncertain())?;
         (introduced, json!(result))
     } else {
-        let result = super::issue_note_receipt::check_scope(
+        let result = super::issue::note::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -364,7 +364,7 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        super::issue_note_receipt::verify_effect(snapshot, &introduced, &receipt, &result, None)
+        super::issue::note::verify_effect(snapshot, &introduced, &receipt, &result, None)
             .map_err(|_| uncertain())?;
         (introduced, json!(result.result))
     };
@@ -386,7 +386,7 @@ fn inspect(
 
 #[cfg(target_os = "linux")]
 fn current_claim(snapshot: &mut Snapshot, issue: &str, status: &str) -> Result<Value, HiveError> {
-    let claim = super::issue_transition::Claim::read(
+    let claim = super::issue::transition::Claim::read(
         &mut snapshot.connection,
         issue,
         Some(&snapshot.commit),

@@ -35,13 +35,13 @@ pub(in crate::dolt) fn run(
 
 #[cfg(target_os = "linux")]
 pub(in crate::dolt) fn run_owned(
-    candidate: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    candidate: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     args: &ConversationListArgs,
     bot: &str,
     limit: usize,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
-    crate::workspace_runtime::with_owned_target(candidate, target, |snapshot, endpoint| {
+    crate::workspace::runtime::with_owned_target(candidate, target, |snapshot, endpoint| {
         let selection = select(candidate, endpoint, snapshot, bot)?;
         Ok(run_page(&selection, args, bot, limit))
     })
