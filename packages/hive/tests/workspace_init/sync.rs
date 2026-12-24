@@ -583,3 +583,196 @@ fn large_tree_blocks_unproven_absence_before_freeze_but_not_offer_recovery() {
     assert_eq!(events(&host.0, "tree"), trees);
     b.blocked(&target);
 }
+
+// Hold just the caller's first authenticated read after CAS has read back
+// the new blob and verified the tip. Other installations can still proceed.
+struct Confirmation {
+    child: std::process::Child,
+    gate: PathBuf,
+    resume: fs::File,
+}
+
+impl Installation {
+    fn pause_confirmation(&self, id: &str, op: &str, args: &[&str]) -> Confirmation {
+        let gate = self.device.fixture.dir(&format!("pause-{op}"));
+        let resume = fs::File::create(gate.join("resume")).unwrap();
+        resume.lock().unwrap();
+        let mut child = self
+            .command(&self.device.binary)
+            .env("FAKE_GH_GATE", &gate)
+            .env("HIVE_DIAGNOSTICS", "1")
+            .args(["--json", "sync", op, "--workspace-id", id])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !gate.join("paused").exists() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{op} ended before confirmation"
+            );
+            assert!(Instant::now() < deadline, "{op} never reached confirmation");
+            thread::sleep(Duration::from_millis(20));
+        }
+        Confirmation {
+            child,
+            gate,
+            resume,
+        }
+    }
+}
+
+impl Confirmation {
+    fn finish(self, exit: i32, code: &str) -> String {
+        drop(self.resume);
+        let mut result = self.child.wait_with_output().unwrap();
+        let trace: Value = serde_json::from_slice(&result.stderr).unwrap();
+        result.stderr.clear();
+        let body = response(result, exit);
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(trace["stage"], "confirmation");
+        assert_eq!(
+            trace["outcome"],
+            if exit == 8 { "uncertain" } else { "failure" }
+        );
+        let message = text(&body["error"]["message"]);
+        assert!(message.contains("confirmed"), "{message}");
+        assert!(message.contains("sync status --remote"));
+        for secret in ["synthetic secret", path(&self.gate)] {
+            assert!(!message.contains(secret));
+            assert!(!trace.to_string().contains(secret));
+        }
+        message.to_owned()
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn confirmed_offer_and_cancel_preserve_intent_on_outage_and_local_lock_failure() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    fs::write(publication.gate.join("offline"), "").unwrap();
+    publication.finish(8, "UNKNOWN_WRITE_OUTCOME");
+    let status = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(status["phase"], "publishing");
+    assert_eq!(status["remote"]["decision"], "offered");
+    let cancel = ["--transfer-id", text(&status["transfer_id"])];
+    let withdrawal = a.pause_confirmation(&id, "cancel", &cancel);
+    let lock = fs::File::open(
+        a.device
+            .fixture
+            .0
+            .join("state/hive/workspaces")
+            .join(&id)
+            .join("lock"),
+    )
+    .unwrap();
+    lock.try_lock().unwrap();
+    withdrawal.finish(5, "LOCK_BUSY");
+    drop(lock);
+    let current = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(current["remote"]["decision"], "cancelled");
+    assert_eq!(current["phase"], "publishing");
+    assert_eq!(current["active"], false);
+    a.blocked(&source);
+    assert_eq!(a.sync(&id, "cancel", &cancel, 0)["active"], true);
+    assert_eq!(events(&host.0, "mutation"), 2);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn sender_observes_peer_acceptance_during_confirmation_and_never_republishes() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let target = b.device.fixture.dir("incoming");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    let local = a.sync(&id, "status", &[], 0);
+    assert_eq!(local["phase"], "publishing");
+    let received = b.receive(&id, text(&local["transfer_id"]), &target, false);
+    let approve = [
+        "--target",
+        path(&target),
+        "--approve",
+        text(&received["approval"]),
+    ];
+    let acceptance = b.pause_confirmation(&id, "activate", &approve);
+    fs::write(host.0.join("move-after-blob"), "").unwrap();
+    acceptance.finish(8, "UNKNOWN_WRITE_OUTCOME");
+    fs::remove_file(host.0.join("move-after-blob")).unwrap();
+    assert!(!host.0.join("moved-ref").exists());
+    assert_eq!(b.sync(&id, "status", &[], 0)["phase"], "accepting");
+    b.blocked(&target);
+    assert_eq!(b.sync(&id, "activate", &approve, 0)["active"], true);
+    let message = publication.finish(7, "AUTHORITY_UNVERIFIED");
+    assert!(message.contains("peer already accepted"), "{message}");
+    let current = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(current["remote"]["decision"], "accepted");
+    assert_eq!(current["phase"], "publishing");
+    assert_eq!(current["active"], false);
+    a.blocked(&source);
+    assert_eq!(events(&host.0, "mutation"), 2);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn confirmation_rejects_an_unseen_commit_or_invalid_signature() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    let state = host.0.join("state");
+    let branch = "hive-control-test";
+    // The offer signature still verifies under the same parent. The observed
+    // commit itself must have been replayed before recording offered.
+    let mut remote: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    let tip = text(&remote["tips"][branch]).to_owned();
+    let other = "e".repeat(40);
+    remote["commits"][&other] = remote["commits"][tip].clone();
+    remote["tips"][branch] = json!(other);
+    fs::write(&state, remote.to_string()).unwrap();
+    publication.finish(7, "AUTHORITY_UNVERIFIED");
+    let local = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(local["remote"]["decision"], "offered");
+    assert_eq!(local["phase"], "publishing");
+
+    let cancel = ["--transfer-id", text(&local["transfer_id"])];
+    let withdrawal = a.pause_confirmation(&id, "cancel", &cancel);
+    // Same observed OID and decision, but a complete, unauthenticated body.
+    let mut remote: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    let tip = text(&remote["tips"][branch]).to_owned();
+    let body = &mut remote["commits"][tip][2];
+    let mut signed: Value = serde_json::from_str(text(body)).unwrap();
+    signed["signature"] = json!("invalid");
+    *body = json!(signed.to_string());
+    fs::write(&state, remote.to_string()).unwrap();
+    withdrawal.finish(7, "AUTHORITY_UNVERIFIED");
+    assert_eq!(a.sync(&id, "status", &[], 0)["phase"], "publishing");
+    a.blocked(&source);
+    assert_eq!(events(&host.0, "mutation"), 2);
+}

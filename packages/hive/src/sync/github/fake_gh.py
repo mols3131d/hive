@@ -9,6 +9,15 @@ from pathlib import Path
 import sys
 
 root = Path(os.environ["FAKE_GH_DIR"])
+gate = Path(os.environ["FAKE_GH_GATE"]) if "FAKE_GH_GATE" in os.environ else None
+if gate and sys.argv[2] == "user" and (gate / "read-back").exists():
+    # The next authenticated read begins signed replay. Never hold the
+    # fixture's host lock while waiting for actions on the peer.
+    with (gate / "resume").open() as resume:
+        (gate / "paused").touch()
+        fcntl.flock(resume, fcntl.LOCK_SH)
+    if (gate / "offline").exists():
+        sys.exit("synthetic secret")
 lock = (root / "lock").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX)
 args = sys.argv[1:]
@@ -126,8 +135,12 @@ if endpoint.startswith(f"repos/{repo}/git/"):
     op = endpoint[len(f"repos/{repo}/git/"):]
     oid = op.split("/")[-1]
     if op.startswith("ref/heads/"):
+        tip = state["tips"].get(oid, seed)
+        if fault("moved-ref"):
+            (root / "moved-ref").unlink()
+            tip = "d" * 40
         emit(dict(ref="refs/heads/" + oid,
-                  object=dict(type="commit", sha=state["tips"].get(oid, seed))))
+                  object=dict(type="commit", sha=tip)))
     parent, path, body = state["commits"][oid]
     if op.startswith("commits/"):
         if fault("reparent"):
@@ -148,16 +161,16 @@ if endpoint.startswith(f"repos/{repo}/git/"):
                   truncated=fault("truncated"), tree=entries))
     if op.startswith("blobs/"):
         assert "Accept: application/vnd.github.raw+json" in args
+        if gate and (gate / "mutated").exists():
+            (gate / "read-back").touch()
         record("blob")
         data = body.encode()
         if oid == seed and fault("alter-preview"):
             if fault("preview-read"):
                 data = b"Modified\n"
             (root / "preview-read").touch()
-        if oid != seed and fault("move-after-blob"):
-            branch = next(name for name, tip in state["tips"].items() if tip == oid)
-            state["tips"][branch] = "d" * 40
-            state_file.write_text(json.dumps(state))
+        if oid in state["tips"].values() and fault("move-after-blob"):
+            (root / "moved-ref").touch()
         sys.stdout.buffer.write(data[:-1] if fault("short-blob") else data)
         sys.exit(0)
 if endpoint == "graphql":
@@ -197,6 +210,8 @@ if endpoint == "graphql":
         emit(response)
     assert "createCommitOnBranch" in payload["query"]
     record("mutation")
+    if gate:
+        (gate / "mutated").touch()
     request = payload["variables"]["input"]
     assert request["branch"]["repositoryNameWithOwner"] == repo
     branch = request["branch"]["branchName"]

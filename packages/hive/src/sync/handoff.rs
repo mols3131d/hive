@@ -7,13 +7,66 @@ use serde_json::{Value, json};
 use super::args::Scope;
 use super::control::{Decision, context};
 use super::{
-    Attempt, Chain, HiveError, Journal, Offer, Outcome, Phase, Stage, approve, bytes, diagnostics,
-    digest, invalid, nonce, package, transfer, unverified,
+    Attempt, Chain, HiveError, Journal, Offer, Outcome, Phase, Published, Stage, approve, bytes,
+    diagnostics, digest, invalid, nonce, package, transfer, unverified,
 };
 use crate::workspace::runtime::transfer::Pins;
 use crate::{error::ErrorCode, workspace::restore};
 
+fn after_publication(mut error: HiveError) -> HiveError {
+    error.add_hint(
+        "GitHub publication was confirmed. Check the local registration with sync status and the current history with sync status --remote for the same transfer.",
+    );
+    error
+}
+
 impl Journal {
+    fn publish(&self, parent: &Chain, decision: Decision) -> Result<Chain, HiveError> {
+        diagnostics::stage(Stage::Commit);
+        let oid = self.publish_decision(parent, decision.clone())?;
+        diagnostics::stage(Stage::Confirmation);
+
+        // The byte-level CAS succeeded. A failed read or a moving tip now
+        // leaves the handoff unresolved, not a proven lost publication race.
+        let commits = self.pair.github.chain(&self.anchor.tip).map_err(|_| {
+            after_publication(HiveError::new(
+                ErrorCode::UnknownWriteOutcome,
+                "Could not establish the current handoff outcome.",
+            ))
+        })?;
+        let mut seen = false;
+        let mut accepted = false;
+        let current =
+            Chain::verify_steps(&self.pair, &self.anchor, commits, |step, from, observed| {
+                if step.tip() == oid {
+                    if seen || from != parent.tip() || observed != &decision {
+                        return Err(unverified());
+                    }
+                    seen = true;
+                }
+                if seen && from == oid && matches!(observed, Decision::Accept(_)) {
+                    accepted = true;
+                }
+                Ok(())
+            })
+            .map_err(after_publication)?;
+        if !seen {
+            return Err(after_publication(unverified()));
+        }
+        if current.tip() != oid {
+            let reason = if accepted {
+                "The peer already accepted the confirmed offer. Keep the source blocked."
+            } else {
+                "A later decision prevents applying the confirmed publication locally."
+            };
+            return Err(after_publication(HiveError::new(
+                ErrorCode::AuthorityUnverified,
+                reason,
+            )));
+        }
+        Ok(current)
+    }
+
     pub(super) fn offer(&self, scope: &Scope, approved: Option<&str>) -> Result<Value, HiveError> {
         if !matches!(self.phase, Phase::Owned { .. }) || self.anchor.owner != self.device {
             return Err(unverified());
@@ -106,16 +159,15 @@ impl Journal {
             ciphertext_sha256: digest(&payload),
         };
         let sending = uploading.advance(Phase::Publishing(offer.clone()))?;
-        diagnostics::stage(Stage::Commit);
         let chain = Chain::new(self.anchor.clone());
-        self.publish_decision(&chain, Decision::Offer(offer.clone()))?;
-        diagnostics::stage(Stage::Confirmation);
         let published = self
-            .chain()?
+            .publish(&chain, Decision::Offer(offer))?
             .pending
-            .filter(|p| p.offer == offer)
-            .ok_or_else(unverified)?;
-        sending.advance(Phase::Offered(published))?.status(None)
+            .ok_or_else(|| after_publication(unverified()))?;
+        sending
+            .advance(Phase::Offered(published))
+            .and_then(|next| next.status(None))
+            .map_err(after_publication)
     }
 
     pub(super) fn receive(
@@ -209,11 +261,21 @@ impl Journal {
         }
         let intent = self.advance(Phase::Accepting(p.clone()))?;
         if chain.pending.as_ref() == Some(p) {
-            diagnostics::stage(Stage::Commit);
-            self.publish_decision(&chain, Decision::Accept(p.offer.attempt.id.clone()))?;
-            chain = self.chain()?;
+            chain = self.publish(&chain, Decision::Accept(p.offer.attempt.id.clone()))?;
+        } else {
+            diagnostics::stage(Stage::Confirmation);
         }
-        diagnostics::stage(Stage::Confirmation);
+        intent
+            .apply_acceptance(target, p, chain)
+            .map_err(after_publication)
+    }
+
+    fn apply_acceptance(
+        &self,
+        target: &Path,
+        p: &Published,
+        chain: Chain,
+    ) -> Result<Value, HiveError> {
         if chain.pending.is_some()
             || chain.anchor.owner != self.device
             || !matches!(&chain.outcome, Some(Outcome::Accepted(accepted)) if accepted == p)
@@ -225,7 +287,7 @@ impl Journal {
             phase: Phase::Owned { nonce: nonce()? },
             ..self.clone()
         };
-        transfer::activate(target, &intent.encode()?, &next.encode()?)?;
+        transfer::activate(target, &self.encode()?, &next.encode()?)?;
         next.status(None)
     }
 
@@ -243,37 +305,41 @@ impl Journal {
         let mut next = self.next(Phase::Owned { nonce: nonce()? });
         // Frozen has no path to the network except a successful journal CAS.
         // From Uploading onwards, consume the generation on the control branch.
-        if !matches!(self.phase, Phase::Frozen(_)) {
-            let mut chain = self.chain()?;
-            let matches_offer = |p: &super::Published| match &self.phase {
-                Phase::Publishing(offer) => offer == &p.offer,
-                Phase::Offered(local) => local == p,
-                _ => false,
-            };
-            let decision = match &chain.pending {
-                Some(p) if matches_offer(p) => Some(Decision::Cancel(id.to_owned())),
-                None if chain.anchor == self.anchor && !matches!(self.phase, Phase::Offered(_)) => {
-                    Some(Decision::Abort(tx.clone()))
-                }
-                _ => None,
-            };
-            if let Some(decision) = decision {
-                self.advance(self.phase.clone())?;
-                self.publish_decision(&chain, decision)?;
-                chain = self.chain()?;
-            }
-            let won = match &chain.outcome {
-                Some(Outcome::Aborted(aborted)) => {
-                    aborted == tx && !matches!(self.phase, Phase::Offered(_))
-                }
-                Some(Outcome::Cancelled(p)) => matches_offer(p),
-                _ => false,
-            };
-            if !won || chain.pending.is_some() || chain.anchor.owner != self.device {
-                return Err(unverified());
-            }
-            next.anchor = chain.anchor;
+        if matches!(self.phase, Phase::Frozen(_)) {
+            return self.reopen(&next);
         }
+        let mut chain = self.chain()?;
+        let matches_offer = |p: &Published| match &self.phase {
+            Phase::Publishing(offer) => offer == &p.offer,
+            Phase::Offered(local) => local == p,
+            _ => false,
+        };
+        let decision = match &chain.pending {
+            Some(p) if matches_offer(p) => Some(Decision::Cancel(id.to_owned())),
+            None if chain.anchor == self.anchor && !matches!(self.phase, Phase::Offered(_)) => {
+                Some(Decision::Abort(tx.clone()))
+            }
+            _ => None,
+        };
+        if let Some(decision) = decision {
+            self.advance(self.phase.clone())?;
+            chain = self.publish(&chain, decision)?;
+        }
+        let won = match &chain.outcome {
+            Some(Outcome::Aborted(aborted)) => {
+                aborted == tx && !matches!(self.phase, Phase::Offered(_))
+            }
+            Some(Outcome::Cancelled(p)) => matches_offer(p),
+            _ => false,
+        };
+        if !won || chain.pending.is_some() || chain.anchor.owner != self.device {
+            return Err(unverified());
+        }
+        next.anchor = chain.anchor;
+        self.reopen(&next).map_err(after_publication)
+    }
+
+    fn reopen(&self, next: &Self) -> Result<Value, HiveError> {
         transfer::reopen(self.root()?, &self.encode()?, &next.encode()?)?;
         next.status(None)
     }

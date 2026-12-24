@@ -57,7 +57,7 @@ pub(super) struct Published {
     pub oid: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Decision {
     Offer(Offer),
@@ -94,6 +94,22 @@ impl Chain {
         commits: Vec<Commit>,
         mut check: impl FnMut(&Anchor, &Outcome) -> Result<(), HiveError>,
     ) -> Result<Self, HiveError> {
+        Self::verify_steps(pair, anchor, commits, |step, _, _| {
+            if step.pending.is_none() {
+                check(&step.anchor, step.outcome.as_ref().ok_or_else(unverified)?)?;
+            }
+            Ok(())
+        })
+    }
+
+    // Observe each authenticated transition, including offers subsequently
+    // consumed by another decision in this same suffix.
+    pub fn verify_steps(
+        pair: &Pair,
+        anchor: &Anchor,
+        commits: Vec<Commit>,
+        mut check: impl FnMut(&Self, &str, &Decision) -> Result<(), HiveError>,
+    ) -> Result<Self, HiveError> {
         let mut chain = Self::new(anchor.clone());
         for commit in commits {
             let signed: Signed = serde_json::from_slice(&commit.body).map_err(|_| unverified())?;
@@ -106,13 +122,8 @@ impl Chain {
                 &signed.signature,
                 key,
             )?;
-            chain.apply(signed.decision, commit.oid)?;
-            if chain.pending.is_none() {
-                check(
-                    &chain.anchor,
-                    chain.outcome.as_ref().ok_or_else(unverified)?,
-                )?;
-            }
+            chain.apply(signed.decision.clone(), commit.oid)?;
+            check(&chain, &commit.parent, &signed.decision)?;
         }
         Ok(chain)
     }
