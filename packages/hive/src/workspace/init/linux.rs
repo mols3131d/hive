@@ -1257,6 +1257,9 @@ mod tests {
 
     #[test]
     fn readers_refuse_paused_and_killed_publications() {
+        let (_, child_test) = concat!(module_path!(), "::publication_witness_child")
+            .split_once("::")
+            .unwrap();
         for (pause, mode) in [
             (2, "complete"),
             (2, "killed"),
@@ -1271,11 +1274,7 @@ mod tests {
             let fixture = Publication::new();
             let ready = fixture.root.join("ready");
             let mut writer = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "workspace::init::linux::tests::publication_witness_child",
-                    "--ignored",
-                ])
+                .args(["--exact", child_test, "--ignored"])
                 .env_clear()
                 .env("HIVE_TEST_PUBLICATION_ROOT", &fixture.root)
                 .env("HIVE_TEST_PUBLICATION_MODE", mode)

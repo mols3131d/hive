@@ -31,6 +31,7 @@ fn legacy_readers_cannot_open_enrolled_state_and_corrupt_journals_fail_closed() 
 fn isolated(name: &str, dolt: bool, check: impl FnOnce(&Path)) {
     if std::env::var_os("HIVE_TRANSFER_TEST").as_deref() == Some(OsStr::new(name)) {
         check(&std::env::current_dir().unwrap());
+        eprintln!("completed {name}");
         return;
     }
     let tmp = tempfile::Builder::new()
@@ -47,10 +48,12 @@ fn isolated(name: &str, dolt: bool, check: impl FnOnce(&Path)) {
         )
         .unwrap();
     }
+    // libtest omits the crate name and exits successfully even for zero matches.
+    let (_, module) = module_path!().split_once("::").unwrap();
     let result = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("workspace::runtime::transfer::tests::{name}"),
+            &format!("{module}::{name}"),
             "--include-ignored",
             "--nocapture",
         ])
@@ -59,9 +62,15 @@ fn isolated(name: &str, dolt: bool, check: impl FnOnce(&Path)) {
         .env("HOME", tmp.path())
         .env("PATH", path)
         .current_dir(tmp.path())
-        .status()
+        .output()
         .unwrap();
-    assert!(result.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let marker = format!("completed {name}");
+    assert!(
+        result.status.success() && stderr.lines().any(|line| line == marker),
+        "Expected {name} to finish in isolation.\n{}\n{stderr}",
+        String::from_utf8_lossy(&result.stdout)
+    );
 }
 
 #[test]
