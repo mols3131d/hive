@@ -20,11 +20,15 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
         .0
         .join(format!("state/hive/workspaces/{AREA}/run-{REQUEST}"));
     fs::create_dir_all(&other_run).unwrap();
+    let dev_run = root
+        .0
+        .join(format!("state/hive-dev/workspaces/{AREA}/run-{REQUEST}"));
+    fs::create_dir_all(&dev_run).unwrap();
     let protected = root.dir("protected");
     fs::set_permissions(&protected, fs::Permissions::from_mode(0o555)).unwrap();
     let gh = root.0.join("bin/gh");
     fs::write(gh, "#!/bin/sh\n: > \"$FAKE_GH_DIR/contacted\"\nexit 1\n").unwrap();
-    for target in [
+    let mut targets = vec![
         empty.clone(),
         current.clone(),
         root.0.join("control\u{7f}"),
@@ -33,9 +37,21 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
         root.0.join("current/../elsewhere"),
         linked,
         root.0.join(format!("state/hive/workspaces/{ISSUE}/target")),
-        protected.join("incoming"),
         other_run.join("incoming"),
-    ] {
+        dev_run.join("incoming"),
+    ];
+    // A privileged runner may still write into a 0555 directory.
+    if rustix::fs::accessat(
+        rustix::fs::CWD,
+        &protected,
+        rustix::fs::Access::WRITE_OK,
+        rustix::fs::AtFlags::EACCESS,
+    )
+    .is_err()
+    {
+        targets.push(protected.join("incoming"));
+    }
+    for target in targets {
         let output = b
             .command(&b.device.binary)
             .current_dir(&current)
@@ -60,6 +76,7 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
         }
         assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
         assert_eq!(fs::read_dir(&current).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(&dev_run).unwrap().count(), 0);
         assert_eq!(fs::read_dir(&other_run).unwrap().count(), 0);
         assert_eq!(fs::read_dir(&protected).unwrap().count(), 0);
         assert_eq!(fs::read(&registration).unwrap(), initial);

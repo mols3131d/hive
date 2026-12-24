@@ -83,13 +83,11 @@ mod linux {
     use crate::config_git::{is_full_lowercase_oid, restore_asset_bundle};
     use crate::dolt::{DOLT_VERSION, offline_maintenance::verify_db, validate_restored_records};
     use crate::error::{ErrorCode, HiveError};
-    use crate::local_path::{absolute_env, json_path, normalized_root};
+    use crate::local_path::{absolute_env, json_path, normalized_root, xdg_base};
     use crate::workspace::backup::{
         DigestEntry, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, Manifest, digest_file, visit_payload,
     };
-    use crate::workspace::config::{
-        MARKER, bootstrap_descriptor, verify_bootstrap_layout, xdg_root,
-    };
+    use crate::workspace::config::{MARKER, bootstrap_descriptor, verify_bootstrap_layout};
     use crate::workspace::init::{
         Installed, check_target_access, fd_path, inspect_target_parent, lock_target,
         require_entries, restrict_db_modes, same_directory, sync_tree_with_links,
@@ -333,15 +331,22 @@ mod linux {
         }
 
         fn check_handoff(&self) -> Result<(), HiveError> {
-            // Stopping any registered workspace can remove its entire run directory.
-            let state = xdg_root(
+            // Either runtime can recursively remove a run directory on shutdown.
+            let state = xdg_base(
                 "XDG_STATE_HOME",
                 absolute_env("HOME").as_deref(),
                 ".local/state",
-            )?;
-            if self
-                .path
-                .starts_with(normalized_root(&state).join("workspaces"))
+            )
+            .ok_or_else(|| {
+                HiveError::new(
+                    ErrorCode::InvalidConfig,
+                    "The XDG fallback requires an absolute home directory.",
+                )
+            })?;
+            let state = normalized_root(&state);
+            if ["hive", "hive-dev"]
+                .iter()
+                .any(|name| self.path.starts_with(state.join(name).join("workspaces")))
             {
                 return Err(HiveError::new(
                     ErrorCode::InvalidConfig,
