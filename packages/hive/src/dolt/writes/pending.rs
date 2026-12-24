@@ -2,11 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    HistoricalReceipt, HiveError, Kind, WriteIdentity, is_uuid, receipt_digest, uncertain,
-    valid_sha256, workflow,
+use super::{Kind, WriteIdentity, receipt::receipt_digest};
+use crate::dolt::{
+    is_commit_hash, is_uuid, is_uuid_v7,
+    receipt_history::{HistoricalReceipt, valid_sha256},
+    workflow,
 };
-use crate::dolt::{is_commit_hash, is_uuid_v7};
+use crate::error::{HiveError, pending_commit_uncertain as uncertain};
 
 // Version 1 has no kind field and always denotes a holder-scoped Issue note. Version 2
 // carries an Issue kind. Version 3 carries an Artifact ID and optional Area.
@@ -245,7 +247,10 @@ impl Pending {
 mod tests {
     use super::*;
     use crate::dolt::issue::transition::Operation;
-    use crate::dolt::writes::{digest, encode, linked};
+    use crate::dolt::{
+        artifact::linked,
+        writes::{digest, encode},
+    };
     use serde_json::{Value, json};
 
     #[test]

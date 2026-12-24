@@ -1,12 +1,13 @@
 //! Select transfer targets from historical results before verifying the original
 //! receipt bytes, evidence, fingerprints and changes at the introduction commit.
 
-use super::{Kind, ScopedReceipt, receipt_at, receipt_introduction, require_clean, uncertain};
+use super::{Kind, receipt::ScopedReceipt, require_clean};
+use crate::dolt::receipt_history::{receipt_at, receipt_introduction};
 use crate::dolt::{
     Snapshot, context, directive_receipt, is_uuid_v7, issue,
     project::planning::{self, add_issue},
 };
-use crate::error::HiveError;
+use crate::error::{HiveError, pending_commit_uncertain as uncertain};
 use serde_json::Value;
 
 fn transfer_target(kind: Kind, result: Value) -> Result<(Option<String>, String), HiveError> {
