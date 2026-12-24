@@ -2,8 +2,10 @@
 
 mod pending;
 pub(super) mod review;
+mod transfer;
 
 pub(crate) use pending::Pending;
+pub(crate) use transfer::verify_transfer_receipts;
 
 use std::path::Path;
 
@@ -20,8 +22,8 @@ use super::{
     bot::{register as bot_register, retire as bot_retire},
     context_evidence::read_evidence_bytes,
     context_resolve::observe_time,
-    is_uuid, is_uuid_v7, issue_create, issue_dependency, issue_note, issue_parent,
-    issue_transition, issue_update,
+    is_uuid, issue_create, issue_dependency, issue_note, issue_parent, issue_transition,
+    issue_update,
     project::planning::{self, add_issue},
     read_error,
     receipt_history::{
@@ -758,78 +760,6 @@ fn confirm(
     let result = scoped.verify(snapshot, &introduced, &receipt)?;
     require_clean(&mut snapshot.connection, &head)?;
     Ok(Some((introduced, result)))
-}
-
-/// Check stored decisions at their original commit times. This grants no
-/// present-day authorization and requires no current delegation or Claim.
-pub(crate) fn verify_transfer_receipts(
-    snapshot: &mut Snapshot,
-    revision: &str,
-    expected: usize,
-) -> Result<(), HiveError> {
-    if snapshot.commit != revision {
-        return Err(uncertain());
-    }
-    require_clean(&mut snapshot.connection, revision)?;
-    let requests: Vec<String> =
-        snapshot.records("operation_receipts", "request_id", "request_id")?;
-    if requests.len() != expected {
-        return Err(uncertain());
-    }
-    for request in requests {
-        let receipt = receipt_at(snapshot, &request, revision, None)?.ok_or_else(uncertain)?;
-        let introduced = receipt_introduction(snapshot, &request, &receipt)?;
-        if receipt.kind == super::directive_receipt::KIND {
-            super::context::verify_activation_history(snapshot, &request, &receipt, &introduced)?;
-            continue;
-        }
-        let kind: Kind =
-            serde_json::from_value(Value::String(receipt.kind.clone())).map_err(|_| uncertain())?;
-        let result: Value = receipt.decode_result()?;
-        // The stored result supplies routing IDs only. ScopedReceipt decodes
-        // the original bytes again with the operation's strict typed schema,
-        // then verifies evidence, fingerprints and both sides of the change.
-        let (area, record) = match kind {
-            Kind::AreaCreate => (&result["parent_id"], &result["area_id"]),
-            Kind::ProjectAddIssue => (&result["membership"]["area_id"], &result["project_id"]),
-            Kind::ProjectCreate | Kind::ProjectSetSlug => (&Value::Null, &result["project_id"]),
-            Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_) => {
-                (&result["area_id"], &result["artifact_id"])
-            }
-            Kind::BotRegister | Kind::BotRetire => (&Value::Null, &result["bot_id"]),
-            Kind::SetParent => (&result["issue"]["area_id"], &result["issue"]["issue_id"]),
-            Kind::Create
-            | Kind::Note
-            | Kind::Update
-            | Kind::DependencyAdd
-            | Kind::DependencyRemove
-            | Kind::Transition(_) => (&result["area_id"], &result["issue_id"]),
-        };
-        let id = record
-            .as_str()
-            .filter(|id| is_uuid_v7(id))
-            .ok_or_else(uncertain)?;
-        if !area.is_null() && !area.as_str().is_some_and(is_uuid_v7) {
-            return Err(uncertain());
-        }
-        let scoped = ScopedReceipt::read(
-            snapshot,
-            kind,
-            &request,
-            area.as_str(),
-            Some(id),
-            &receipt.actor_ref,
-            &receipt,
-        )?;
-        if let ScopedReceipt::Note(note) = scoped {
-            // Historical v1 notes can omit the Claim. Use the operation
-            // inspector's original scope and effect checks for these records.
-            issue_note::verify_effect(snapshot, &introduced, &receipt, &note, None)?;
-        } else {
-            scoped.verify(snapshot, &introduced, &receipt)?;
-        }
-    }
-    require_clean(&mut snapshot.connection, revision)
 }
 
 pub(super) struct VerifiedReceipt {

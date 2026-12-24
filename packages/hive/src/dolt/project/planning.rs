@@ -216,6 +216,23 @@ struct ResultRow<M> {
     slug: Option<String>,
 }
 
+impl<M: Serialize> ResultRow<M> {
+    fn stage(self, kind: Kind) -> Result<StagedMutation, HiveError> {
+        Ok(StagedMutation {
+            result: writes::encode(&self, kind)?,
+            record_id: self.project_id,
+        })
+    }
+}
+
+pub(in crate::dolt) fn transfer_target(
+    result: serde_json::Value,
+) -> Result<(Option<String>, String), HiveError> {
+    let row: ResultRow<Option<()>> =
+        serde_json::from_value(result).map_err(|_| crate::error::pending_commit_uncertain())?;
+    Ok((None, row.project_id))
+}
+
 enum Intent<'a> {
     Create(&'a str),
     SetSlug(SlugAssignment),
@@ -447,10 +464,7 @@ impl Mutation for Planning<'_> {
                 .slug_assignment()
                 .map(|assignment| assignment.slug.clone()),
         };
-        Ok(StagedMutation {
-            record_id: result.project_id.clone(),
-            result: writes::encode(&result, self.intent.kind())?,
-        })
+        result.stage(self.intent.kind())
     }
 }
 

@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    HistoricalReceipt, HiveError, Kind, WriteIdentity, is_uuid, is_uuid_v7, receipt_digest,
-    uncertain, valid_sha256, workflow,
+    HistoricalReceipt, HiveError, Kind, WriteIdentity, is_uuid, receipt_digest, uncertain,
+    valid_sha256, workflow,
 };
-use crate::dolt::is_commit_hash;
+use crate::dolt::{is_commit_hash, is_uuid_v7};
 
 // Version 1 has no kind field and always denotes a holder-scoped Issue note. Version 2
 // carries an Issue kind. Version 3 carries an Artifact ID and optional Area.
