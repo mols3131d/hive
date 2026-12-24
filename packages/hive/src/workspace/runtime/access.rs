@@ -21,6 +21,7 @@ use crate::local_path::json_path;
 use crate::workspace::config::{Candidate, read_explicit};
 use crate::workspace::state::{Server, check_server, find_state, read_json};
 
+/// Optional endpoint assertions for an already selected data workspace.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RuntimeTarget<'a> {
     id: Option<&'a str>,

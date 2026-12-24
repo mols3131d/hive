@@ -479,7 +479,6 @@ fn require_no_launch_intent(state: &ScopedDirectory) -> Result<(), HiveError> {
     Ok(())
 }
 
-/// Optional endpoint assertions for an already selected data workspace.
 fn schema_mismatch() -> HiveError {
     HiveError::new(
         ErrorCode::SchemaIncompatible,
