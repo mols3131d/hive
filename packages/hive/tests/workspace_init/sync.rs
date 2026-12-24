@@ -584,8 +584,7 @@ fn large_tree_blocks_unproven_absence_before_freeze_but_not_offer_recovery() {
     b.blocked(&target);
 }
 
-// Hold just the caller's first authenticated read after CAS has read back
-// the new blob and verified the tip. Other installations can still proceed.
+// Pause one history read while the other installation can still proceed.
 struct Confirmation {
     child: std::process::Child,
     gate: PathBuf,
@@ -593,8 +592,27 @@ struct Confirmation {
 }
 
 impl Installation {
+    fn hold_registration(&self, id: &str) -> fs::File {
+        let state = self.device.fixture.0.join("state/hive/workspaces").join(id);
+        let lock = fs::File::open(state.join("lock")).unwrap();
+        lock.try_lock().unwrap();
+        lock
+    }
+
     fn pause_confirmation(&self, id: &str, op: &str, args: &[&str]) -> Confirmation {
         let gate = self.device.fixture.dir(&format!("pause-{op}"));
+        self.pause_history(id, op, args, gate)
+    }
+
+    fn pause_accepted_retry(&self, id: &str, args: &[&str]) -> Confirmation {
+        let gate = self.device.fixture.dir("accepted-retry");
+        // CAS already ran on the previous invocation. Pause the first read
+        // after loading the accepting journal, before replaying the history.
+        fs::write(gate.join("read-back"), "").unwrap();
+        self.pause_history(id, "activate", args, gate)
+    }
+
+    fn pause_history(&self, id: &str, op: &str, args: &[&str], gate: PathBuf) -> Confirmation {
         let resume = fs::File::create(gate.join("resume")).unwrap();
         resume.lock().unwrap();
         let mut child = self
@@ -669,16 +687,7 @@ fn confirmed_offer_and_cancel_preserve_intent_on_outage_and_local_lock_failure()
     assert_eq!(status["remote"]["decision"], "offered");
     let cancel = ["--transfer-id", text(&status["transfer_id"])];
     let withdrawal = a.pause_confirmation(&id, "cancel", &cancel);
-    let lock = fs::File::open(
-        a.device
-            .fixture
-            .0
-            .join("state/hive/workspaces")
-            .join(&id)
-            .join("lock"),
-    )
-    .unwrap();
-    lock.try_lock().unwrap();
+    let lock = a.hold_registration(&id);
     withdrawal.finish(5, "LOCK_BUSY");
     drop(lock);
     let current = a.sync(&id, "status", &["--remote"], 0);
@@ -719,7 +728,14 @@ fn sender_observes_peer_acceptance_during_confirmation_and_never_republishes() {
     acceptance.finish(8, "UNKNOWN_WRITE_OUTCOME");
     fs::remove_file(host.0.join("move-after-blob")).unwrap();
     assert!(!host.0.join("moved-ref").exists());
-    assert_eq!(b.sync(&id, "status", &[], 0)["phase"], "accepting");
+    let accepting = b.sync(&id, "status", &[], 0);
+    assert_eq!(accepting["phase"], "accepting");
+    let retry = b.pause_accepted_retry(&id, &approve);
+    let lock = b.hold_registration(&id);
+    retry.finish(5, "LOCK_BUSY");
+    drop(lock);
+    assert_eq!(b.sync(&id, "status", &[], 0), accepting);
+    assert_eq!(events(&host.0, "mutation"), 2);
     b.blocked(&target);
     assert_eq!(b.sync(&id, "activate", &approve, 0)["active"], true);
     let message = publication.finish(7, "AUTHORITY_UNVERIFIED");

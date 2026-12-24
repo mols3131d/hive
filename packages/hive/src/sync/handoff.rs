@@ -255,19 +255,21 @@ impl Journal {
             return Err(unverified());
         }
         approve(&self.activation_approval(p)?, token)?;
-        let mut chain = self.chain()?;
+        let chain = self.chain()?;
         if !self.phase.can_activate(&chain) {
             return Err(unverified());
         }
-        let intent = self.advance(Phase::Accepting(p.clone()))?;
-        if chain.pending.as_ref() == Some(p) {
-            chain = self.publish(&chain, Decision::Accept(p.offer.attempt.id.clone()))?;
+        let result = if chain.pending.as_ref() == Some(p) {
+            let intent = self.advance(Phase::Accepting(p.clone()))?;
+            let accepted = self.publish(&chain, Decision::Accept(p.offer.attempt.id.clone()))?;
+            intent.apply_acceptance(target, p, accepted)
         } else {
+            // The recorded intent already won. Grant compares this exact
+            // accepting journal under lock without rewriting it first.
             diagnostics::stage(Stage::Confirmation);
-        }
-        intent
-            .apply_acceptance(target, p, chain)
-            .map_err(after_publication)
+            self.apply_acceptance(target, p, chain)
+        };
+        result.map_err(after_publication)
     }
 
     fn apply_acceptance(
