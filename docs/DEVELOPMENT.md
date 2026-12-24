@@ -177,10 +177,18 @@ revision, upgrade locking, migration and an isolated install.
 checks on relevant changes and handles index repair separately. Only its
 same-repository PR repair job can commit a regenerated index.
 
-`mise run clean` removes ignored CLI binaries and their `.d` files from
-`target/debug` and `target/release`, plus the Web entry page and hashed
-assets under `packages/hive-web/dist`. It keeps Cargo caches, custom target
-directories and installed dependencies.
+`mise run build:web` stages the Vite bundle privately, then publishes the
+assets and entry page under `packages/hive-web/dist` without emptying it.
+Use real directories for `dist` and `assets`. Publication uses Linux procfs
+and requires the checkout and output directories on the same filesystem.
+Old hashed assets remain available until cleanup.
+
+`mise run clean` removes ignored Web bundles and the CLI binaries and `.d`
+files under `target/debug` and `target/release`. It preserves binaries
+selected by [hive-dev](../tools/hive-dev/README.md) in `$HOME/.config` or
+the current absolute `XDG_CONFIG_HOME`. Use the same XDG configuration
+when cleaning a checkout with a custom selection. Cargo caches, custom
+target directories and installed dependencies remain in place.
 
 To enable the repository's commit template, run
 `git config --local commit.template .gitmessage`. See [Agent Assets](#agent-assets)

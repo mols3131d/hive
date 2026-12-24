@@ -6,7 +6,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -34,10 +36,10 @@ function checkout(t: TestContext) {
     writeFileSync(file, content);
     return file;
   }
-  function run(task: string) {
+  function run(task: string, overrides: NodeJS.ProcessEnv = {}) {
     const result = spawnSync("mise", ["run", task], {
       cwd,
-      env,
+      env: { ...env, ...overrides },
       encoding: "utf8",
     });
     if (result.error) throw result.error;
@@ -167,4 +169,113 @@ test("clean only removes ignored build outputs inside the checkout", (t) => {
     assert.equal(readFileSync(tracked, "utf8"), "edited");
     assert.ok(existsSync(join(cwd, "target/release/hive")));
   }
+});
+
+test("clean preserves hive-dev selections in both HOME and XDG config", (t) => {
+  const { cwd, env, write, run } = checkout(t);
+  execFileSync("git", ["init", "--quiet"], { cwd, env });
+  copyFileSync(".gitignore", join(cwd, ".gitignore"));
+  copyFileSync("scripts/clean-builds.ts", write("scripts/clean-builds.ts"));
+  const launcher = join(import.meta.dirname, "../../tools/hive-dev/hive-dev");
+  const config = join(env.HOME, "config");
+  for (const [profile, base] of [
+    ["debug", "relative"],
+    ["release", config],
+  ]) {
+    const binary = write(
+      `target/${profile}/hive`,
+      '#!/usr/bin/env node\nconsole.log("hive-dev/2");\n',
+    );
+    chmodSync(binary, 0o700);
+    const options = { cwd, env: { ...env, XDG_CONFIG_HOME: base } };
+    execFileSync(launcher, ["--select", binary], options);
+    const result = run("clean", { XDG_CONFIG_HOME: base });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      execFileSync(launcher, ["--version"], options).toString(),
+      "hive-dev/2\n",
+    );
+  }
+  assert.equal(
+    realpathSync(join(env.HOME, ".config/hive-dev/selected")),
+    join(cwd, "target/debug/hive"),
+  );
+  assert.equal(
+    realpathSync(join(config, "hive-dev/selected")),
+    join(cwd, "target/release/hive"),
+  );
+});
+
+const web = "packages/hive-web";
+
+function webCheckout(t: TestContext, build = "vite build") {
+  const fixture = checkout(t);
+  const { cwd, env, write } = fixture;
+  execFileSync("git", ["init", "--quiet"], { cwd, env });
+  copyFileSync("scripts/build-web.ts", write("scripts/build-web.ts"));
+  write("package.json", JSON.stringify({ private: true, workspaces: [web] }));
+  write(
+    `${web}/package.json`,
+    JSON.stringify({ name: "hive-web", type: "module", scripts: { build } }),
+  );
+  write(`${web}/index.html`, '<script type="module" src="/main.js"></script>');
+  write(`${web}/main.js`, 'console.log("fixture");');
+  env.PATH = `${join(import.meta.dirname, "../../node_modules/.bin")}:${env.PATH}`;
+  return fixture;
+}
+
+test("build:web refuses redirected dist and assets directories", (t) => {
+  const { cwd, run, write } = webCheckout(t);
+  const keep = write("../external/keep");
+  for (const name of ["dist", "dist/assets"]) {
+    const path = join(cwd, web, name);
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(dirname(keep), path);
+    const result = run("build:web");
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Expected a real (dist|assets) directory/);
+    assert.equal(readFileSync(keep, "utf8"), "keep");
+    assert.deepEqual(readdirSync(dirname(keep)), ["keep"]);
+    rmSync(path);
+  }
+});
+
+test("build:web refuses a dist swap during the package build", (t) => {
+  const { cwd, run, write } = webCheckout(t, "node swap.ts && vite build");
+  const keep = write("../external/keep");
+  write(
+    `${web}/swap.ts`,
+    `import { renameSync, symlinkSync } from "node:fs";
+renameSync("dist", "original");
+symlinkSync("../../../external", "dist");
+`,
+  );
+  const result = run("build:web");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /output moved/);
+  assert.deepEqual(readdirSync(dirname(keep)), ["keep"]);
+  assert.equal(existsSync(join(cwd, web, "original/index.html")), false);
+  assert.ok(
+    !readdirSync(cwd).some((name) => name.startsWith(".hive-web.tmp.")),
+  );
+});
+
+test("repeated Web builds keep unrelated files and refuse tracked outputs", (t) => {
+  const { cwd, env, write, run } = webCheckout(t);
+  const keep = write(`${web}/dist/keep`);
+  const notes = write(`${web}/dist/assets/notes`);
+  const index = join(cwd, web, "dist/index.html");
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const result = run("build:web");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(readFileSync(index, "utf8"), /\/assets\/index-/);
+    assert.equal(readFileSync(keep, "utf8"), "keep");
+    assert.equal(readFileSync(notes, "utf8"), "keep");
+  }
+  execFileSync("git", ["add", "--force", index], { cwd, env });
+  writeFileSync(index, "edited");
+  const result = run("build:web");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Refusing to replace/);
+  assert.equal(readFileSync(index, "utf8"), "edited");
 });
