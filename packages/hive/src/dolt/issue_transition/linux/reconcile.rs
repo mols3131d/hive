@@ -8,7 +8,7 @@ use super::{
 };
 use crate::dolt::{
     issue_readiness::NON_WHITESPACE,
-    records::{self, IssueStatus, RecordReader},
+    records::{self, RecordReader},
 };
 use crate::error::HiveError;
 
@@ -21,16 +21,6 @@ pub(super) fn reason_digest(reason: &str) -> Result<String, HiveError> {
         ));
     }
     Ok(digest(reason.as_bytes()))
-}
-
-pub(super) fn next_status(operation: Operation, status: IssueStatus) -> Option<&'static str> {
-    match (operation, status) {
-        (Operation::Cancel, IssueStatus::Backlog | IssueStatus::Todo | IssueStatus::Review) => {
-            Some("cancelled")
-        }
-        (Operation::Reopen, IssueStatus::Done | IssueStatus::Cancelled) => Some("todo"),
-        _ => None,
-    }
 }
 
 pub(super) fn check_closure(

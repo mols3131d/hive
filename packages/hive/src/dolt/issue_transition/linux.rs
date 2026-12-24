@@ -1,6 +1,9 @@
 use std::path::Path;
 
+mod claim_request;
 mod reconcile;
+mod state;
+mod submission_history;
 mod write_review;
 
 use mysql::{Transaction, prelude::Queryable};
@@ -15,9 +18,6 @@ use crate::cli::{
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace_config::Candidate;
 use crate::workspace_runtime::RuntimeTarget;
-
-mod claim_request;
-mod submission_history;
 
 use super::super::{
     DoltSuccess, DoltTarget, MAX_ROWS_PER_TABLE, Snapshot,
@@ -133,20 +133,6 @@ impl Operation {
             Self::Submit | Self::SubmitEpic | Self::RequestChanges => MAX_RESULT_BYTES,
             Self::Cancel | Self::Reopen => reconcile::MAX_REASON_BYTES,
             _ => MAX_REASON_BYTES,
-        }
-    }
-
-    fn next_status(self, previous: &str) -> Option<&'static str> {
-        match (self, IssueStatus::parse(previous)?) {
-            (Self::Select, IssueStatus::Backlog) => Some("todo"),
-            (Self::Claim, IssueStatus::Todo) => Some("in-progress"),
-            (Self::Release | Self::Recover, IssueStatus::InProgress) => Some("todo"),
-            (Self::Submit, IssueStatus::InProgress) => Some("review"),
-            (Self::SubmitEpic, IssueStatus::Todo) => Some("review"),
-            (Self::RequestChanges, IssueStatus::Review) => Some("todo"),
-            (Self::Accept, IssueStatus::Review) => Some("done"),
-            (Self::Cancel | Self::Reopen, status) => reconcile::next_status(self, status),
-            _ => None,
         }
     }
 
@@ -1408,72 +1394,6 @@ fn claim_mismatch() -> HiveError {
 }
 
 impl Request<'_> {
-    fn check_issue(&self, issue: &Issue) -> Result<(), HiveError> {
-        if issue.area != self.area {
-            return Err(workflow::unverified());
-        }
-        let status = IssueStatus::parse(&issue.status);
-        if status.is_none() || !valid_revision(&issue.revision) || !is_issue_type(&issue.kind) {
-            return Err(invalid_record("The Issue lifecycle metadata is invalid."));
-        }
-        if issue.claimed && self.stopped.is_none() {
-            return Err(HiveError::new(
-                ErrorCode::ClaimConflict,
-                "The Issue already has a Claim row.",
-            ));
-        }
-        if status == Some(IssueStatus::InProgress) && !issue.claimed {
-            return Err(invalid_record("An in-progress Issue is missing its Claim."));
-        }
-        if issue.revision != self.expected {
-            return Err(stale());
-        }
-        if self.operation.next_status(&issue.status).is_none()
-            || match self.operation {
-                Operation::SubmitEpic => issue.kind != "epic",
-                Operation::Claim | Operation::Release | Operation::Recover | Operation::Submit => {
-                    issue.kind == "epic"
-                }
-                _ => false,
-            }
-        {
-            return Err(HiveError::new(
-                ErrorCode::InvalidTransition,
-                "The current Issue state or type does not permit this transition.",
-            ));
-        }
-        if !issue.valid_metadata
-            || (!status.is_some_and(IssueStatus::is_terminal) && !issue.open_fields)
-            || issue
-                .hold
-                .as_deref()
-                .is_some_and(|hold| hold.trim().is_empty() || hold.chars().any(char::is_control))
-        {
-            return Err(invalid_record("The Issue has invalid open-state metadata."));
-        }
-        if self.operation == Operation::Select && !issue.acceptance {
-            return Err(HiveError::new(
-                ErrorCode::InvalidTransition,
-                "The Issue requires nonblank acceptance criteria.",
-            ));
-        }
-        Ok(())
-    }
-
-    fn check_stop(&self, claim: Option<&Claim>, now: OffsetDateTime) -> Result<(), HiveError> {
-        let stop = &self.stopped.ok_or_else(workflow::unverified)?.stop;
-        let claim = claim
-            .filter(|claim| claim.id == stop.claim_id && claim.holder == stop.holder_ref)
-            .ok_or_else(claim_mismatch)?;
-        let acquired = workflow::parse_time(&claim.acquired_at).ok_or_else(workflow::unverified)?;
-        if !workflow::parse_time(&stop.observed_at)
-            .is_some_and(|time| acquired <= time && time <= now)
-        {
-            return Err(workflow::unverified());
-        }
-        Ok(())
-    }
-
     fn check_readiness(
         &self,
         db: &mut impl Queryable,
