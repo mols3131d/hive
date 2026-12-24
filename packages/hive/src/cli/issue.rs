@@ -1,3 +1,6 @@
+mod transition;
+pub(crate) use transition::IssueTransitionCommand;
+
 use super::{
     Cli, Command, IssueAcceptArgs, IssueClaimArgs, IssueCreateArgs, IssueDependencyArgs,
     IssueNoteArgs, IssueParentArgs, IssueReconcileArgs, IssueReleaseArgs, IssueReviewArgs,
@@ -81,20 +84,22 @@ pub(super) fn parse(
     issue: &ArgMatches,
     leaf: &ArgMatches,
 ) -> Result<Command, &'static str> {
+    use Command::IssueTransition;
+    use IssueTransitionCommand as Transition;
     Ok(match issue.subcommand_name() {
         Some("note") => Command::IssueNote(parse_args(leaf)?),
         Some("create") => Command::IssueCreate(parse_args(leaf)?),
         Some("update") => Command::IssueUpdate(parse_args(leaf)?),
-        Some("select") => Command::IssueSelect(parse_args(leaf)?),
-        Some("claim") => Command::IssueClaim(parse_args(leaf)?),
-        Some("cancel") => Command::IssueCancel(parse_args(leaf)?),
-        Some("reopen") => Command::IssueReopen(parse_args(leaf)?),
-        Some("release") => Command::IssueRelease(parse_args(leaf)?, false),
-        Some("recover") => Command::IssueRelease(parse_args(leaf)?, true),
-        Some("submit") => Command::IssueSubmit(parse_args(leaf)?),
-        Some("submit-epic") => Command::IssueSubmitEpic(parse_args(leaf)?),
-        Some("request-changes") => Command::IssueRequestChanges(parse_args(leaf)?),
-        Some("accept") => Command::IssueAccept(parse_args(leaf)?),
+        Some("select") => IssueTransition(Transition::Select(parse_args(leaf)?)),
+        Some("claim") => IssueTransition(Transition::Claim(parse_args(leaf)?)),
+        Some("cancel") => IssueTransition(Transition::Cancel(parse_args(leaf)?)),
+        Some("reopen") => IssueTransition(Transition::Reopen(parse_args(leaf)?)),
+        Some("release") => IssueTransition(Transition::Release(parse_args(leaf)?)),
+        Some("recover") => IssueTransition(Transition::Recover(parse_args(leaf)?)),
+        Some("submit") => IssueTransition(Transition::Submit(parse_args(leaf)?)),
+        Some("submit-epic") => IssueTransition(Transition::SubmitEpic(parse_args(leaf)?)),
+        Some("request-changes") => IssueTransition(Transition::RequestChanges(parse_args(leaf)?)),
+        Some("accept") => IssueTransition(Transition::Accept(parse_args(leaf)?)),
         Some("set-parent") => Command::IssueParent(parse_args(leaf)?),
         Some("add-dependency") => {
             Command::IssueDependency(parse_args(leaf)?, DependencyAction::Add)

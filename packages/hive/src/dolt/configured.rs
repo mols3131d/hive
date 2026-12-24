@@ -164,15 +164,18 @@ fn selection<'a>(command: &'a Command, common: &'a CommonOptions) -> Option<Sele
         }
         Command::IssueDependency(args, _) => (&args.target, None, ScopeNeeds::default(), write),
         Command::IssueParent(args) => (&args.target, None, ScopeNeeds::default(), write),
-        command if let Some(args) = command.issue_transition_args() => (
-            &args.target,
-            args.area.as_deref(),
-            ScopeNeeds {
-                area: Some("--area"),
-                project: None,
-            },
-            write && args.area.is_some(),
-        ),
+        Command::IssueTransition(transition) => {
+            let args = transition.args();
+            (
+                &args.target,
+                args.area.as_deref(),
+                ScopeNeeds {
+                    area: Some("--area"),
+                    project: None,
+                },
+                write && args.area.is_some(),
+            )
+        }
         _ => {
             let (target, area, needs) = record_inputs?;
             (target, area, needs, read)
@@ -380,14 +383,12 @@ pub(crate) fn dispatch(
                 super::issue_parent::write_resolved(workspace, target, args)
                     .map_err(DoltFailure::without_context)
             }
-            command if command.issue_transition_args().is_some() => {
-                super::issue_transition::write_resolved(
-                    workspace,
-                    target,
-                    selected.area_ref().expect("resolved Issue Area"),
-                    command,
-                )
-            }
+            Command::IssueTransition(command) => super::issue_transition::write_resolved(
+                workspace,
+                target,
+                selected.area_ref().expect("resolved Issue Area"),
+                command,
+            ),
             _ => records::read(command, common, selected_area, project, source),
         };
         result.map_err(|mut failure| {
@@ -406,7 +407,7 @@ pub(crate) fn dispatch(
                     failure.error.input = Some(Box::new(crate::error::ErrorInput { kind, source }));
                 }
             }
-            let transition_area_mismatch = command.issue_transition_args().is_some()
+            let transition_area_mismatch = matches!(command, Command::IssueTransition(_))
                 && matches!(failure.error.code, ErrorCode::InvalidArgument)
                 && failure
                     .error

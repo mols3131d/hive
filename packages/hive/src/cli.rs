@@ -20,7 +20,7 @@ use clap::{
 };
 
 pub(crate) use conversation::{ConversationImportArgs, ConversationListArgs};
-pub(crate) use issue::DependencyAction;
+pub(crate) use issue::{DependencyAction, IssueTransitionCommand};
 #[cfg(target_os = "linux")]
 pub(crate) use project::ProjectAddIssueArgs;
 pub(crate) use project::{ProjectRead, ProjectWrite};
@@ -191,23 +191,7 @@ pub(crate) enum Command {
     #[command(skip)]
     IssueUpdate(IssueUpdateArgs),
     #[command(skip)]
-    IssueSelect(IssueTransitionArgs),
-    #[command(skip)]
-    IssueClaim(IssueClaimArgs),
-    #[command(skip)]
-    IssueCancel(IssueReconcileArgs),
-    #[command(skip)]
-    IssueReopen(IssueReconcileArgs),
-    #[command(skip)]
-    IssueRelease(IssueReleaseArgs, bool),
-    #[command(skip)]
-    IssueSubmit(IssueSubmitArgs),
-    #[command(skip)]
-    IssueSubmitEpic(IssueSubmitEpicArgs),
-    #[command(skip)]
-    IssueRequestChanges(IssueReviewArgs),
-    #[command(skip)]
-    IssueAccept(IssueAcceptArgs),
+    IssueTransition(IssueTransitionCommand),
     #[command(skip)]
     IssueDependency(IssueDependencyArgs, DependencyAction),
     #[command(skip)]
@@ -1468,9 +1452,10 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
         };
         let role = role::resolve(&matches)?;
         command.assign_role(role);
-        if command.issue_transition_args().is_some_and(|args| {
-            args.review.evidence_file.is_none() && args.review.routine_role().is_none()
-        }) && review::inline_command(&matches).is_none()
+        if let Command::IssueTransition(transition) = &command
+            && transition.args().review.evidence_file.is_none()
+            && transition.args().review.routine_role().is_none()
+            && review::inline_command(&matches).is_none()
         {
             return Err("This Issue transition requires --evidence-file.");
         }
@@ -1881,23 +1866,8 @@ fn one_path(
 }
 
 impl Command {
-    pub(crate) fn issue_transition_args(&self) -> Option<&IssueTransitionArgs> {
-        match self {
-            Self::IssueSelect(args) => Some(args),
-            Self::IssueClaim(args) => Some(&args.transition),
-            Self::IssueCancel(args) | Self::IssueReopen(args) => Some(&args.transition),
-            Self::IssueRelease(args, _) => Some(&args.stopped.claim_args.transition),
-            Self::IssueSubmit(args) => Some(&args.stopped.claim_args.transition),
-            Self::IssueSubmitEpic(args) => Some(&args.transition),
-            Self::IssueRequestChanges(args) => Some(&args.transition),
-            Self::IssueAccept(args) => Some(&args.review.transition),
-            _ => None,
-        }
-    }
-
     fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if common.work_root.is_some()
-            && self.issue_transition_args().is_none()
             && !matches!(
                 self,
                 Self::Config(_)
@@ -1907,6 +1877,7 @@ impl Command {
                     | Self::IssueCreate(_)
                     | Self::IssueUpdate(_)
                     | Self::IssueNote(_)
+                    | Self::IssueTransition(_)
                     | Self::Area(_)
                     | Self::IssueDependency(_, _)
                     | Self::IssueParent(_)
@@ -2075,7 +2046,7 @@ impl Command {
                 }
                 Ok(())
             }
-            command if command.issue_transition_args().is_some() => {
+            Self::IssueTransition(_) => {
                 if common.project.is_some() {
                     return Err("Issue transitions require exact current Area and Issue scope.");
                 }

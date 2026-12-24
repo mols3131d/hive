@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::cli::{
-    AgentRole, Command, CommonOptions, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs,
-    IssueSubmitArgs, IssueSubmitEpicArgs, IssueTransitionArgs,
+    AgentRole, CommonOptions, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs, IssueSubmitArgs,
+    IssueSubmitEpicArgs, IssueTransitionArgs, IssueTransitionCommand,
 };
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace_config::Candidate;
@@ -699,39 +699,39 @@ pub(super) enum Selection<'a> {
 
 pub(super) fn dispatch(
     selection: Selection<'_>,
-    command: &Command,
+    command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, HiveError> {
     match command {
-        Command::IssueSelect(args) => {
+        IssueTransitionCommand::Select(args) => {
             execute(selection, args, None, Operation::Select, Input::Empty)
         }
-        Command::IssueClaim(args) => execute(
+        IssueTransitionCommand::Claim(args) => execute(
             selection,
             &args.transition,
             Some(&args.holder),
             Operation::Claim,
             Input::Empty,
         ),
-        Command::IssueCancel(args) => execute(
+        IssueTransitionCommand::Cancel(args) => execute(
             selection,
             &args.transition,
             None,
             Operation::Cancel,
             Input::Reason(&args.reason),
         ),
-        Command::IssueReopen(args) => execute(
+        IssueTransitionCommand::Reopen(args) => execute(
             selection,
             &args.transition,
             None,
             Operation::Reopen,
             Input::Reason(&args.reason),
         ),
-        Command::IssueRelease(args, recovery) => release(selection, args, *recovery),
-        Command::IssueSubmit(args) => submit(selection, args),
-        Command::IssueSubmitEpic(args) => submit_epic(selection, args),
-        Command::IssueRequestChanges(args) => review(selection, args, None),
-        Command::IssueAccept(args) => review(selection, &args.review, Some(args)),
-        _ => unreachable!("Issue transition command"),
+        IssueTransitionCommand::Release(args) => release(selection, args, Operation::Release),
+        IssueTransitionCommand::Recover(args) => release(selection, args, Operation::Recover),
+        IssueTransitionCommand::Submit(args) => submit(selection, args),
+        IssueTransitionCommand::SubmitEpic(args) => submit_epic(selection, args),
+        IssueTransitionCommand::RequestChanges(args) => review(selection, args, None),
+        IssueTransitionCommand::Accept(args) => review(selection, &args.review, Some(args)),
     }
 }
 
@@ -832,7 +832,7 @@ fn read_body(path: &Path, limit: usize) -> Result<String, HiveError> {
 fn release(
     selection: Selection<'_>,
     args: &IssueReleaseArgs,
-    recovery: bool,
+    operation: Operation,
 ) -> Result<DoltSuccess, HiveError> {
     if !valid_reason(&args.reason) {
         return Err(invalid(
@@ -841,11 +841,7 @@ fn release(
     }
     execute_stopped(
         selection,
-        if recovery {
-            Operation::Recover
-        } else {
-            Operation::Release
-        },
+        operation,
         StoppedInput {
             args: &args.stopped,
             body: args.reason.clone(),

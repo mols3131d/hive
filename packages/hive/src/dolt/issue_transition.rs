@@ -1,12 +1,12 @@
 //! Guarded Issue lifecycle transitions.
 
-use crate::cli::{Command, CommonOptions};
+use crate::cli::{CommonOptions, IssueTransitionCommand};
 
 use super::{DoltFailure, DoltSuccess};
 
 pub(crate) fn write(
     common: &CommonOptions,
-    command: &Command,
+    command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     #[cfg(target_os = "linux")]
     {
@@ -25,7 +25,7 @@ pub(super) fn write_resolved(
     workspace: &crate::workspace_config::Candidate,
     target: crate::workspace_runtime::RuntimeTarget<'_>,
     area: super::scope::ScopeRef<'_>,
-    command: &Command,
+    command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     linux::dispatch(
         linux::Selection::Resolved {

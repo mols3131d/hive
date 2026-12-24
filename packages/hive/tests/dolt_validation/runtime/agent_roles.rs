@@ -511,6 +511,39 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         }
         assert_eq!(storage_state(&mut connection), before_add);
         assert_eq!(run(roles[2], &add, 0)["data"]["outcome"], "confirmed");
+
+        let release_request = id(35);
+        let release = [
+            "issue",
+            "release",
+            &issue,
+            "--holder",
+            "fixture-holder",
+            "--claim",
+            &claim,
+            "--stop-evidence",
+            "fixture-stop",
+            "--stop-source-ref",
+            "fixture-observer",
+            "--stopped-at",
+            &fixture_timestamp(fixture_now()),
+            "--reason",
+            "Stopped",
+            "--if-match",
+            &format!("{issue}={revision}"),
+            "--actor",
+            "fixture-holder",
+            "--request-id",
+            &release_request,
+        ];
+        let before_release = storage_state(&mut connection);
+        run(roles[1], &release, 6);
+        assert_eq!(storage_state(&mut connection), before_release);
+        assert_eq!(run(roles[3], &release, 0)["data"]["outcome"], "confirmed");
+        assert_eq!(
+            stored_receipt(&mut connection, &release_request).0,
+            "issue.release"
+        );
         assert_eq!(
             fs::read_to_string(&settings).unwrap(),
             selection.to_string()

@@ -355,15 +355,9 @@ fn dispatch(invocation: Invocation) -> ExitCode {
         Command::IssueNote(args) => dolt::issue_note::write(&invocation.common, &args),
         Command::IssueCreate(args) => dolt::issue_create::write(&invocation.common, &args),
         Command::IssueUpdate(args) => dolt::issue_update::write(&invocation.common, &args),
-        command @ (Command::IssueSelect(_)
-        | Command::IssueClaim(_)
-        | Command::IssueCancel(_)
-        | Command::IssueReopen(_)
-        | Command::IssueRelease(_, _)
-        | Command::IssueSubmit(_)
-        | Command::IssueSubmitEpic(_)
-        | Command::IssueRequestChanges(_)
-        | Command::IssueAccept(_)) => dolt::issue_transition::write(&invocation.common, &command),
+        Command::IssueTransition(transition) => {
+            dolt::issue_transition::write(&invocation.common, &transition)
+        }
         Command::IssueDependency(args, action) => {
             dolt::issue_dependency::write(&invocation.common, &args, action)
         }
