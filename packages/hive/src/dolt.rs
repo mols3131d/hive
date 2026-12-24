@@ -25,10 +25,6 @@ pub(crate) mod issue_create;
 pub(crate) mod issue_dependency;
 mod issue_list;
 pub(crate) mod issue_note;
-#[cfg(any(test, target_os = "linux"))]
-mod issue_note_fingerprint;
-#[cfg(target_os = "linux")]
-mod issue_note_receipt;
 pub(crate) mod issue_parent;
 mod issue_readiness;
 #[cfg(target_os = "linux")]

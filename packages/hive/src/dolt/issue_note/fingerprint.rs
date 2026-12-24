@@ -2,7 +2,7 @@
 
 use sha2::{Digest, Sha256};
 
-pub(super) const KIND: &str = "issue.note";
+pub(in crate::dolt) const KIND: &str = "issue.note";
 pub(super) const MAX_BODY_BYTES: usize = 256 * 1024;
 
 pub(super) struct NoteFingerprint<'a> {

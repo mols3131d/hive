@@ -2,14 +2,15 @@ use mysql::prelude::Queryable;
 use serde_json::json;
 use time::OffsetDateTime;
 
-use super::{CommonOptions, DoltSuccess, ErrorCode, HiveError, IssueNoteArgs};
+use super::{
+    CommonOptions, DoltSuccess, ErrorCode, HiveError, IssueNoteArgs,
+    fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
+    receipt::{NoteProof, NoteResult},
+};
 use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
-    context_workflow as workflow, is_uuid, is_uuid_v7,
-    issue_note_fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
-    issue_note_receipt::{NoteProof, NoteResult},
-    read_error,
+    context_workflow as workflow, is_uuid, is_uuid_v7, read_error,
     scope::require_active_area,
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, WriteIdentity, digest, invalid, new_uuid_v7,

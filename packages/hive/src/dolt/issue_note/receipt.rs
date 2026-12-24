@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
+    HOLDER_NOTE_KINDS,
+    fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
+};
+use crate::dolt::{
     Snapshot, context_workflow as workflow, is_uuid_v7,
-    issue_note::HOLDER_NOTE_KINDS,
-    issue_note_fingerprint::{KIND, MAX_BODY_BYTES, NoteFingerprint},
     receipt_history::{HistoricalReceipt, valid_sha256},
     writes::{Kind, Proof, VerifiedReceipt, valid_revision},
 };
@@ -17,7 +19,7 @@ use crate::error::{HiveError, pending_commit_uncertain};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NoteResult {
+pub(in crate::dolt) struct NoteResult {
     pub(super) version: u8,
     pub(super) area_id: String,
     pub(super) issue_id: String,
@@ -60,15 +62,15 @@ pub(super) struct NoteScope {
 
 pub(super) type NoteProof = Proof<NoteEvidence, NoteScope>;
 
-pub(super) struct ScopedNote {
-    pub(super) result: NoteResult,
+pub(in crate::dolt) struct ScopedNote {
+    pub(in crate::dolt) result: NoteResult,
     claim_id: Option<String>,
     expected_issue_revision: String,
     has_bot: bool,
 }
 
 impl ScopedNote {
-    pub(super) fn verify_write_effect(
+    pub(in crate::dolt) fn verify_write_effect(
         &self,
         snapshot: &mut Snapshot,
         introduced: &str,
@@ -85,7 +87,7 @@ impl ScopedNote {
     }
 }
 
-pub(super) fn check_scope(
+pub(in crate::dolt) fn check_scope(
     snapshot: &Snapshot,
     request: &str,
     area: &str,
@@ -178,7 +180,7 @@ pub(super) fn check_scope(
     })
 }
 
-pub(super) fn verify_effect(
+pub(in crate::dolt) fn verify_effect(
     snapshot: &mut Snapshot,
     introduced: &str,
     receipt: &HistoricalReceipt,

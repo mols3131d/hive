@@ -1,5 +1,15 @@
 //! A holder-scoped Issue note with a durable local commit intent.
 
+#[cfg(any(test, target_os = "linux"))]
+mod fingerprint;
+#[cfg(target_os = "linux")]
+mod receipt;
+
+#[cfg(target_os = "linux")]
+pub(super) use fingerprint::KIND;
+#[cfg(target_os = "linux")]
+pub(super) use receipt::{ScopedNote, check_scope, verify_effect};
+
 use crate::cli::{CommonOptions, IssueNoteArgs};
 use crate::error::{ErrorCode, HiveError};
 

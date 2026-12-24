@@ -20,8 +20,8 @@ use super::{
     bot::{register as bot_register, retire as bot_retire},
     context_evidence::read_evidence_bytes,
     context_resolve::observe_time,
-    context_workflow as workflow, is_uuid, is_uuid_v7, issue_create, issue_dependency,
-    issue_note_receipt, issue_parent, issue_transition, issue_update,
+    context_workflow as workflow, is_uuid, is_uuid_v7, issue_create, issue_dependency, issue_note,
+    issue_parent, issue_transition, issue_update,
     project::planning::{self, add_issue},
     read_error,
     receipt_history::{
@@ -73,7 +73,7 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Note => super::issue_note_fingerprint::KIND,
+            Self::Note => issue_note::KIND,
             Self::Create => issue_create::KIND,
             Self::Update => issue_update::KIND,
             Self::Linked(op) => op.name(),
@@ -823,7 +823,7 @@ pub(crate) fn verify_transfer_receipts(
         if let ScopedReceipt::Note(note) = scoped {
             // Historical v1 notes can omit the Claim. Use the operation
             // inspector's original scope and effect checks for these records.
-            issue_note_receipt::verify_effect(snapshot, &introduced, &receipt, &note, None)?;
+            issue_note::verify_effect(snapshot, &introduced, &receipt, &note, None)?;
         } else {
             scoped.verify(snapshot, &introduced, &receipt)?;
         }
@@ -910,7 +910,7 @@ impl PlanningInspection<'_> {
 }
 
 enum ScopedReceipt {
-    Note(Box<issue_note_receipt::ScopedNote>),
+    Note(Box<issue_note::ScopedNote>),
     Create(issue_create::CreateResult),
     Update(Box<issue_update::ScopedUpdate>),
     Linked(Box<linked::Receipt>),
@@ -952,7 +952,7 @@ impl ScopedReceipt {
                 )
                 .map(|record| Self::Transition(Box::new(record)))
             }
-            Kind::Note => issue_note_receipt::check_scope(
+            Kind::Note => issue_note::check_scope(
                 snapshot,
                 request,
                 area.ok_or_else(uncertain)?,

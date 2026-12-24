@@ -353,7 +353,7 @@ fn inspect(
             .map_err(|_| uncertain())?;
         (introduced, json!(result))
     } else {
-        let result = super::issue_note_receipt::check_scope(
+        let result = super::issue_note::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -364,7 +364,7 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        super::issue_note_receipt::verify_effect(snapshot, &introduced, &receipt, &result, None)
+        super::issue_note::verify_effect(snapshot, &introduced, &receipt, &result, None)
             .map_err(|_| uncertain())?;
         (introduced, json!(result.result))
     };
