@@ -11,5 +11,10 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["scripts/**/*.ts", "tests/**/*.ts", "tools/hive-qa/**/*.ts"]
+  "include": [
+    "mise-tasks/**/*.ts",
+    "scripts/**/*.ts",
+    "tests/**/*.ts",
+    "tools/hive-qa/**/*.ts"
+  ]
 }

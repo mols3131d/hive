@@ -51,16 +51,14 @@ jobs:
           cargo install-nextest
           cargo install-deny
           printf '%s\n' "$CARGO_INSTALL_ROOT/bin" >> "$GITHUB_PATH"
-      - name: Test
-        run: cargo nextest run --locked --all-targets
-      - name: Check dependencies
-        run: cargo deny --locked check
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Check lints
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Build
-        run: cargo build --locked
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+          cache: false
+          env: false
+      - run: mise run test:cli
+      - run: mise run check:cli
+      - run: mise run build:cli
       - name: Verify Cargo upgrade locking and migration to the workspace
         run: python3 tests/scripts/hive-upgrade-lock.py target/debug/hive "$(rustup which cargo)"
       - name: Install and exercise Hive

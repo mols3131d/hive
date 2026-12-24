@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+//MISE description="Check the development build, workspace and connected Web"
+import { main } from "../../scripts/dev/main.ts";
+
+await main("status", process.argv.slice(2));

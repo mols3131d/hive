@@ -11,54 +11,152 @@ lefthook = "2"
 task.run_auto_install = false
 
 [tasks.setup]
-description = "Install development tools and sync dependencies"
+description = "Install missing project tools and sync locked dependencies"
+shell = "bash -eo pipefail -c"
+# A bare mise install also installs missing tools from the global config.
 run = [
-  "mise install",
-  "mise run sync",
+  "mise ls --project --missing --no-header | cut -d ' ' -f1 | xargs -r mise install --",
+  "mise run deps",
+]
+
+[tasks.deps]
+alias = "sync"
+description = "Install pinned Rust tools, fetch locked crates and recreate node_modules (also sync)"
+shell = "bash -ec"
+run = [
+  "test -s Cargo.lock || { echo 'Missing or empty Cargo.lock' >&2; exit 1; }",
+  "test -s package-lock.json || { echo 'Missing or empty package-lock.json' >&2; exit 1; }",
+  "rustup toolchain install --no-self-update",
+  "cargo fetch --locked",
+  "npm ci --ignore-scripts",
+  "cargo install-nextest",
+  "cargo install-deny",
 ]
 
 [tasks.upgrade]
-description = "Upgrade project mise tools within their configured versions"
+description = "Upgrade project mise tools within configured ranges and keep old versions"
 run = "mise upgrade --no-global --no-prune"
 
-[tasks.sync]
-description = "Sync Rust tools and locked Cargo and npm dependencies"
+[tasks.build]
+description = "Build the debug CLI and production Web bundle"
+run = [{ task = "build:cli" }, { task = "build:web" }]
+
+[tasks."build:cli"]
+description = "Build the debug Hive CLI"
+run = "cargo build --locked -p hive"
+
+[tasks."build:web"]
+description = "Type-check and bundle Hive Web for production"
+run = "node scripts/build-web.ts"
+
+[tasks."build:release"]
+description = "Build the optimized CLI and production Web bundle without publishing"
+run = ["cargo build --locked -p hive --release", { task = "build:web" }]
+
+[tasks.fmt]
+alias = "format"
+description = "Format Rust and Markdown and apply safe Biome fixes in place (also format)"
+run = ["cargo fmt --all", "rumdl fmt .", "biome check --write ."]
+
+[tasks."fmt:check"]
+description = "Check Rust, Markdown and Biome formatting without editing files"
+run = [{ task = "fmt:check:cli" }, { task = "fmt:check:repo" }]
+
+[tasks."fmt:check:cli"]
+hide = true
+run = "cargo fmt --all -- --check"
+
+[tasks."fmt:check:repo"]
+hide = true
+run = ["rumdl fmt --check .", "biome format ."]
+
+[tasks.lint]
+description = "Run Clippy, Markdown and Biome lint and TypeScript checks"
+run = [{ task = "lint:cli" }, { task = "lint:repo" }]
+
+[tasks."lint:cli"]
+hide = true
+run = "cargo clippy --locked --all-targets -- -D warnings"
+
+[tasks."lint:repo"]
+hide = true
 run = [
-  "rustup toolchain install --no-self-update",
-  "cargo install-nextest",
-  "cargo install-deny",
-  "cargo fetch --locked",
-  "npm ci --ignore-scripts",
+  "rumdl check .",
+  "biome check --formatter-enabled=false .",
+  "npm run typecheck:scripts",
+  "npm run typecheck -w hive-web",
 ]
 
 [tasks.check]
-description = "Check Rust, dependencies, scripts, formatting and hook configuration"
+description = "Check formatting, lint, dependencies, configuration and docs without fixes"
 run = [
-  "cargo fmt --all -- --check",
-  "cargo clippy --locked --all-targets -- -D warnings",
-  "cargo deny --locked check",
-  "npm ls --workspace hive-web --depth=0",
-  "npm run typecheck:scripts",
+  { task = "check:cli" },
+  { task = "check:repo" },
+  "npm run docs:frontmatter:check",
   "npm run docs:index:check",
-  "rumdl check .",
-  "rumdl fmt --check .",
-  "biome check .",
+]
+
+[tasks."check:cli"]
+description = "Check Rust formatting, Clippy and dependency policy"
+run = [
+  { task = "fmt:check:cli" },
+  { task = "lint:cli" },
+  "cargo deny --locked check",
+]
+
+[tasks."check:repo"]
+description = "Check Web, scripts, Markdown, Rulesync and hook configuration"
+run = [
+  "npm ls --workspace hive-web --depth=0",
+  { task = "fmt:check:repo" },
+  { task = "lint:repo" },
+  "rulesync doctor --strict",
   "lefthook validate",
 ]
 
-[tasks.format]
-description = "Format Rust, Markdown and Biome-supported files"
-run = [
-  "cargo fmt --all",
-  "rumdl fmt .",
-  "biome format --write .",
-]
-
 [tasks.test]
-description = "Run Rust, documentation, reader and hive-dev launcher tests"
+description = "Test the CLI, Web, QA tools, scripts and docs without Dolt"
+run = [{ task = "test:cli" }, { task = "test:repo" }, "npm run test:docs"]
+
+[tasks."test:cli"]
+description = "Run non-ignored Rust tests across all targets"
+run = "cargo nextest run --locked --all-targets"
+
+[tasks."test:repo"]
+description = "Test Web, QA tools, mise tasks, the reader and development launcher"
 run = [
-  "cargo nextest run --locked --all-targets",
-  "npm run test:docs",
+  { task = "test:web" },
+  { task = "test:qa" },
+  "node --test tests/scripts/mise-tasks.test.ts scripts/install-dev/install.test.ts scripts/dev/*.test.ts",
   "bash tests/scripts/hive-reader.test.bash",
   "/usr/bin/python3 -I tools/hive-dev/test_launcher.py",
 ]
+
+[tasks."test:web"]
+description = "Run Hive Web tests"
+run = "npm test -w hive-web"
+
+[tasks."test:qa"]
+description = "Run all QA tool tests with Node 26.1+ and experimental FFI"
+run = "npm run test:hive-qa"
+
+[tasks."test:integration"]
+description = "Run ignored Linux tests with HIVE_DOLT_BIN pointing to Dolt 2.7.6"
+shell = "bash -ec"
+run = [
+  '''
+  if [[ $HIVE_DOLT_BIN != /* || ! -f $HIVE_DOLT_BIN || ! -x $HIVE_DOLT_BIN ]]; then
+    echo 'Set HIVE_DOLT_BIN to the absolute path of executable Dolt 2.7.6 (docs/DEVELOPMENT.md#rust-checks)' >&2
+    exit 1
+  fi
+  ''',
+  "cargo nextest run --locked --all-targets --run-ignored only -j 1",
+]
+
+[tasks.ci]
+description = "Run shared PR checks, standard tests and both builds"
+run = [{ task = "check" }, { task = "test" }, { task = "build" }]
+
+[tasks.clean]
+description = "Remove local build outputs, keeping selected hive-dev binaries and dependencies"
+run = "node scripts/clean-builds.ts"

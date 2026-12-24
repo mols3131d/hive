@@ -16,20 +16,57 @@ after a new launch, use the matching new launcher with
 `hive-dev --json workspace stop --workspace /absolute/root` and follow the
 [mixed layout procedure](../../docs/architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts).
 
-## Install once and select a build
+## Install or refresh for other projects
 
-On Linux or Ubuntu WSL2, the launcher requires `/usr/bin/python3` 3.10+, procfs and hard links under `~/.local`. Run from a reviewed Hive checkout.
+On Linux or Ubuntu WSL2, use a reviewed Hive checkout after
+[development setup](../../docs/DEVELOPMENT.md#getting-started). The launcher
+requires `/usr/bin/python3` 3.10+, procfs and hard links under `~/.local`.
+Run the same command after changing code or switching checkouts.
 
 ```sh
-cargo build --locked -p hive
-"$PWD/tools/hive-dev/hive-dev" --install
-"$HOME/.local/bin/hive-dev" --select "$PWD/target/debug/hive"
+mise run install:dev
+```
+
+Check the reported checkout, launcher, selection link, executable and version.
+Always invoke the **launcher**. Running the selected executable directly
+skips the launcher's development environment and credential cleanup.
+
+Cargo uses the workspace lockfile and builds in `target/install-dev/`.
+The task keeps a private copy of each distinct build under
+`~/.local/lib/hive-dev/<sha256>/hive-dev`. Cleaning the checkout leaves that
+copy available. The task leaves ordinary `hive`, PATH, shell files and
+workspace records alone. Workspace creation, import and project attachment
+are separate choices.
+
+From another checkout with the same HOME and XDG environment, check the
+current selection. The absolute launcher path works even when
+`~/.local/bin` is missing from PATH.
+
+```sh
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+case $config in /*) ;; *) config="$HOME/.config" ;; esac
+readlink "$config/hive-dev/selected"
 "$HOME/.local/bin/hive-dev" --version
 ```
 
-If needed, append `~/.local/bin` with `export PATH="$PATH:$HOME/.local/bin"` to preserve regular Hive priority. Check `command -v hive-dev` or use the absolute path above.
+For the short commands below, check `command -v hive-dev`. If needed, append
+`~/.local/bin` with `export PATH="$PATH:$HOME/.local/bin"` to preserve regular
+Hive priority. Use the absolute path if another command wins.
 
-Repeat `hive-dev --select PATH` to switch builds. Selection and each run execute `dev capability` and require a successful `hive-dev/2` response. Keep the selected executable available.
+### Recovery and manual selection
+
+Retry `mise run install:dev` after an interruption. It can repair a missing
+launcher or alias when its peer matches the reviewed launcher. A build or
+capability failure preserves the previous selection. If a different launcher,
+user file or damaged copy blocks installation, inspect the reported path
+and preserve it before resolving the conflict. Follow the mixed layout
+procedure above for old state. Forced termination can leave an unused
+`~/.local/.install-hive-dev-*` directory.
+
+To switch to an existing trusted executable, use `hive-dev --select PATH`.
+Keep that file available. Selection and each run require `dev capability`
+to return `hive-dev/2`. Retain older copies needed by active workspaces or
+other selections. The installer never prunes them.
 
 ## Initialize or import a workspace
 

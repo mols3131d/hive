@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+//MISE description="Run Hive against the active development workspace"
+import { main } from "../../scripts/dev/main.ts";
+
+await main("cli", process.argv.slice(2));
