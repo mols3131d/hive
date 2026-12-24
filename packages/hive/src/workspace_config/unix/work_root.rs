@@ -1,11 +1,9 @@
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rustix::fs::{Mode, mkdirat};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,7 +25,10 @@ use super::{
     output_source, parse_strict_yaml, read_explicit, read_user, require_version, resolve_path,
     untagged, validate_path,
 };
-use crate::workspace_config::ScopeNeeds;
+use crate::workspace_config::{
+    ScopeNeeds,
+    publication::{self, Failure},
+};
 
 mod portable;
 use portable::{Binding, Portable, Store};
@@ -1095,32 +1096,8 @@ fn publish_checked(
     data: &[u8],
     check: impl Fn() -> Result<(), HiveError>,
 ) -> Result<(), HiveError> {
-    let dir = PathBuf::from(format!(
-        "/proc/self/fd/{}",
-        parent.directory_file().as_raw_fd()
-    ));
-    let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(io_error)?;
-    staged.write_all(data).map_err(io_error)?;
-    staged.as_file().sync_all().map_err(io_error)?;
-
-    let current = ScopedDirectory::open_absolute(&parent.path)?;
-    if !parent.same_directory(&current)? {
-        return Err(HiveError::new(
-            ErrorCode::ConcurrentChange,
-            "The work-root settings directory changed during setup.",
-        ));
-    }
-    check()?;
-    staged.persist_noclobber(dir.join(name)).map_err(|error| {
-        if error.error.kind() == io::ErrorKind::AlreadyExists {
-            HiveError::new(
-                ErrorCode::AlreadyExists,
-                "The destination already exists. Existing settings or files are preserved.",
-            )
-        } else {
-            io_error(error.error)
-        }
-    })?;
+    publication::install(parent, name, data, &check, std::fs::File::sync_all)
+        .map_err(settings_error)?;
     parent.directory_file().sync_all().map_err(|_| {
         HiveError::new(
             ErrorCode::UnknownWriteOutcome,
@@ -1139,20 +1116,25 @@ fn publish_checked(
 }
 
 fn ensure_directory(parent: &ScopedDirectory, name: &OsStr) -> Result<ScopedDirectory, HiveError> {
-    match mkdirat(parent.directory_file(), name, Mode::RWXU) {
-        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-        Err(error) => return Err(io_error(error.into())),
-    }
-    let owned = parent.require_child_directory(name)?;
-    let metadata = owned.directory_file().metadata().map_err(io_error)?;
-    // SAFETY: geteuid has no arguments and reads the caller's effective identity.
-    let uid = unsafe { libc::geteuid() };
-    if metadata.uid() != uid || metadata.mode() & 0o022 != 0 {
-        return Err(invalid(
+    publication::ensure_directory(parent, name).map_err(settings_error)
+}
+
+fn settings_error(failure: Failure) -> HiveError {
+    match failure {
+        Failure::Io(error) => io_error(error),
+        Failure::UnsafeDirectory => invalid(
             "The work-root settings directory must be owned by the caller and protected from other users' writes.",
-        ));
+        ),
+        Failure::DirectoryChanged => HiveError::new(
+            ErrorCode::ConcurrentChange,
+            "The work-root settings directory changed during setup.",
+        ),
+        Failure::AlreadyExists => HiveError::new(
+            ErrorCode::AlreadyExists,
+            "The destination already exists. Existing settings or files are preserved.",
+        ),
+        Failure::Inspection(error) => error,
     }
-    Ok(owned)
 }
 
 fn io_error(_: io::Error) -> HiveError {
@@ -1265,26 +1247,4 @@ pub(crate) fn resolve_drafts(
         },
     )?;
     Ok((root.directory, selected))
-}
-
-pub(crate) fn publish_draft(
-    root: &ScopedDirectory,
-    directories: [&str; 2],
-    folder: &str,
-    name: &str,
-    data: &[u8],
-) -> Result<(), HiveError> {
-    let local = ensure_directory(root, OsStr::new(directories[0]))?;
-    let hive = ensure_directory(&local, OsStr::new(directories[1]))?;
-    let directory = ensure_directory(&hive, OsStr::new(folder))?;
-    publish_file(&directory, OsStr::new(name), data)?;
-    for parent in [&hive, &local, root] {
-        parent.directory_file().sync_all().map_err(|_| {
-            HiveError::new(
-                ErrorCode::UnknownWriteOutcome,
-                "The draft may have been saved. Inspect draft status before retrying.",
-            )
-        })?;
-    }
-    Ok(())
 }

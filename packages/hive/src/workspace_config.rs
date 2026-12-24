@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub(crate) mod publication;
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ScopeNeeds {
     // Required scopes carry the command's input syntax for overrides.
@@ -681,7 +684,7 @@ pub(crate) use unix::{Candidate, read_explicit, select_workspace, xdg_root};
 
 #[cfg(target_os = "linux")]
 pub(crate) use unix::work_root::{
-    publish_draft, record_output_preferences, resolve_drafts, resolve_records, saved_work_scope,
+    record_output_preferences, resolve_drafts, resolve_records, saved_work_scope,
 };
 #[cfg(target_os = "linux")]
 pub(crate) use unix::{validate_path, verify_bootstrap_layout};

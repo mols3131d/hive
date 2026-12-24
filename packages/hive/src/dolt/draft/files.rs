@@ -2,7 +2,8 @@
 //! request UUID. No successful or failed operation rewrites an editor's file.
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 
 use rustix::fs::Dir;
@@ -20,7 +21,7 @@ use crate::dolt::{
     writes::{digest, invalid, new_uuid_v7, valid_revision, valid_title},
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::publish_draft;
+use crate::workspace_config::publication::{self, Failure};
 
 const MAX_BYTES: usize = 768 * 1024;
 pub(super) const MAX_FILES: usize = 64;
@@ -317,13 +318,7 @@ impl Draft {
         })?;
         let store = DraftStore::select(&current)?;
         scan_with_reservation(&store, Some((folder, text.len())))?;
-        publish_draft(
-            store.base(),
-            store.directories(),
-            folder,
-            &name,
-            text.as_bytes(),
-        )?;
+        store.publish(folder, &name, text.as_bytes(), File::sync_all)?;
         Ok(
             json!({"request_id":h.request_id,"path":store.path(folder, &name),"record":h.record,
             "id":h.base.as_ref().map(|base| &base.id),"base_revision":h.base.as_ref().map(|base| &base.revision)}),
@@ -411,6 +406,33 @@ impl<'a> DraftStore<'a> {
         }
     }
 
+    fn publish(
+        &self,
+        folder: &str,
+        name: &str,
+        data: &[u8],
+        mut sync: impl FnMut(&File) -> io::Result<()>,
+    ) -> Result<(), HiveError> {
+        let ensure = |parent: &ScopedDirectory, name: &str| {
+            publication::ensure_directory(parent, OsStr::new(name)).map_err(draft_error)
+        };
+        let [first, second] = self.directories();
+        let outer = ensure(self.base(), first)?;
+        let inner = ensure(&outer, second)?;
+        let directory = ensure(&inner, folder)?;
+        publication::install(&directory, OsStr::new(name), data, || Ok(()), &mut sync)
+            .map_err(draft_error)?;
+        for parent in [&directory, &inner, &outer, self.base()] {
+            sync(parent.directory_file()).map_err(|_| {
+                HiveError::new(
+                    ErrorCode::UnknownWriteOutcome,
+                    "The draft may have been saved. Inspect draft status before retrying.",
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     fn path(&self, folder: &str, name: &str) -> String {
         let [first, second] = self.directories();
         let relative = format!("{first}/{second}/{folder}/{name}");
@@ -418,6 +440,25 @@ impl<'a> DraftStore<'a> {
             Self::Worktree(_) => relative,
             Self::Development { base, .. } => base.path.join(relative).display().to_string(),
         }
+    }
+}
+
+fn draft_error(failure: Failure) -> HiveError {
+    match failure {
+        Failure::Io(_) => HiveError::new(ErrorCode::IoError, "Could not save the local draft."),
+        Failure::UnsafeDirectory => HiveError::new(
+            ErrorCode::InvalidConfig,
+            "The draft directory must be owned by the caller and protected from other users' writes.",
+        ),
+        Failure::DirectoryChanged => HiveError::new(
+            ErrorCode::ConcurrentChange,
+            "The draft directory changed during draft creation.",
+        ),
+        Failure::AlreadyExists => HiveError::new(
+            ErrorCode::AlreadyExists,
+            "The draft destination already exists. The existing file is preserved.",
+        ),
+        Failure::Inspection(error) => error,
     }
 }
 
@@ -519,6 +560,37 @@ mod tests {
         assert!(draft.validate(WORKSPACE, AREA).is_err());
         for prefix in ["project", "resource", "directive", "claim", "unknown"] {
             assert!(Link::parse(&format!("{prefix}:{AREA}")).is_err());
+        }
+    }
+
+    #[test]
+    fn draft_sync_failures_report_whether_the_name_is_visible() {
+        for failed in 0..=4 {
+            let dir = tempfile::tempdir().unwrap();
+            let root = ScopedDirectory::open_absolute(dir.path()).unwrap();
+            let store = DraftStore::Worktree(&root);
+            let mut synced = 0;
+            let error = store
+                .publish("issues", "example.md", b"draft", |file| {
+                    assert_eq!(file.metadata()?.is_file(), synced == 0);
+                    if synced == failed {
+                        return Err(io::Error::other("injected sync failure"));
+                    }
+                    synced += 1;
+                    file.sync_all()
+                })
+                .unwrap_err();
+            let folder = dir.path().join(".local/hive/issues");
+            assert!(error.to_string().contains("draft"));
+            assert!(!error.to_string().contains("settings"));
+            if failed == 0 {
+                assert!(matches!(error.code, ErrorCode::IoError));
+                assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+            } else {
+                assert!(matches!(error.code, ErrorCode::UnknownWriteOutcome));
+                assert!(error.to_string().contains("draft status"));
+                assert_eq!(fs::read(folder.join("example.md")).unwrap(), b"draft");
+            }
         }
     }
 
