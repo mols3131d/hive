@@ -10,7 +10,7 @@ use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
     context_workflow as workflow, is_commit_hash, is_uuid, is_uuid_v7, read_error,
-    receipt_history::{HistoricalReceipt, valid_sha256},
+    receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     scope::{require_active_area, require_active_area_at},
     writes::{
         self, Kind, Mutation, Proof, StagedMutation, VerifiedReceipt, WriteIdentity, digest,
@@ -714,47 +714,14 @@ pub(in crate::dolt) fn verify_effect(
     {
         return Err(workflow::unverified());
     }
-    verify_commit_delta(db, base, introduced)?;
+    verify_delta(
+        db,
+        base,
+        introduced,
+        &[("issues", 0, 0, 1), ("operation_receipts", 1, 0, 0)],
+    )?;
     Ok(json!({
         "version": result.version, "area_id": result.area_id,
         "issue_id": result.issue_id, "issue_revision": result.issue_revision,
     }))
-}
-
-fn verify_commit_delta(
-    db: &mut impl Queryable,
-    base: &str,
-    introduced: &str,
-) -> Result<(), HiveError> {
-    let tables: Vec<(String, String, String, bool, bool)> = db
-        .exec(
-            "SELECT from_table_name, to_table_name, diff_type, data_change, schema_change
-         FROM DOLT_DIFF_SUMMARY(?, ?) ORDER BY from_table_name LIMIT 3",
-            (base, introduced),
-        )
-        .map_err(read_error)?;
-    if !matches!(tables.as_slice(), [(old_issue, new_issue, issue_kind, true, false),
-        (old_receipt, new_receipt, receipt_kind, true, false)]
-        if old_issue == "issues" && new_issue == "issues" && issue_kind == "modified"
-        && old_receipt == "operation_receipts" && new_receipt == "operation_receipts" && receipt_kind == "modified")
-    {
-        return Err(workflow::unverified());
-    }
-    let rows: Vec<(String, u64, u64, u64)> = db
-        .exec(
-            "SELECT table_name, rows_added, rows_deleted, rows_modified
-         FROM DOLT_DIFF_STAT(?, ?) ORDER BY table_name LIMIT 3",
-            (base, introduced),
-        )
-        .map_err(read_error)?;
-    if !matches!(rows.as_slice(), [(issue_table, 0, 0, 1), (receipt_table, 1, 0, 0)]
-        if issue_table == "issues" && receipt_table == "operation_receipts")
-        || db
-            .query_first::<mysql::Row, _>("SHOW WARNINGS LIMIT 1")
-            .map_err(read_error)?
-            .is_some()
-    {
-        return Err(workflow::unverified());
-    }
-    Ok(())
 }
