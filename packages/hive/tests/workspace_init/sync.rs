@@ -4,6 +4,9 @@ use super::*;
 use first_ready::Request;
 use project_slug::{init, with_running};
 
+#[path = "sync/view.rs"]
+mod view;
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap()
 }
@@ -223,6 +226,23 @@ fn edit(device: &Device, root: &Path, area: &str, issue: &Value, title: &str) ->
     .confirm(device)
 }
 
+fn view_args(issue: &str) -> [&str; 12] {
+    [
+        "--issue",
+        issue,
+        "--timestamp",
+        "2026-12-01T00:00:00Z",
+        "--progress",
+        "Checked",
+        "--result",
+        "Ready",
+        "--handoff",
+        "Continue",
+        "--verification",
+        "Passed",
+    ]
+}
+
 #[test]
 #[ignore = "requires pinned Dolt, Git, GnuPG, Python 3, loopback and Linux pidfds"]
 fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
@@ -324,20 +344,7 @@ exit "$code"
     assert_eq!(waiting["generation"], 1);
     a.blocked(&source);
     let updated = with_running(&b.device, &laptop, |_| {
-        let args = [
-            "--issue",
-            "#1",
-            "--timestamp",
-            "2026-12-01T00:00:00Z",
-            "--progress",
-            "Checked",
-            "--result",
-            "Ready",
-            "--handoff",
-            "Continue",
-            "--verification",
-            "Passed",
-        ];
+        let args = view_args("#1");
         let before_edit = b.sync(&id, "view", &args, 0);
         let updated = edit(&b.device, &laptop, &area, &issue["result"], "Second title");
         // A private title edit changes the source revision even though the
