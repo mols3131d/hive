@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::{is_commit_hash, schema_ledger, schema_tables, table_shape};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_init::Installed;
+use crate::workspace::init::Installed;
 
 pub(crate) struct StoreRevisions {
     pub(crate) head: String,

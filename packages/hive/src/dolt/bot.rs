@@ -288,11 +288,11 @@ fn show_soul(
     root: &Path,
     commit: &str,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
-    use crate::workspace_config;
+    use crate::workspace::config;
 
     check_asset_commit(commit)?;
 
-    let candidate = workspace_config::read_explicit(root).map_err(DoltFailure::without_context)?;
+    let candidate = config::read_explicit(root).map_err(DoltFailure::without_context)?;
     let expected_id = target
         .workspace_id
         .as_deref()
@@ -319,8 +319,8 @@ pub(super) fn check_asset_commit(commit: &str) -> Result<(), Box<DoltFailure>> {
 
 #[cfg(target_os = "linux")]
 pub(super) fn show_soul_owned(
-    candidate: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    candidate: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     id: &str,
     commit: &str,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
@@ -330,7 +330,7 @@ pub(super) fn show_soul_owned(
 #[cfg(target_os = "linux")]
 fn show_soul_selected(
     source: ReadSource<'_>,
-    candidate: &crate::workspace_config::Candidate,
+    candidate: &crate::workspace::config::Candidate,
     id: &str,
     commit: &str,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {

@@ -50,7 +50,7 @@ fn isolated(name: &str, dolt: bool, check: impl FnOnce(&Path)) {
     let result = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("workspace_runtime::transfer::tests::{name}"),
+            &format!("workspace::runtime::transfer::tests::{name}"),
             "--include-ignored",
             "--nocapture",
         ])
@@ -130,7 +130,7 @@ fn frozen_restart_and_return() {
         let target = base.join("return");
         let destination = base.join("backup");
         fs::create_dir(&root).unwrap();
-        let init = crate::workspace_init::run(&root, true).unwrap();
+        let init = crate::workspace::init::run(&root, true).unwrap();
         let id = init["workspace_id"].as_str().unwrap();
         enroll(id, &root, OWNED).unwrap();
         let state = lookup_state(id, None).unwrap().unwrap();
@@ -166,7 +166,7 @@ fn frozen_restart_and_return() {
         assert!(freeze(&root, ACTIVATED, retry, base, true, &pins).is_err());
         freeze(&root, retry, retry, &destination, true, &pins).unwrap();
         advance(id, retry, OFFERED).unwrap();
-        crate::workspace_restore::run(&destination, &target, true).unwrap();
+        crate::workspace::restore::run(&destination, &target, true).unwrap();
         assert_eq!(restored(&target, true).unwrap(), pins);
         assert!(incoming(&target, Some(FROZEN), RECEIVED, &pins).is_err());
         assert!(incoming(&root, Some(OFFERED), RECEIVED, &pins).is_err());
@@ -293,7 +293,7 @@ fn typed_receipts_before_enrollment() {
         for case in ["valid", "empty", "missing-effect", "withdrawn", "unknown"] {
             let root = base.join(case);
             fs::create_dir(&root).unwrap();
-            let init = crate::workspace_init::run(&root, true).unwrap();
+            let init = crate::workspace::init::run(&root, true).unwrap();
             let id = init["workspace_id"].as_str().unwrap();
             let db = root.join("db");
             let commit = |sql: &str| {

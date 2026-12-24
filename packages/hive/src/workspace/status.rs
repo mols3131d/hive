@@ -49,8 +49,8 @@ mod unix {
     use crate::dolt::{DoltTarget, inspect_workspace_db};
     use crate::error::{ErrorCode, HiveError};
     use crate::local_path::json_path;
-    use crate::workspace_config::select_workspace;
-    use crate::workspace_state::{
+    use crate::workspace::config::select_workspace;
+    use crate::workspace::state::{
         Server, check_server, find_state, process_evidence, read_json, read_state,
     };
 
@@ -75,10 +75,10 @@ mod unix {
         let state = find_state(workspace_id, &workspace.root.path)?;
         let state = state.as_ref();
         #[cfg(target_os = "linux")]
-        let registered = crate::workspace_runtime::transfer::has_active(state, workspace)?;
+        let registered = crate::workspace::runtime::transfer::has_active(state, workspace)?;
         #[cfg(not(target_os = "linux"))]
         let registered = {
-            use crate::workspace_state::{Registration, check_identity};
+            use crate::workspace::state::{Registration, check_identity};
             let registration: Option<Registration> = read_json(state, "active-root.json")?;
             if let Some(registration) = &registration {
                 check_identity(
@@ -180,7 +180,7 @@ mod unix {
                 "output_format": selection.output_source,
             });
             report["descriptor"] = json!(json_path(
-                &workspace.root.path.join(crate::workspace_config::MARKER)
+                &workspace.root.path.join(crate::workspace::config::MARKER)
             )?);
             if let Some(path) = selection.user_config() {
                 report["user_config"] = json!(json_path(path)?);

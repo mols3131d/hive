@@ -12,7 +12,7 @@ use crate::diagnostics::{self, Stage};
 use crate::dolt::{DOLT_VERSION, STORAGE_SCHEMA_VERSION};
 use crate::error::{ErrorCode, HiveError};
 use crate::local_path::{current_dir, json_path};
-use crate::{config_file, workspace_config};
+use crate::{config_file, workspace::config};
 
 mod bootstrap;
 mod registration;
@@ -48,7 +48,7 @@ impl Prepared {
         }
         verify_entry(&self.db, ".dolt", &self.dolt)?;
         verify_entry(&self.assets, ".git", &self.git)?;
-        workspace_config::verify_bootstrap_layout(target)?;
+        config::verify_bootstrap_layout(target)?;
         self.asset_proof.verify(&self.git)
     }
 }
@@ -174,7 +174,7 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
     let registration = register_runtime
         .then(|| registration::FreshRegistration::resolve(&target, &workspace_id))
         .transpose()?;
-    let stage_name = format!("{}{workspace_id}", workspace_config::INIT_STAGE_PREFIX);
+    let stage_name = format!("{}{workspace_id}", config::INIT_STAGE_PREFIX);
     let stage_entry = fd_path(&parent).join(&stage_name);
     private_dir(&stage_entry)?;
     let stage = open_directory(&stage_entry)?;
@@ -211,17 +211,14 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
             asset_proof,
             registration,
         };
-        let descriptor = workspace_config::bootstrap_descriptor(
-            &workspace_id,
-            POLICY_REVISION,
-            STORAGE_SCHEMA_VERSION,
-        );
+        let descriptor =
+            config::bootstrap_descriptor(&workspace_id, POLICY_REVISION, STORAGE_SCHEMA_VERSION);
         let mut marker = OpenOptions::new()
             .write(true)
             .read(true)
             .create_new(true)
             .mode(0o600)
-            .open(payload.join(workspace_config::MARKER))
+            .open(payload.join(config::MARKER))
             .map_err(|_| io_error("Could not create the staged workspace descriptor."))?;
         marker
             .write_all(descriptor.as_bytes())
@@ -231,7 +228,7 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
             .rewind()
             .and_then(|()| marker.read_to_end(&mut bytes))
             .map_err(|_| io_error("Could not read the staged workspace descriptor."))?;
-        workspace_config::verify_descriptor(&bytes)?;
+        config::verify_descriptor(&bytes)?;
 
         let payload_fd = open_directory(&payload)?;
         sync_directory(&parent)?;
@@ -379,7 +376,7 @@ fn publish(
 ) -> Result<(), HiveError> {
     check_path()?;
     require_entries(target, &[])?;
-    let pending_name = workspace_config::INIT_PENDING
+    let pending_name = config::INIT_PENDING
         .to_str()
         .expect("ASCII publication sentinel name");
     let pending = create_publication_sentinel(target, pending_name)?;
@@ -393,14 +390,7 @@ fn publish(
     check_path()?;
     verify_entry(target, pending_name, &pending)?;
     // SAFETY: The target FD is pinned and the sentinel name is a single component.
-    if unsafe {
-        libc::unlinkat(
-            target.as_raw_fd(),
-            workspace_config::INIT_PENDING.as_ptr(),
-            0,
-        )
-    } != 0
-    {
+    if unsafe { libc::unlinkat(target.as_raw_fd(), config::INIT_PENDING.as_ptr(), 0) } != 0 {
         return Err(io_error(
             "Could not clear the incomplete workspace publication sentinel.",
         ));
@@ -423,7 +413,7 @@ fn publish(
     check_path()?;
     prepared.verify(target)?;
     require_entries(target, &PAYLOAD_ENTRIES)?;
-    verify_entry(payload, workspace_config::MARKER, descriptor)?;
+    verify_entry(payload, config::MARKER, descriptor)?;
     verify_descriptor_bytes(descriptor, descriptor_bytes)?;
     // Both locks stay held through descriptor publication. An interruption
     // after the state write leaves an unselectable root and reserves its UUID.
@@ -438,11 +428,11 @@ fn publish(
             registration.verify()?;
             prepared.verify(target)?;
             require_entries(target, &PAYLOAD_ENTRIES)?;
-            verify_entry(payload, workspace_config::MARKER, descriptor)?;
+            verify_entry(payload, config::MARKER, descriptor)?;
             verify_descriptor_bytes(descriptor, descriptor_bytes)?;
             check_path()?;
         }
-        move_entry(payload, target, workspace_config::MARKER)
+        move_entry(payload, target, config::MARKER)
     })()
     .map_err(|error| match &registration {
         Some(registration) => registration.preserved(error),
@@ -585,7 +575,7 @@ pub(crate) fn inspect_target_parent(target: &Path) -> Result<File, HiveError> {
     target
         .file_name()
         .ok_or_else(|| invalid_target("The workspace target must name an empty directory."))?;
-    if workspace_config::has_init_stage_component(target)
+    if config::has_init_stage_component(target)
         || target.components().any(|component| {
             component == Component::ParentDir
                 || matches!(component, Component::Normal(name) if name == ".dolt" || name == ".git")
@@ -727,7 +717,7 @@ fn refuse_workspace_ancestor(directory: &File) -> Result<(), HiveError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(_) => Err(io_error("Could not check the workspace target ancestry.")),
     };
-    for name in ["hive.yml", workspace_config::MARKER] {
+    for name in ["hive.yml", config::MARKER] {
         if has(name)? {
             return Err(invalid_target(
                 "The workspace target is inside an existing Hive workspace.",
@@ -890,7 +880,7 @@ mod tests {
                 b"fixture empty tree",
             )
             .unwrap();
-            fs::write(payload.join(workspace_config::MARKER), FIXTURE_DESCRIPTOR).unwrap();
+            fs::write(payload.join(config::MARKER), FIXTURE_DESCRIPTOR).unwrap();
             Self {
                 root,
                 parent,
@@ -921,7 +911,7 @@ mod tests {
         let descriptor = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(source.join(workspace_config::MARKER))
+            .open(source.join(config::MARKER))
             .unwrap();
         let db = open_directory(&source.join("db"))?;
         let dolt = open_directory(&source.join("db/.dolt"))?;
@@ -1054,7 +1044,7 @@ mod tests {
     #[test]
     fn registration_refuses_state_inside_other_workspace_and_git_assets() {
         for (marker, reason) in [
-            (workspace_config::MARKER, "existing Hive workspace"),
+            (config::MARKER, "existing Hive workspace"),
             (".git/HEAD", "existing Git repository"),
         ] {
             let fixture = Publication::new();
@@ -1105,17 +1095,13 @@ mod tests {
                 if check == 2 {
                     fs::rename(&fixture.target, &moved).unwrap();
                     private_dir(&fixture.target).unwrap();
-                    fs::write(
-                        fixture.target.join(workspace_config::MARKER),
-                        b"replacement",
-                    )
-                    .unwrap();
+                    fs::write(fixture.target.join(config::MARKER), b"replacement").unwrap();
                 }
             })
             .unwrap_err();
         assert!(matches!(error.code, ErrorCode::ConcurrentChange));
         assert_eq!(
-            fs::read(fixture.target.join(workspace_config::MARKER)).unwrap(),
+            fs::read(fixture.target.join(config::MARKER)).unwrap(),
             b"replacement"
         );
         assert_eq!(fs::read_dir(&fixture.target).unwrap().count(), 1);
@@ -1139,9 +1125,9 @@ mod tests {
         assert!(matches!(error.code, ErrorCode::ConcurrentChange));
         assert!(fs::read_dir(&fixture.target).unwrap().next().is_none());
         assert!(moved.join("target/db").is_dir());
-        assert!(!moved.join("target").join(workspace_config::MARKER).exists());
+        assert!(!moved.join("target").join(config::MARKER).exists());
         assert_eq!(
-            fs::read(fixture.payload.join(workspace_config::MARKER)).unwrap(),
+            fs::read(fixture.payload.join(config::MARKER)).unwrap(),
             FIXTURE_DESCRIPTOR.as_bytes()
         );
     }
@@ -1170,17 +1156,17 @@ mod tests {
         let error = fixture
             .publish_with(|check| {
                 if check == 5 {
-                    fs::write(fixture.target.join(workspace_config::MARKER), b"competing").unwrap();
+                    fs::write(fixture.target.join(config::MARKER), b"competing").unwrap();
                 }
             })
             .unwrap_err();
         assert!(matches!(error.code, ErrorCode::ConcurrentChange));
         assert_eq!(
-            fs::read(fixture.target.join(workspace_config::MARKER)).unwrap(),
+            fs::read(fixture.target.join(config::MARKER)).unwrap(),
             b"competing"
         );
         assert_eq!(
-            fs::read(fixture.payload.join(workspace_config::MARKER)).unwrap(),
+            fs::read(fixture.payload.join(config::MARKER)).unwrap(),
             FIXTURE_DESCRIPTOR.as_bytes()
         );
     }
@@ -1188,7 +1174,7 @@ mod tests {
     #[test]
     fn publication_sentinel_creation_never_follows_or_replaces_a_symlink() {
         let fixture = Publication::new();
-        let sentinel_name = workspace_config::INIT_PENDING.to_str().unwrap();
+        let sentinel_name = config::INIT_PENDING.to_str().unwrap();
         let sentinel = fixture.target.join(sentinel_name);
         let other = fixture.root.join("keep");
         fs::write(&other, b"keep").unwrap();
@@ -1220,7 +1206,7 @@ mod tests {
             b"replacement"
         );
         assert!(!fixture.target.join("assets").exists());
-        assert!(!fixture.target.join(workspace_config::MARKER).exists());
+        assert!(!fixture.target.join(config::MARKER).exists());
     }
 
     #[test]
@@ -1260,7 +1246,7 @@ mod tests {
             }
             assert_unpublished(&fixture.target);
             assert_eq!(
-                fs::read(fixture.payload.join(workspace_config::MARKER)).unwrap(),
+                fs::read(fixture.payload.join(config::MARKER)).unwrap(),
                 FIXTURE_DESCRIPTOR.as_bytes()
             );
             if mode == "replaced" {
@@ -1287,7 +1273,7 @@ mod tests {
             let mut writer = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "workspace_init::linux::tests::publication_witness_child",
+                    "workspace::init::linux::tests::publication_witness_child",
                     "--ignored",
                 ])
                 .env_clear()
@@ -1315,7 +1301,7 @@ mod tests {
             } else {
                 &fixture.target
             };
-            assert!(!observed.join(workspace_config::MARKER).exists());
+            assert!(!observed.join(config::MARKER).exists());
             let registration = fixture.state().join("workspaces").join(FIXTURE_ID);
             if mode.starts_with("registered-") {
                 let record: Value = serde_json::from_slice(
@@ -1347,7 +1333,7 @@ mod tests {
                 );
                 assert_eq!(io::Error::last_os_error().kind(), io::ErrorKind::WouldBlock);
             }
-            let pending = observed.join(workspace_config::INIT_PENDING.to_str().unwrap());
+            let pending = observed.join(config::INIT_PENDING.to_str().unwrap());
             if pause == 2 {
                 assert!(pending.is_file());
                 assert_incomplete(observed);
@@ -1364,7 +1350,7 @@ mod tests {
             if mode.ends_with("killed") {
                 writer.kill().unwrap();
                 assert!(!writer.wait().unwrap().success());
-                assert!(!observed.join(workspace_config::MARKER).exists());
+                assert!(!observed.join(config::MARKER).exists());
                 if mode == "registered-killed" {
                     assert!(registration.join("active-root.json").is_file());
                 }
@@ -1374,7 +1360,7 @@ mod tests {
                 assert!(output.status.success(), "{output:?}");
             }
             if mode.ends_with("complete") {
-                let candidate = workspace_config::read_explicit(observed).unwrap();
+                let candidate = config::read_explicit(observed).unwrap();
                 assert_eq!(
                     candidate.workspace_id(),
                     "01900000-0000-7000-8000-000000000001"
@@ -1400,13 +1386,13 @@ mod tests {
     }
 
     fn selection_error(path: &Path) -> HiveError {
-        workspace_config::read_explicit(path)
+        config::read_explicit(path)
             .err()
             .expect("workspace must be hidden")
     }
 
     fn assert_unpublished(path: &Path) {
-        assert!(!path.join(workspace_config::MARKER).exists());
+        assert!(!path.join(config::MARKER).exists());
         assert!(matches!(selection_error(path).code, ErrorCode::NotFound));
     }
 
@@ -1465,7 +1451,7 @@ mod tests {
         if mode == "registered-complete" {
             use crate::cli::{CommonOptions, DoltTargetArgs};
 
-            let (_, status) = crate::workspace_status::observe(
+            let (_, status) = crate::workspace::status::observe(
                 &CommonOptions {
                     work_root: None,
                     workspace: Some(root.join("parent/target")),

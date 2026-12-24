@@ -348,7 +348,7 @@ fn valid_alias(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace_config::unix::work_root::WorkRoot;
+    use crate::workspace::config::unix::work_root::WorkRoot;
     use std::{cell::Cell, fs};
 
     fn synthetic_scope() -> Portable {

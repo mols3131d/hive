@@ -192,15 +192,15 @@ pub(super) fn write(
     args: &AreaCreateArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), args)
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     args: &AreaCreateArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let parent = match (args.parent.as_deref(), args.if_match.as_deref()) {

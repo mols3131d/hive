@@ -21,7 +21,7 @@ use crate::dolt::{
     writes::{digest, invalid, new_uuid_v7, valid_revision, valid_title},
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::publication::{self, Failure};
+use crate::workspace::config::publication::{self, Failure};
 
 const MAX_BYTES: usize = 768 * 1024;
 pub(super) const MAX_FILES: usize = 64;
@@ -379,7 +379,7 @@ impl<'a> DraftStore<'a> {
         if !crate::local_path::development() {
             return Ok(Self::Worktree(root));
         }
-        let data = crate::workspace_config::xdg_root(
+        let data = crate::workspace::config::xdg_root(
             "XDG_DATA_HOME",
             crate::local_path::absolute_env("HOME").as_deref(),
             ".local/share",

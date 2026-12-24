@@ -5,7 +5,6 @@ use serde_json::Value;
 use crate::error::HiveError;
 
 #[cfg(target_os = "linux")]
-#[path = "workspace_init/linux.rs"]
 mod linux;
 
 #[cfg(target_os = "linux")]

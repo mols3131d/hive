@@ -9,8 +9,8 @@ use crate::dolt::{
     },
     schema_ledger, schema_tables,
 };
-use crate::workspace_config::MARKER;
-use crate::workspace_init::{Installed, fd_path, sync_tree};
+use crate::workspace::config::MARKER;
+use crate::workspace::init::{Installed, fd_path, sync_tree};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;

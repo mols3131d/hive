@@ -16,8 +16,8 @@ use crate::cli::{
     IssueSubmitEpicArgs, IssueTransitionArgs, IssueTransitionCommand,
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 use super::super::{
     DoltSuccess, DoltTarget, MAX_ROWS_PER_TABLE, Snapshot,
@@ -899,7 +899,7 @@ fn execute(
     let (workspace, target, area, area_source) = match selection {
         Selection::Explicit { workspace, area } => {
             let target = DoltTarget::parse(&args.target)?;
-            explicit_workspace = crate::workspace_config::read_explicit(workspace)?;
+            explicit_workspace = crate::workspace::config::read_explicit(workspace)?;
             (&explicit_workspace, target.into(), area, None)
         }
         Selection::Resolved {

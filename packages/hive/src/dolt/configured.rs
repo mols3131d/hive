@@ -4,11 +4,11 @@ use crate::cli::{
     IssueCommand, IssueListArgs, IssueTransitionCommand, OperationCommand,
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::ScopeNeeds;
+use crate::workspace::config::ScopeNeeds;
 #[cfg(target_os = "linux")]
-use crate::workspace_config::{record_output_preferences, resolve_records};
+use crate::workspace::config::{record_output_preferences, resolve_records};
 #[cfg(target_os = "linux")]
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::runtime::RuntimeTarget;
 
 use super::{DoltFailure, DoltSuccess, IssueView};
 #[cfg(target_os = "linux")]
@@ -239,7 +239,7 @@ pub(crate) fn issue_revision(
     diagnostics::stage(Stage::Validation);
     let selector = issue::parse_selector(selector)?;
     diagnostics::stage(Stage::Target);
-    let selected = crate::workspace_config::resolve_explicit_records(root, None, None)?;
+    let selected = crate::workspace::config::resolve_explicit_records(root, None, None)?;
     diagnostics::stage(Stage::Operation);
     let source = ReadSource::Owned(&selected.workspace, RuntimeTarget::default());
     issue::read_revision(&selector, source).map_err(|failure| {

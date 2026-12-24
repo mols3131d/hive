@@ -17,8 +17,8 @@ use crate::config_file::ScopedDirectory;
 use crate::config_git::is_full_lowercase_oid;
 use crate::dolt::{is_commit_hash, is_uuid_v7};
 use crate::error::HiveError;
-use crate::workspace_backup::{DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES, Manifest};
-use crate::workspace_init::fd_path;
+use crate::workspace::backup::{DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES, Manifest};
+use crate::workspace::init::fd_path;
 
 struct Layout {
     directories: BTreeSet<String>,

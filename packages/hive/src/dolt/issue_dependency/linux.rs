@@ -6,7 +6,7 @@ use serde_json::json;
 use time::OffsetDateTime;
 
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config;
+use crate::workspace::config;
 
 use super::{CommonOptions, DependencyAction, DoltSuccess, IssueDependencyArgs};
 use crate::dolt::{
@@ -155,27 +155,26 @@ pub(super) fn write(
     action: DependencyAction,
 ) -> Result<DoltSuccess, HiveError> {
     write_with_target(args, action, || {
-        let workspace = workspace_config::read_explicit(
-            common.workspace.as_deref().expect("validated workspace"),
-        )?;
+        let workspace =
+            config::read_explicit(common.workspace.as_deref().expect("validated workspace"))?;
         let target = DoltTarget::parse(&args.target)?;
         Ok((workspace, target.into()))
     })
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     args: &IssueDependencyArgs,
     action: DependencyAction,
 ) -> Result<DoltSuccess, HiveError> {
     write_with_target(args, action, || Ok((workspace, target)))
 }
 
-fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
+fn write_with_target<'a, W: Borrow<config::Candidate>>(
     args: &IssueDependencyArgs,
     action: DependencyAction,
-    select_target: impl FnOnce() -> Result<(W, crate::workspace_runtime::RuntimeTarget<'a>), HiveError>,
+    select_target: impl FnOnce() -> Result<(W, crate::workspace::runtime::RuntimeTarget<'a>), HiveError>,
 ) -> Result<DoltSuccess, HiveError> {
     if args.issue == args.prerequisite {
         return Err(invalid("Select two distinct Issue endpoints."));

@@ -33,8 +33,8 @@ pub(crate) fn resolve(
 pub(crate) fn resolve_registered(
     common: &CommonOptions,
     args: &ContextResolveArgs,
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     let request = validate_request(common, args).map_err(DoltFailure::without_context)?;
     resolve_workspace(workspace, target, request)
@@ -187,10 +187,10 @@ fn preflight(
     target: DoltTarget<'_>,
     request: ValidatedRequest<'_>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
-    use crate::workspace_config;
+    use crate::workspace::config;
 
     let workspace =
-        workspace_config::read_explicit(common.workspace.as_deref().expect("validated workspace"))
+        config::read_explicit(common.workspace.as_deref().expect("validated workspace"))
             .map_err(DoltFailure::without_context)?;
     if target.workspace_id != workspace.workspace_id() {
         return Err(DoltFailure::without_context(HiveError::new(
@@ -208,8 +208,8 @@ fn preflight(
 
 #[cfg(unix)]
 fn resolve_workspace(
-    workspace: &crate::workspace_config::Candidate,
-    #[cfg(target_os = "linux")] target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    #[cfg(target_os = "linux")] target: crate::workspace::runtime::RuntimeTarget<'_>,
     request: ValidatedRequest<'_>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     use crate::local_path;
@@ -253,7 +253,7 @@ fn resolve_workspace(
         }
         #[cfg(target_os = "linux")]
         if let Some(asset_commit) = request.asset_commit {
-            return crate::workspace_runtime::with_owned_snapshot(workspace, target, |snapshot| {
+            return crate::workspace::runtime::with_owned_snapshot(workspace, target, |snapshot| {
                 request.resolve_at(
                     snapshot,
                     workspace,
@@ -289,7 +289,7 @@ fn resolve_workspace(
 impl ValidatedRequest<'_> {
     fn selection<'a>(
         &'a self,
-        workspace: &'a crate::workspace_config::Candidate,
+        workspace: &'a crate::workspace::config::Candidate,
     ) -> super::context_evidence::Selection<'a> {
         super::context_evidence::Selection {
             workspace_id: workspace.workspace_id(),
@@ -306,7 +306,7 @@ impl ValidatedRequest<'_> {
     fn resolve_at(
         &self,
         snapshot: &mut super::Snapshot,
-        workspace: &crate::workspace_config::Candidate,
+        workspace: &crate::workspace::config::Candidate,
         asset_commit: &str,
         policy: &str,
         evidence: Option<&super::context_evidence::EvidenceFile>,
@@ -347,7 +347,7 @@ impl ValidatedRequest<'_> {
 #[cfg(target_os = "linux")]
 pub(super) fn verify_references(
     snapshot: &mut super::Snapshot,
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     common: &CommonOptions,
     args: &crate::cli::ReadinessArgs,
     observed_at: time::OffsetDateTime,

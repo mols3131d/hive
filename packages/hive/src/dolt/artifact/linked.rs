@@ -24,8 +24,8 @@ use crate::dolt::{
     },
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 const ARCHIVED: &str = "An Artifact link requires active Area ancestry.";
 

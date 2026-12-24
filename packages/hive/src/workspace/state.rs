@@ -9,7 +9,7 @@ use crate::config_file::ScopedDirectory;
 use crate::dolt::{is_database_name, is_uuid};
 use crate::error::{ErrorCode, HiveError};
 use crate::local_path::absolute_env;
-use crate::workspace_config::xdg_root;
+use crate::workspace::config::xdg_root;
 
 #[derive(Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]

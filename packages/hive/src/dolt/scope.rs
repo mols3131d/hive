@@ -27,7 +27,7 @@ impl<'a> ScopeRef<'a> {
 }
 
 pub(crate) fn verify_scope(
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     target: DoltTarget<'_>,
     resource: Option<ScopeRef<'_>>,
     area: Option<ScopeRef<'_>>,

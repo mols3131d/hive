@@ -23,8 +23,8 @@ pub(super) fn write_explicit(
 
 #[cfg(target_os = "linux")]
 pub(super) fn write_resolved(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     area: super::scope::ScopeRef<'_>,
     command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {

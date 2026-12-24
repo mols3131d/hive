@@ -5,8 +5,8 @@ use crate::dolt::{
     receipt_history::{HistoricalReceipt, verify_delta},
     scope::{require_active_area, require_active_area_at},
 };
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::RuntimeTarget;
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 use super::*;
 

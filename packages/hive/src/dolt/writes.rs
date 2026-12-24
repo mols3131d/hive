@@ -35,8 +35,8 @@ use super::{
 };
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain as uncertain};
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::{RuntimeTarget, WriterRuntime, token, with_writer_runtime};
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::{RuntimeTarget, WriterRuntime, token, with_writer_runtime};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub(super) enum Kind {

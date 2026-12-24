@@ -21,8 +21,8 @@ pub(crate) fn show(
 pub(crate) fn show_registered(
     common: &CommonOptions,
     args: &OperationShowArgs,
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     show_inner(common, args, Some((workspace, target)))
 }
@@ -31,8 +31,8 @@ fn show_inner(
     common: &CommonOptions,
     args: &OperationShowArgs,
     #[cfg(target_os = "linux")] registered: Option<(
-        &crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'_>,
+        &crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'_>,
     )>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     let request = exact_id(
@@ -97,7 +97,7 @@ fn show_inner(
         let workspace = match registered {
             Some((workspace, _)) => workspace,
             None => {
-                explicit = crate::workspace_config::read_explicit(
+                explicit = crate::workspace::config::read_explicit(
                     common.workspace.as_deref().expect("validated workspace"),
                 )
                 .map_err(DoltFailure::without_context)?;
@@ -115,7 +115,7 @@ fn show_inner(
             invocation,
             evidence: &evidence,
         };
-        let report = crate::workspace_runtime::with_operation_snapshot(
+        let report = crate::workspace::runtime::with_operation_snapshot(
             workspace,
             target,
             |snapshot, pending| inspect(snapshot, workspace.policy_revision(), &selected, pending),
@@ -143,8 +143,8 @@ fn inspect_planning(
     request: &str,
     planning: crate::cli::PlanningOperation,
     registered: Option<(
-        &crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'_>,
+        &crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'_>,
     )>,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     use super::writes::{Kind, PlanningInspection};
@@ -192,7 +192,7 @@ fn inspect_planning(
     let (workspace, target) = match registered {
         Some(context) => context,
         None => {
-            explicit = crate::workspace_config::read_explicit(workspace_path)
+            explicit = crate::workspace::config::read_explicit(workspace_path)
                 .map_err(DoltFailure::without_context)?;
             (
                 &explicit,
@@ -211,7 +211,7 @@ fn inspect_planning(
         issue,
         fingerprint,
     };
-    crate::workspace_runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
+    crate::workspace::runtime::with_operation_snapshot(workspace, target, |snapshot, pending| {
         inspection.inspect(snapshot, pending)
     })
     .map_err(DoltFailure::without_context)

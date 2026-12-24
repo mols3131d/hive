@@ -8,8 +8,8 @@ use super::{Decision, Kind, digest, invalid, read_decision, workflow};
 use crate::cli::{ReviewDecision, WriteReview};
 use crate::dolt::DoltSuccess;
 use crate::error::HiveError;
-use crate::workspace_config::Candidate;
-use crate::workspace_runtime::{RuntimeTarget, with_owned_snapshot};
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::{RuntimeTarget, with_owned_snapshot};
 
 pub(in crate::dolt) struct Request<'a> {
     pub(in crate::dolt) kind: Kind,

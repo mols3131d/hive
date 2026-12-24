@@ -15,7 +15,7 @@ use crate::dolt::{
     verify_scope_at,
 };
 use crate::local_path::{development, namespace};
-use crate::workspace_runtime::{
+use crate::workspace::runtime::{
     RuntimeTarget, with_exclusive_owned_snapshot, with_owned_snapshot, with_owned_target,
 };
 
@@ -25,7 +25,7 @@ use super::{
     output_source, parse_strict_yaml, read_explicit, read_user, require_version, resolve_path,
     untagged, validate_path,
 };
-use crate::workspace_config::{
+use crate::workspace::config::{
     ScopeNeeds,
     publication::{self, Failure},
 };
@@ -586,7 +586,7 @@ impl Effective {
             "workspace_root": json_path(&self.workspace.root.path)?,
             "workspace_id": self.workspace.workspace_id(),
             "policy_revision": self.workspace.policy_revision(),
-            "descriptor": json_path(&self.workspace.root.path.join(crate::workspace_config::MARKER))?,
+            "descriptor": json_path(&self.workspace.root.path.join(crate::workspace::config::MARKER))?,
             "area_id": self.area,
             "project_id": self.project,
             "output_format": format.as_str(),
@@ -647,7 +647,7 @@ fn add_project_selection(report: &mut Value, project: Option<ProjectSelection>) 
     }
 }
 
-pub(in crate::workspace_config) fn show(
+pub(in crate::workspace::config) fn show(
     options: &CommonOptions,
     args: &ConfigShowArgs,
 ) -> (Format, Result<Value, HiveError>) {
@@ -720,7 +720,7 @@ pub(in crate::workspace_config) fn show(
     (format, result)
 }
 
-pub(in crate::workspace_config) fn setup(
+pub(in crate::workspace::config) fn setup(
     options: &CommonOptions,
     args: &ConfigSetupArgs,
 ) -> (Format, Result<Value, HiveError>) {
@@ -984,7 +984,7 @@ fn setup_portable(context: &SetupContext<'_>, args: &ConfigSetupArgs) -> Result<
     })
 }
 
-pub(in crate::workspace_config) fn export(
+pub(in crate::workspace::config) fn export(
     options: &CommonOptions,
     args: &ConfigExportArgs,
 ) -> (Format, Result<Value, HiveError>) {

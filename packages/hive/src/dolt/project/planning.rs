@@ -178,8 +178,8 @@ impl<M> Proof<M> {
 }
 
 fn plan<M: serde::de::DeserializeOwned>(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     caller: Option<ProjectCaller>,
     review: &WriteReview,
     request: writes::review::Request<'_>,
@@ -285,15 +285,15 @@ pub(super) fn write(
 ) -> Result<DoltSuccess, HiveError> {
     let args = command.request();
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), command)
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &crate::workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &crate::workspace::config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     command: &ProjectWrite,
 ) -> Result<DoltSuccess, HiveError> {
     let args = command.request();

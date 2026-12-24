@@ -2,7 +2,7 @@ use crate::cli::{
     AreaCommand, BotCommand, Command, CommonOptions, DirectiveCommand, DoltTargetArgs,
     LabelCommand, ProjectRead, ResourceCommand,
 };
-use crate::workspace_config::ScopeNeeds;
+use crate::workspace::config::ScopeNeeds;
 
 #[cfg(target_os = "linux")]
 use super::super::{

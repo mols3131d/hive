@@ -22,8 +22,8 @@ use crate::cli::{
     draft::{DraftCommand, Record},
 };
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
-use crate::workspace_config::{Candidate, record_output_preferences, resolve_drafts};
-use crate::workspace_runtime::{RuntimeTarget, with_operation_snapshot, with_owned_snapshot};
+use crate::workspace::config::{Candidate, record_output_preferences, resolve_drafts};
+use crate::workspace::runtime::{RuntimeTarget, with_operation_snapshot, with_owned_snapshot};
 use files::{Draft, Entry, Link, Relation};
 use serde_json::{Value, json};
 

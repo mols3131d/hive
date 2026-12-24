@@ -31,8 +31,8 @@ use crate::diagnostics::{self, Stage};
 use crate::dolt::{DOLT_VERSION, DoltTarget, Snapshot, is_database_name, is_uuid, parse_port};
 use crate::error::{ErrorCode, HiveError};
 use crate::local_path::json_path;
-use crate::workspace_config::{Candidate, read_explicit, select_workspace};
-use crate::workspace_state::{
+use crate::workspace::config::{Candidate, read_explicit, select_workspace};
+use crate::workspace::state::{
     Loopback, Server, check_server, find_state, process_evidence, process_start, read_json,
 };
 
@@ -40,7 +40,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(25);
 const DATABASE: &str = "db";
 
-pub(super) fn run<Resolve>(
+pub(crate) fn run<Resolve>(
     options: &CommonOptions,
     command: &WorkspaceCommand,
     format: &mut Format,
@@ -162,7 +162,7 @@ fn with_registered<T>(
     operation(&workspace, &state, &check_selection)
 }
 
-pub(super) fn backup(
+pub(crate) fn backup(
     options: &CommonOptions,
     destination: &Path,
     include_conversations: bool,
@@ -188,7 +188,7 @@ pub(super) fn backup(
                 Ok(())
             };
             check_stopped()?;
-            crate::workspace_backup::create(
+            crate::workspace::backup::create(
                 workspace,
                 state,
                 db,
@@ -509,7 +509,7 @@ pub(crate) fn with_explicit_reader<T>(
     target: DoltTarget<'_>,
     read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
 ) -> Result<T, HiveError> {
-    let state = crate::workspace_state::lookup_state(target.workspace_id, None)?;
+    let state = crate::workspace::state::lookup_state(target.workspace_id, None)?;
     let server: Server = read_json(state.as_ref(), "server.json")?
         .ok_or_else(|| unverified("No owned server is recorded."))?;
     let workspace = read_explicit(Path::new(&server.workspace_root))?;

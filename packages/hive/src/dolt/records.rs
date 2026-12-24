@@ -160,7 +160,7 @@ pub(super) enum RecordReader<'a> {
     },
     #[cfg(target_os = "linux")]
     Offline {
-        installed: &'a crate::workspace_init::Installed<'a>,
+        installed: &'a crate::workspace::init::Installed<'a>,
         db: &'a std::path::Path,
         commit: &'a str,
     },

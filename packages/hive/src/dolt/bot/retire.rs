@@ -14,7 +14,7 @@ use crate::dolt::{
     },
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::{workspace_config::Candidate, workspace_runtime::RuntimeTarget};
+use crate::workspace::{config::Candidate, runtime::RuntimeTarget};
 
 use super::{BotMetadata, BotRow, COLUMNS};
 
@@ -132,7 +132,7 @@ pub(super) fn write(
     args: &BotRetireArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let target = DoltTarget::parse(&args.target)?;
-    let workspace = crate::workspace_config::read_explicit(
+    let workspace = crate::workspace::config::read_explicit(
         common.workspace.as_deref().expect("validated workspace"),
     )?;
     write_resolved(&workspace, target.into(), args)

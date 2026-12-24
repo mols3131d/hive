@@ -29,7 +29,7 @@ use super::{DoltSuccess, DoltTarget, Snapshot, is_uuid, unverified_authority};
 use crate::cli::{CommonOptions, ConversationSelectionArgs, DoltTargetArgs, is_slug};
 use crate::config_file::{MAX_FILE_BYTES, parse_strict_yaml, present, untagged};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config;
+use crate::workspace::config;
 
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 // Two delimiter lines, each at most five bytes including CRLF.
@@ -83,7 +83,7 @@ enum Source {
 }
 
 struct Selection<'a> {
-    candidate: &'a workspace_config::Candidate,
+    candidate: &'a config::Candidate,
     endpoint: DoltTarget<'a>,
     bot_slug: String,
     db_commit: String,
@@ -103,7 +103,7 @@ impl Selection<'_> {
 fn explicit_workspace(
     common: &CommonOptions,
     target: &DoltTargetArgs,
-) -> Result<workspace_config::Candidate, HiveError> {
+) -> Result<config::Candidate, HiveError> {
     let expected_id = target
         .workspace_id
         .as_deref()
@@ -120,7 +120,7 @@ fn explicit_workspace(
             "Supply an explicit --workspace.",
         )
     })?;
-    let candidate = workspace_config::read_explicit(workspace)?;
+    let candidate = config::read_explicit(workspace)?;
     let workspace_id = candidate.workspace_id();
     if expected_id != workspace_id {
         return Err(unverified_authority(
@@ -131,7 +131,7 @@ fn explicit_workspace(
 }
 
 fn select<'a>(
-    candidate: &'a workspace_config::Candidate,
+    candidate: &'a config::Candidate,
     endpoint: DoltTarget<'a>,
     snapshot: &mut Snapshot,
     bot_id: &str,
@@ -185,13 +185,13 @@ pub(super) fn read(
 
 #[cfg(target_os = "linux")]
 pub(super) fn read_owned(
-    candidate: &workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    candidate: &config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     bot_id: &str,
     conversation_id: &str,
     destination: Option<&Path>,
 ) -> Result<DoltSuccess, HiveError> {
-    crate::workspace_runtime::with_owned_target_then(
+    crate::workspace::runtime::with_owned_target_then(
         candidate,
         target,
         |snapshot, endpoint| {
@@ -223,7 +223,7 @@ fn read_content(
 }
 
 fn finish_read(
-    candidate: &workspace_config::Candidate,
+    candidate: &config::Candidate,
     bot_id: &str,
     conversation_id: &str,
     destination: Option<&Path>,
@@ -698,7 +698,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let candidate = workspace_config::read_explicit(&root.0.canonicalize().unwrap()).unwrap();
+        let candidate = config::read_explicit(&root.0.canonicalize().unwrap()).unwrap();
         let selection = Selection {
             candidate: &candidate,
             endpoint: DoltTarget {

@@ -94,8 +94,8 @@ enum ReadSource<'a> {
     Explicit(&'a DoltTargetArgs),
     #[cfg(target_os = "linux")]
     Owned(
-        &'a crate::workspace_config::Candidate,
-        crate::workspace_runtime::RuntimeTarget<'a>,
+        &'a crate::workspace::config::Candidate,
+        crate::workspace::runtime::RuntimeTarget<'a>,
     ),
 }
 
@@ -117,7 +117,7 @@ impl ReadSource<'_> {
                 if crate::local_path::development() {
                     let endpoint =
                         DoltTarget::parse(target).map_err(DoltFailure::without_context)?;
-                    return crate::workspace_runtime::with_explicit_reader(endpoint, |snapshot| {
+                    return crate::workspace::runtime::with_explicit_reader(endpoint, |snapshot| {
                         Ok(query(snapshot, endpoint.workspace_id, Some(endpoint)))
                     })
                     .map_err(DoltFailure::without_context)?;
@@ -127,7 +127,7 @@ impl ReadSource<'_> {
                 query(&mut snapshot, &workspace, None)
             }
             #[cfg(target_os = "linux")]
-            Self::Owned(workspace, target) => crate::workspace_runtime::with_owned_target(
+            Self::Owned(workspace, target) => crate::workspace::runtime::with_owned_target(
                 workspace,
                 target,
                 |snapshot, endpoint| Ok(query(snapshot, workspace.workspace_id(), Some(endpoint))),
@@ -292,7 +292,7 @@ fn validate_selected(source: ReadSource<'_>) -> Result<DoltSuccess, Box<DoltFail
 
 #[cfg(target_os = "linux")]
 pub(crate) fn validate_restored_records(
-    installed: &crate::workspace_init::Installed<'_>,
+    installed: &crate::workspace::init::Installed<'_>,
     db: &std::path::Path,
     commit: &str,
     workspace_id: &str,
@@ -316,7 +316,7 @@ pub(crate) fn validate_restored_records(
 
 #[cfg(target_os = "linux")]
 pub(crate) fn validate_backup_souls(
-    installed: &crate::workspace_init::Installed<'_>,
+    installed: &crate::workspace::init::Installed<'_>,
     db: &std::path::Path,
     commit: &str,
     workspace_id: &str,
@@ -431,13 +431,13 @@ pub(crate) fn parse_port(port: &OsStr) -> Result<NonZeroU16, HiveError> {
 
 #[cfg(unix)]
 fn with_workspace_reader<T>(
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     target: DoltTarget<'_>,
     read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
 ) -> Result<T, HiveError> {
     #[cfg(target_os = "linux")]
     if crate::local_path::development() {
-        return crate::workspace_runtime::with_owned_snapshot(workspace, target, read);
+        return crate::workspace::runtime::with_owned_snapshot(workspace, target, read);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = workspace;
@@ -447,7 +447,7 @@ fn with_workspace_reader<T>(
 
 #[cfg(unix)]
 pub(crate) fn inspect_workspace_db(
-    workspace: &crate::workspace_config::Candidate,
+    workspace: &crate::workspace::config::Candidate,
     target: DoltTarget<'_>,
     doctor: bool,
     pending: bool,
@@ -460,7 +460,7 @@ pub(crate) fn inspect_workspace_db(
     };
     #[cfg(target_os = "linux")]
     if crate::local_path::development() && pending {
-        return crate::workspace_runtime::with_operation_snapshot(
+        return crate::workspace::runtime::with_operation_snapshot(
             workspace,
             target,
             |snapshot, recorded| {

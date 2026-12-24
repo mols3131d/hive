@@ -11,7 +11,7 @@ use crate::dolt::{
     DOLT_VERSION, conversation_archive, is_commit_hash, is_uuid, supported_storage_schema,
 };
 use crate::error::HiveError;
-use crate::workspace_config::Candidate;
+use crate::workspace::config::Candidate;
 
 use super::{DigestEntry, MAX_FILES, unverified};
 

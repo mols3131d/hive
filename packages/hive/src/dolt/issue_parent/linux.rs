@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::{error::HiveError, workspace_config};
+use crate::{error::HiveError, workspace::config};
 
 use super::{CommonOptions, DoltSuccess, IssueParentArgs};
 use crate::dolt::{
@@ -196,25 +196,24 @@ pub(super) fn write(
     args: &IssueParentArgs,
 ) -> Result<DoltSuccess, HiveError> {
     write_with_target(args, || {
-        let workspace = workspace_config::read_explicit(
-            common.workspace.as_deref().expect("validated workspace"),
-        )?;
+        let workspace =
+            config::read_explicit(common.workspace.as_deref().expect("validated workspace"))?;
         let target = DoltTarget::parse(&args.target)?;
         Ok((workspace, target.into()))
     })
 }
 
 pub(in crate::dolt) fn write_resolved(
-    workspace: &workspace_config::Candidate,
-    target: crate::workspace_runtime::RuntimeTarget<'_>,
+    workspace: &config::Candidate,
+    target: crate::workspace::runtime::RuntimeTarget<'_>,
     args: &IssueParentArgs,
 ) -> Result<DoltSuccess, HiveError> {
     write_with_target(args, || Ok((workspace, target)))
 }
 
-fn write_with_target<'a, W: Borrow<workspace_config::Candidate>>(
+fn write_with_target<'a, W: Borrow<config::Candidate>>(
     args: &IssueParentArgs,
-    select_target: impl FnOnce() -> Result<(W, crate::workspace_runtime::RuntimeTarget<'a>), HiveError>,
+    select_target: impl FnOnce() -> Result<(W, crate::workspace::runtime::RuntimeTarget<'a>), HiveError>,
 ) -> Result<DoltSuccess, HiveError> {
     let endpoint = |issue_id: &String, area_id: &String| Endpoint {
         area_id: area_id.clone(),

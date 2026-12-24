@@ -14,7 +14,7 @@ pub(crate) fn observe(
     {
         use serde_json::json;
 
-        use crate::workspace_init::{inspect_empty_target, probe_versions};
+        use crate::workspace::init::{inspect_empty_target, probe_versions};
 
         if let Some(target) = target {
             let result = (|| {
@@ -35,7 +35,7 @@ pub(crate) fn observe(
             return (options.format.unwrap_or_default(), result);
         }
 
-        let (format, status) = crate::workspace_status::diagnose(options, endpoint);
+        let (format, status) = crate::workspace::status::diagnose(options, endpoint);
         let result = status.and_then(|mut data| {
             data["initialized"] = json!(true);
             data["versions"] = probe_versions()?;

@@ -71,16 +71,16 @@ mod linux {
     use crate::dolt::{DOLT_VERSION, offline_maintenance::verify_db, validate_restored_records};
     use crate::error::{ErrorCode, HiveError};
     use crate::local_path::json_path;
-    use crate::workspace_backup::{
+    use crate::workspace::backup::{
         DigestEntry, MAX_MANIFEST_BYTES, MAX_PAYLOAD_BYTES, Manifest, digest_file, visit_payload,
     };
-    use crate::workspace_config::{MARKER, bootstrap_descriptor, verify_bootstrap_layout};
-    use crate::workspace_init::{
+    use crate::workspace::config::{MARKER, bootstrap_descriptor, verify_bootstrap_layout};
+    use crate::workspace::init::{
         Installed, fd_path, inspect_target_parent, lock_target, require_entries, restrict_db_modes,
         same_directory, sync_tree_with_links, verify_target_directory,
     };
-    use crate::workspace_runtime::require_local_filesystem;
-    use crate::workspace_state::find_state;
+    use crate::workspace::runtime::require_local_filesystem;
+    use crate::workspace::state::find_state;
 
     pub(super) enum Purpose {
         Restore,
@@ -214,7 +214,7 @@ mod linux {
             target.publish(&manifest.workspace_id, &stage_dir, &payload_dir)
         };
         if import {
-            crate::workspace_init::register_import(
+            crate::workspace::init::register_import(
                 &source.path,
                 &target.path,
                 &manifest.workspace_id,
@@ -249,7 +249,7 @@ mod linux {
             let path = absolute_path(target)?;
             if crate::local_path::development() {
                 // A published import must be selectable by the registered runtime.
-                crate::workspace_config::validate_path(&path)?;
+                crate::workspace::config::validate_path(&path)?;
             }
             crate::local_path::check_workspace_path(&path)?;
             if path.starts_with(source) || source.starts_with(&path) {
@@ -287,7 +287,7 @@ mod linux {
             // A stale registration can still match an absent or empty path.
             // Runtime compares the exact canonical path from the descriptor.
             let path = json_path(&self.path)?;
-            if crate::workspace_runtime::transfer::registered_root(&state, workspace_id, path)? {
+            if crate::workspace::runtime::transfer::registered_root(&state, workspace_id, path)? {
                 return Err(unverified(
                     "The restore target is the registered active root.",
                 ));
@@ -298,7 +298,7 @@ mod linux {
         fn stage(&self, workspace_id: &str) -> Result<(tempfile::TempDir, File), HiveError> {
             self.verify_inactive(workspace_id)?;
             let stage = tempfile::Builder::new()
-                .prefix(crate::workspace_config::INIT_STAGE_PREFIX)
+                .prefix(crate::workspace::config::INIT_STAGE_PREFIX)
                 .permissions(fs::Permissions::from_mode(0o700))
                 .tempdir_in(fd_path(&self.parent))
                 .map_err(io_error)?;

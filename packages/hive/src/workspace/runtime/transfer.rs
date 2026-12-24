@@ -8,8 +8,8 @@ use crate::dolt::{
     PROJECT_SLUG_SCHEMA_VERSION, conversation_archive, is_commit_hash,
     offline_maintenance::verify_db, validate_restored_records,
 };
-use crate::workspace_init::{Installed, fd_path, reserve_state};
-use crate::workspace_state::{Registration, check_identity, lookup_state};
+use crate::workspace::init::{Installed, fd_path, reserve_state};
+use crate::workspace::state::{Registration, check_identity, lookup_state};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::Permissions;
@@ -363,7 +363,7 @@ fn inspect(
     let id = workspace.workspace_id();
     let store = recovery::Store::open(&workspace.root)?;
     stopped(locked, workspace, &store)?;
-    crate::workspace_backup::verify_native_layout(
+    crate::workspace::backup::verify_native_layout(
         &locked.state,
         &store.db,
         &store.dolt,
@@ -504,7 +504,7 @@ pub(crate) fn freeze(
     }
     // From here even a failed backup leaves the same recoverable frozen intent.
     let store = recovery::Store::open(&workspace.root)?;
-    let result = crate::workspace_backup::create(
+    let result = crate::workspace::backup::create(
         &workspace,
         &locked.state,
         &store.db,

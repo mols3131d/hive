@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use crate::cli::{CommonOptions, Format, ReadinessArgs};
 use crate::config_file::ScopedDirectory;
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_config::{Candidate, saved_work_scope};
-use crate::workspace_runtime::{RuntimeTarget, with_operation_snapshot};
+use crate::workspace::config::{Candidate, saved_work_scope};
+use crate::workspace::runtime::{RuntimeTarget, with_operation_snapshot};
 
 use super::context_resolve::{observe_time, verify_references};
 use super::issue_readiness::Readiness;

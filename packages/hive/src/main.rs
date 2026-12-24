@@ -9,17 +9,7 @@ mod output;
 #[cfg(target_os = "linux")]
 mod sync;
 mod upgrade;
-#[cfg(target_os = "linux")]
-mod workspace_backup;
-mod workspace_config;
-mod workspace_doctor;
-mod workspace_init;
-mod workspace_restore;
-#[cfg(target_os = "linux")]
-mod workspace_runtime;
-#[cfg(unix)]
-mod workspace_state;
-mod workspace_status;
+mod workspace;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -123,7 +113,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     diagnostics::stage(Stage::Operation);
     #[cfg(target_os = "linux")]
     if let Command::Dev(cli::DevCommand::Import { source, target }) = &invocation.command {
-        return match workspace_restore::import(source, target) {
+        return match workspace::restore::import(source, target) {
             Ok(data) => {
                 let status = output::success(format, name, None, &data);
                 if status != ExitCode::SUCCESS {
@@ -168,7 +158,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             } => {
                 #[cfg(target_os = "linux")]
                 {
-                    workspace_runtime::backup(
+                    workspace::runtime::backup(
                         &invocation.common,
                         destination,
                         *include_conversations,
@@ -188,7 +178,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
                 source,
                 target,
                 include_conversations,
-            } => workspace_restore::run(source, target, *include_conversations),
+            } => workspace::restore::run(source, target, *include_conversations),
         };
         return match result {
             Ok(data) => {
@@ -213,9 +203,9 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             WorkspaceAction::Init {
                 target,
                 register_runtime,
-            } => (format, workspace_init::run(target, *register_runtime)),
+            } => (format, workspace::init::run(target, *register_runtime)),
             WorkspaceAction::Doctor { target, endpoint } => {
-                workspace_doctor::observe(&invocation.common, target.as_deref(), endpoint)
+                workspace::doctor::observe(&invocation.common, target.as_deref(), endpoint)
             }
             WorkspaceAction::Readiness(args) => {
                 #[cfg(target_os = "linux")]
@@ -238,13 +228,13 @@ fn dispatch(invocation: Invocation) -> ExitCode {
                 }
             }
             WorkspaceAction::Runtime(WorkspaceCommand::Status(target)) => {
-                workspace_status::observe(&invocation.common, target)
+                workspace::status::observe(&invocation.common, target)
             }
             WorkspaceAction::Runtime(command) => {
                 #[cfg(target_os = "linux")]
                 let mut format = format;
                 #[cfg(target_os = "linux")]
-                let result = workspace_runtime::run(
+                let result = workspace::runtime::run(
                     &invocation.common,
                     command,
                     &mut format,
@@ -272,9 +262,9 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     if let Command::Config(command) = &invocation.command {
         diagnostics::stage(Stage::Configuration);
         let (format, result) = match command {
-            ConfigCommand::Show(args) => workspace_config::show(&invocation.common, args),
-            ConfigCommand::Setup(args) => workspace_config::setup(&invocation.common, args),
-            ConfigCommand::Export(args) => workspace_config::export(&invocation.common, args),
+            ConfigCommand::Show(args) => workspace::config::show(&invocation.common, args),
+            ConfigCommand::Setup(args) => workspace::config::setup(&invocation.common, args),
+            ConfigCommand::Export(args) => workspace::config::export(&invocation.common, args),
         };
         return match result {
             Ok(data) => output::success(format, name, None, &data),
@@ -404,7 +394,7 @@ fn denied_format(invocation: &Invocation, mut format: cli::Format) -> cli::Forma
     {
         // Only presentation preferences are consulted. Authorization failures
         // never resolve a workspace, open a database, or publish local state.
-        let _ = workspace_config::record_output_preferences(&invocation.common, &mut format);
+        let _ = workspace::config::record_output_preferences(&invocation.common, &mut format);
     }
     format
 }

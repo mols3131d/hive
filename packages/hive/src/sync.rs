@@ -16,7 +16,7 @@ use crate::cli::CommonOptions;
 use crate::diagnostics::{self, Stage};
 use crate::dolt::{self, is_uuid};
 use crate::error::{ErrorCode, HiveError};
-use crate::workspace_runtime::{token as nonce, transfer};
+use crate::workspace::runtime::{token as nonce, transfer};
 
 pub(crate) use args::SyncCommand;
 use args::{Device, Enrollment};
