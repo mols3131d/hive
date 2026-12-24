@@ -128,3 +128,70 @@ fn summary_validates_the_selected_issue_and_claim_without_relation_diagnostics()
         }
     });
 }
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG, Python 3, loopback and Linux pidfds"]
+fn summary_rejects_a_different_workspace_at_the_enrolled_path_before_remote_access() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let device = &a.device;
+    let root = device.fixture.dir("source-data");
+    let enrolled = init(device, &root);
+    a.enroll(&b, &enrolled, Some(&root));
+    let args = view_args("#1");
+    let create_issue = |title: &str| {
+        let write = |change: &[&str]| Request::preview(device, &root, change).confirm(device);
+        let area = write(&["area", "create", "--slug", "trial", "--name", "Trial"]);
+        write(&[
+            "issue",
+            "create",
+            "--area",
+            text(&area["result"]["area_id"]),
+            "--type",
+            "task",
+            "--title",
+            title,
+        ]);
+    };
+    let preview = with_running(device, &root, |_| {
+        create_issue("Original");
+        a.sync(&enrolled, "view", &args, 0)
+    });
+
+    fs::rename(&root, device.fixture.0.join("moved")).unwrap();
+    fs::create_dir(&root).unwrap();
+    let replacement = init(device, &root);
+    assert_ne!(enrolled, replacement);
+
+    // Record every host request while leaving the synthetic host functional.
+    let gh = device.fixture.0.join("bin/gh");
+    fs::rename(&gh, gh.with_file_name("gh-fixture")).unwrap();
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+: > "$FAKE_GH_DIR/view-request"
+exec "$0-fixture" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    with_running(device, &root, |_| {
+        create_issue("Replacement");
+        let current = device.hive(
+            &device.repo,
+            &["issue", "show", "#1", "--workspace", path(&root)],
+            0,
+        );
+        assert_eq!(current["context"]["workspace_id"], replacement);
+        assert_eq!(current["data"]["issue"]["title"], "Replacement");
+
+        let approved = [&args[..], &["--approve", text(&preview["approval"])]].concat();
+        for request in [&args[..], &approved] {
+            let denied = a.sync_response(&enrolled, "view", request, 7);
+            assert_eq!(denied["error"]["code"], "AUTHORITY_UNVERIFIED");
+            assert!(denied.get("data").is_none());
+            assert!(!host.0.join("view-request").exists());
+        }
+    });
+}

@@ -391,7 +391,7 @@ impl Journal {
         if !matches!(self.phase, Phase::Owned { .. }) {
             return Err(unverified());
         }
-        let read = dolt::issue_revision(self.root()?, &args.issue)?;
+        let read = dolt::issue_revision(self.root()?, &self.pair.workspace_id, &args.issue)?;
         let snippet = view::render(
             &read,
             &args.timestamp,
