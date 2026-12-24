@@ -30,9 +30,7 @@ impl Journal {
         let sender = pair.key(self.device);
         let recipient = pair.key(self.device.peer());
         package::check_keys(sender, recipient)?;
-        if pair.github.preflight()? != self.anchor.tip {
-            return Err(unverified());
-        }
+        pair.github.preflight(&self.anchor.tip, &pair.seed)?;
         let root = self.root()?;
         let pins = transfer::preview(root, include)?;
         if pins.workspace_id != pair.workspace_id {
@@ -66,6 +64,7 @@ impl Journal {
                 HiveError::new(ErrorCode::IoError, "Could not stage a private handoff.")
             })?;
         let backup = stage.path().join("backup");
+        pair.github.preflight(&self.anchor.tip, &pair.seed)?;
         diagnostics::stage(Stage::Write);
         let result = transfer::freeze(
             root,

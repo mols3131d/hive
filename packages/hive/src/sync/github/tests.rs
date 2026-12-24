@@ -68,7 +68,29 @@ fn synthetic_host() {
         control_branch: "hive-control-run1".to_owned(),
     };
     let seed = "a".repeat(40);
-    assert_eq!(host.preflight().unwrap(), seed);
+    host.preflight(&seed, &seed).unwrap();
+    for fault in [
+        "wrong-tree",
+        "truncated",
+        "missing-path",
+        "large-tree",
+        "omit-file",
+        "partial",
+        "large-query",
+    ] {
+        fail(fault);
+        assert!(host.preflight(&seed, &seed).is_err(), "{fault}");
+        clear(fault);
+    }
+    for fault in ["null-file", "short-blob", "omit-file", "partial"] {
+        fail(fault);
+        assert!(host.preview_readme("Next").is_err(), "{fault}");
+        clear(fault);
+    }
+    fail("merge");
+    host.preflight(&seed, &seed).unwrap();
+    host.preview_readme("First").unwrap();
+    clear("merge");
     for endpoint in ["oversized", "failed", "malformed"] {
         let error = gh::get(endpoint).unwrap_err();
         assert!(matches!(error.code, ErrorCode::AuthorityUnverified));
@@ -98,11 +120,11 @@ fn synthetic_host() {
             ..host.clone()
         },
     ] {
-        assert!(bad.preflight().is_err());
+        assert!(bad.preflight(&seed, &seed).is_err());
     }
     for fault in ["public", "readonly", "immutable", "full", "unreadable"] {
         fail(fault);
-        assert!(host.preflight().is_err());
+        assert!(host.preflight(&seed, &seed).is_err());
         assert!(host.upload(TX, b"blocked").is_err());
         clear(fault);
     }
@@ -127,7 +149,13 @@ fn synthetic_host() {
     ));
     clear("corrupt");
 
+    fail("large-after");
     let offer = host.publish(&seed, b"offer").unwrap();
+    host.preflight(&offer, &seed).unwrap();
+    fail("null-file");
+    assert!(host.preflight(&offer, &seed).is_err());
+    assert!(host.chain(&seed).is_err());
+    clear("null-file");
     assert!(host.publish(&seed, b"abort").is_err());
     fail("stale");
     assert!(matches!(
@@ -141,7 +169,12 @@ fn synthetic_host() {
     fail("full");
     let winner = host.publish(&offer, b"accept").unwrap();
     assert!(host.publish(&offer, b"cancel").is_err());
+    fs::write(root.join("events"), "").unwrap();
     let chain = host.chain(&seed).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "query\nblob\nquery\nblob\n"
+    );
     assert_eq!(chain.len(), 2);
     assert_eq!(chain[0].body, b"offer");
     assert_eq!(chain[0].parent, seed);
@@ -161,7 +194,7 @@ fn synthetic_host() {
     assert_eq!(next, published);
     assert_eq!(text, format!("Next\n\n{preview}"));
     let latest = host.publish_readme(&next, "Next").unwrap();
-    let prior = host.decision(latest, README, MAX_README).unwrap();
+    let prior = host.decision(latest, File::Readme).unwrap();
     assert_eq!(prior.body, text.as_bytes());
     assert!(host.chain(&winner).unwrap().is_empty());
     clear("lost");
@@ -175,7 +208,7 @@ fn synthetic_host() {
     assert_eq!(last, 1000);
     assert_eq!(host.download(last).unwrap(), bytes);
     assert!(matches!(
-        host.preflight().unwrap_err().code,
+        host.preflight(&seed, &seed).unwrap_err().code,
         ErrorCode::ContextLimit
     ));
 }
@@ -187,7 +220,7 @@ fn checkpoint_pages(host: &Github, root: &std::path::Path, anchor: &str) {
     let mut parent = anchor.to_owned();
     for index in 1..=65 {
         let id = format!("{index:040x}");
-        state["commits"][&id] = json!([parent, CONTROL, format!("decision-{index}")]);
+        state["commits"][&id] = json!([parent, File::Control.path(), format!("decision-{index}")]);
         parent = id;
     }
     state["tips"][&host.control_branch] = json!(parent);

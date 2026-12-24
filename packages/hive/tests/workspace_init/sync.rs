@@ -13,6 +13,14 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap()
 }
 
+fn events(host: &Path, event: &str) -> usize {
+    fs::read_to_string(host.join("events"))
+        .unwrap()
+        .lines()
+        .filter(|line| *line == event)
+        .count()
+}
+
 struct Installation {
     device: Device,
     host: PathBuf,
@@ -275,6 +283,7 @@ fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
     a.enroll(&b, &id, Some(&source));
     b.enroll(&a, &id, None);
     fs::write(host.0.join("lost"), "").unwrap();
+    fs::write(host.0.join("large-after"), "").unwrap();
     a.sync(&id, "catch-up", &[], 7);
     let (first, expected) = a.offer(&id);
     b.sync(&id, "catch-up", &[], 7);
@@ -313,13 +322,20 @@ fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
 test ! -e "$FAKE_GH_DIR/offline" || exit 1
 "$0-fixture" "$@"
 code=$?
-if test "$2" = graphql; then : > "$FAKE_GH_DIR/offline"; fi
+if test "$2" = graphql; then
+    while read -r event; do last="$event"; done < "$FAKE_GH_DIR/events"
+    if test "$last" = accept; then : > "$FAKE_GH_DIR/offline"; fi
+fi
 exit "$code"
 "#,
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let mutations = events(&host.0, "mutation");
     b.sync(&id, "activate", &approve, 8);
+    assert!(host.0.join("offline").is_file());
+    assert_eq!(events(&host.0, "accept"), 1);
+    assert_eq!(events(&host.0, "mutation"), mutations + 1);
     let local = b.sync(&id, "status", &[], 0);
     assert_eq!(local["phase"], "accepting");
     assert_eq!(local["active"], false);
@@ -339,6 +355,7 @@ exit "$code"
     assert!(text(&sender["next"]).contains("wait"));
     b.sync(&id, "catch-up", &[], 7);
     b.sync(&id, "activate", &approve, 0);
+    assert_eq!(events(&host.0, "mutation"), mutations + 1);
     a.sync(&id, "cancel", &["--transfer-id", &first], 7);
     let waiting = a.sync(&id, "catch-up", &[], 0);
     assert_eq!(waiting["active"], false);
@@ -489,7 +506,10 @@ fn uncertain_offer_requires_remote_abort_before_reopening() {
     a.sync(&id, "cancel", &id_args, 8);
     a.blocked(&source);
     fs::remove_file(host.0.join("stale")).unwrap();
+    fs::write(host.0.join("large-tree"), "").unwrap();
+    fs::write(host.0.join("full"), "").unwrap();
     let resumed = a.sync(&id, "cancel", &id_args, 0);
+    fs::remove_file(host.0.join("full")).unwrap();
     assert_eq!(resumed["generation"], 1);
     assert_eq!(resumed["active"], true);
     let remote = b.sync(&id, "status", &["--remote"], 0);
@@ -501,4 +521,58 @@ fn uncertain_offer_requires_remote_abort_before_reopening() {
     b.sync(&id, "catch-up", &[], 7);
     a.sync(&id, "offer", &args, 5);
     assert!(host.0.join("asset-1").exists());
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn large_tree_blocks_unproven_absence_before_freeze_but_not_offer_recovery() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    // The first preflight can prove absence. The one just before freezing cannot.
+    fs::write(host.0.join("grow-after-read"), "").unwrap();
+    a.sync(&id, "offer", &args, 7);
+    a.sync(&id, "preview", &scope, 7);
+    assert_eq!(a.sync(&id, "status", &[], 0)["active"], true);
+    assert!(!host.0.join("state").exists());
+    assert_eq!(events(&host.0, "mutation"), 0);
+    fs::remove_file(host.0.join("grow-after-read")).unwrap();
+    fs::remove_file(host.0.join("large-tree")).unwrap();
+
+    fs::write(host.0.join("large-after"), "").unwrap();
+    fs::write(host.0.join("hide-published"), "").unwrap();
+    a.sync(&id, "offer", &args, 8);
+    let local = a.sync(&id, "status", &[], 0);
+    assert_eq!(local["phase"], "publishing");
+    assert_eq!(local["active"], false);
+    assert_eq!(events(&host.0, "offer"), 1);
+    fs::remove_file(host.0.join("hide-published")).unwrap();
+    fs::write(host.0.join("full"), "").unwrap();
+    fs::write(host.0.join("large-tree"), "").unwrap();
+    let trees = events(&host.0, "tree");
+    let tx = text(&local["transfer_id"]);
+    for installation in [&a, &b] {
+        let current = installation.sync(&id, "status", &["--remote"], 0);
+        assert_eq!(current["remote"]["transfer_id"], tx);
+        assert_eq!(current["remote"]["decision"], "offered");
+        assert_eq!(current["active"], false);
+    }
+    let target = b.device.fixture.dir("incoming");
+    b.receive(&id, tx, &target, false);
+    let resumed = a.sync(&id, "cancel", &["--transfer-id", tx], 0);
+    assert_eq!(resumed["active"], true);
+    assert_eq!(events(&host.0, "cancel"), 1);
+    assert_eq!(events(&host.0, "mutation"), 2);
+    let waiting = b.sync(&id, "catch-up", &[], 0);
+    assert_eq!(waiting["phase"], "waiting");
+    assert_eq!(waiting["active"], false);
+    assert_eq!(events(&host.0, "tree"), trees);
+    b.blocked(&target);
 }

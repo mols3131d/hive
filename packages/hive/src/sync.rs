@@ -154,9 +154,7 @@ impl Journal {
             seed: args.seed.clone(),
         };
         package::check_keys(pair.key(args.device), pair.key(args.device.peer()))?;
-        if pair.github.preflight()? != pair.seed {
-            return Err(unverified());
-        }
+        pair.github.preflight(&pair.seed, &pair.seed)?;
         let journal = Self {
             pair,
             device: args.device,
