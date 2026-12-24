@@ -8,7 +8,7 @@ use super::{
     safe_parse_message,
 };
 
-use super::{recover_unknown_long, role::ProjectCaller};
+use super::{recovery, role::ProjectCaller};
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectRead {
@@ -146,14 +146,14 @@ pub(super) fn parse(
                 .ignore_errors(true)
                 .try_get_matches_from(args)
                 .ok()?;
-            let matches = super::retry_write_failure(
+            let matches = recovery::retry_write_failure(
                 &cli,
                 args,
                 error.kind(),
                 "project",
                 &["create", "add-issue", "set-slug"],
             )
-            .or_else(|| recover_unknown_long(&cli, args, &partial, &error, "project"))
+            .or_else(|| recovery::recover_unknown_long(&cli, args, &partial, &error, "project"))
             .unwrap_or(partial);
             (matches, Some(error.kind()))
         }

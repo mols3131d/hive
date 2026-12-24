@@ -5,7 +5,7 @@ use clap::{Arg, ArgAction, Args, FromArgMatches};
 
 use super::{
     Command, CommonArgs, CommonOptions, DoltTargetArgs, Invocation, ParseFailure, matched_leaf,
-    requested_format, retry_conversation_failure, safe_parse_message,
+    recovery, requested_format, safe_parse_message,
 };
 
 #[derive(Args)]
@@ -77,10 +77,12 @@ pub(super) fn parse(
                 .ignore_errors(true)
                 .try_get_matches_from(args)
                 .ok();
-            let matches = retry_conversation_failure(&cli, args, error.kind(), "list")
-                .or_else(|| retry_conversation_failure(&cli, args, error.kind(), "import"))
+            let matches = recovery::retry_conversation_failure(&cli, args, error.kind(), "list")
                 .or_else(|| {
-                    super::recover_unknown_long(
+                    recovery::retry_conversation_failure(&cli, args, error.kind(), "import")
+                })
+                .or_else(|| {
+                    recovery::recover_unknown_long(
                         &cli,
                         args,
                         partial.as_ref()?,
