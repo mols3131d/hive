@@ -1,8 +1,7 @@
 //! Guarded planning edits to the prerequisite graph.
 
 use crate::cli::{CommonOptions, DependencyAction, IssueDependencyArgs};
-
-use super::{DoltFailure, DoltSuccess};
+use crate::dolt::{DoltFailure, DoltSuccess};
 
 pub(crate) fn write(
     common: &CommonOptions,
@@ -26,4 +25,4 @@ pub(crate) fn write(
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(super) use linux::{ScopedDependency, check_receipt, write_resolved};
+pub(in crate::dolt) use linux::{ScopedDependency, check_receipt, write_resolved};

@@ -3,7 +3,7 @@
 
 use super::{Kind, ScopedReceipt, receipt_at, receipt_introduction, require_clean, uncertain};
 use crate::dolt::{
-    Snapshot, context, directive_receipt, is_uuid_v7, issue_note,
+    Snapshot, context, directive_receipt, is_uuid_v7, issue,
     project::planning::{self, add_issue},
 };
 use crate::error::HiveError;
@@ -76,7 +76,7 @@ pub(crate) fn verify_transfer_receipts(
         if let ScopedReceipt::Note(note) = scoped {
             // Historical v1 notes can omit the Claim. Use the operation
             // inspector's original scope and effect checks for these records.
-            issue_note::verify_effect(snapshot, &introduced, &receipt, &note, None)?;
+            issue::note::verify_effect(snapshot, &introduced, &receipt, &note, None)?;
         } else {
             scoped.verify(snapshot, &introduced, &receipt)?;
         }

@@ -244,7 +244,8 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dolt::writes::{digest, encode, issue_transition, linked};
+    use crate::dolt::issue::transition::Operation;
+    use crate::dolt::writes::{digest, encode, linked};
     use serde_json::{Value, json};
 
     #[test]
@@ -350,7 +351,7 @@ mod tests {
             (Kind::BotRegister, "bot.register", 4, None, &bot_id),
             (Kind::BotRetire, "bot.retire", 4, None, &bot_id),
             (
-                Kind::Transition(issue_transition::Operation::Select),
+                Kind::Transition(Operation::Select),
                 "issue.select",
                 4,
                 Some(area),
@@ -520,19 +521,16 @@ mod tests {
         transition["issue_id"] = json!("01900000-0000-7000-8000-000000000003");
         transition["version"] = json!(4);
         for (name, operation) in [
-            ("issue.select", issue_transition::Operation::Select),
-            ("issue.claim", issue_transition::Operation::Claim),
-            ("issue.release", issue_transition::Operation::Release),
-            ("issue.recover", issue_transition::Operation::Recover),
-            ("issue.submit", issue_transition::Operation::Submit),
-            ("issue.submit-epic", issue_transition::Operation::SubmitEpic),
-            (
-                "issue.request-changes",
-                issue_transition::Operation::RequestChanges,
-            ),
-            ("issue.accept", issue_transition::Operation::Accept),
-            ("issue.cancel", issue_transition::Operation::Cancel),
-            ("issue.reopen", issue_transition::Operation::Reopen),
+            ("issue.select", Operation::Select),
+            ("issue.claim", Operation::Claim),
+            ("issue.release", Operation::Release),
+            ("issue.recover", Operation::Recover),
+            ("issue.submit", Operation::Submit),
+            ("issue.submit-epic", Operation::SubmitEpic),
+            ("issue.request-changes", Operation::RequestChanges),
+            ("issue.accept", Operation::Accept),
+            ("issue.cancel", Operation::Cancel),
+            ("issue.reopen", Operation::Reopen),
         ] {
             transition["kind"] = json!(name);
             let marker = read(&transition).unwrap();

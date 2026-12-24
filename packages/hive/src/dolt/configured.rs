@@ -10,9 +10,12 @@ use crate::workspace::config::{record_output_preferences, resolve_records};
 #[cfg(target_os = "linux")]
 use crate::workspace::runtime::RuntimeTarget;
 
-use super::{DoltFailure, DoltSuccess, IssueView};
+use super::{
+    DoltFailure, DoltSuccess,
+    issue::{self, IssueView},
+};
 #[cfg(target_os = "linux")]
-use super::{ReadSource, artifact, issue, issue_list};
+use super::{ReadSource, artifact};
 
 mod records;
 
@@ -277,9 +280,7 @@ pub(crate) fn dispatch(
             area,
             command,
         } => {
-            return Some(super::issue_transition::write_explicit(
-                workspace, area, command,
-            ));
+            return Some(issue::transition::write_explicit(workspace, area, command));
         }
         // The explicit reader verifies the development launch by UUID.
         // Keep output preferences, but never resolve a saved workspace.
@@ -332,7 +333,7 @@ pub(crate) fn dispatch(
             selected
                 .area_ref()
                 .zip(selected.project_ref())
-                .map(|(area, project)| issue_list::Scope::AreaProject {
+                .map(|(area, project)| issue::list::Scope::AreaProject {
                     area: area.id,
                     project: project.id,
                     area_source: area.source,
@@ -401,28 +402,28 @@ pub(crate) fn dispatch(
                     .map_err(DoltFailure::without_context)
             }
             Command::Issue(IssueCommand::Show(args)) => issue::show_selected(args, source),
-            command if let Some((args, view)) = issue_view(command) => issue_list::list_selected(
+            command if let Some((args, view)) = issue_view(command) => issue::list::list_selected(
                 args,
                 common.project.as_ref(),
                 view,
                 source,
                 intersection.filter(|_| !args.project_only),
             ),
-            Command::IssueCreate(args) => super::issue_create::write_resolved(
+            Command::IssueCreate(args) => issue::create::write_resolved(
                 workspace,
                 target,
                 args,
                 selected_area.expect("resolved Issue Area"),
             )
             .map_err(DoltFailure::without_context),
-            Command::IssueUpdate(args) => super::issue_update::write_resolved(
+            Command::IssueUpdate(args) => issue::update::write_resolved(
                 workspace,
                 target,
                 args,
                 selected_area.expect("resolved Issue Area"),
             )
             .map_err(DoltFailure::without_context),
-            Command::IssueNote(args) => super::issue_note::write_resolved(
+            Command::IssueNote(args) => issue::note::write_resolved(
                 workspace,
                 target,
                 args,
@@ -438,14 +439,12 @@ pub(crate) fn dispatch(
                     .map_err(DoltFailure::without_context)
             }
             Command::IssueDependency(args, action) => {
-                super::issue_dependency::write_resolved(workspace, target, args, *action)
+                issue::dependency::write_resolved(workspace, target, args, *action)
                     .map_err(DoltFailure::without_context)
             }
-            Command::IssueParent(args) => {
-                super::issue_parent::write_resolved(workspace, target, args)
-                    .map_err(DoltFailure::without_context)
-            }
-            Command::IssueTransition(command) => super::issue_transition::write_resolved(
+            Command::IssueParent(args) => issue::parent::write_resolved(workspace, target, args)
+                .map_err(DoltFailure::without_context),
+            Command::IssueTransition(command) => issue::transition::write_resolved(
                 workspace,
                 target,
                 selected.area_ref().expect("resolved Issue Area"),

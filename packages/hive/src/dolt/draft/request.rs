@@ -6,7 +6,7 @@ use crate::cli::{AgentRole, WriteReview, draft::Record};
 use crate::dolt::{
     DoltSuccess,
     artifact::{self, linked},
-    issue_create, issue_update,
+    issue,
     writes::{TextInput, invalid},
 };
 use crate::error::{ErrorCode, HiveError};
@@ -63,7 +63,7 @@ impl Draft {
         let body = TextInput::Draft(&self.body);
 
         match (h.record, base) {
-            (Record::Issue, None) => issue_create::Input {
+            (Record::Issue, None) => issue::create::Input {
                 area,
                 actor,
                 request_id,
@@ -73,7 +73,7 @@ impl Draft {
                 acceptance: criteria,
             }
             .write(workspace, target, &review),
-            (Record::Issue, Some(base)) => issue_update::Input {
+            (Record::Issue, Some(base)) => issue::update::Input {
                 area,
                 actor,
                 request_id,

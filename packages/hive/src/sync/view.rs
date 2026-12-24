@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::dolt::{IssueRevision, is_commit_hash, is_uuid_v7};
+use crate::dolt::{is_commit_hash, is_uuid_v7, issue::IssueRevision};
 use crate::error::{ErrorCode, HiveError};
 
 pub(crate) fn render(

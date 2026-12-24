@@ -4,18 +4,17 @@ use mysql::Value as SqlValue;
 use serde::Serialize;
 
 use crate::cli::is_slug;
+use crate::dolt::records::{IssueStatus, is_issue_type};
+use crate::dolt::{MAX_ROWS_PER_TABLE, Snapshot, is_uuid_v7};
 use crate::error::{ErrorCode, HiveError};
-
-use super::records::{IssueStatus, is_issue_type};
-use super::{MAX_ROWS_PER_TABLE, Snapshot, is_uuid_v7};
 
 // Both the paginated views and the exact pre-work check must filter
 // candidates before evaluating blockers. A to-do epic cannot be claimed.
-pub(super) const READY_CANDIDATE: &str =
+pub(in crate::dolt) const READY_CANDIDATE: &str =
     "CAST(i.status AS BINARY) = 'todo' AND CAST(i.type AS BINARY) IN ('feature', 'task', 'bug')";
 
 // Match a non-whitespace character using Unicode White_Space, as Rust str::trim does.
-pub(super) const NON_WHITESPACE: &str = r"[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]";
+pub(in crate::dolt) const NON_WHITESPACE: &str = r"[^\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -32,7 +31,7 @@ pub(crate) enum Blocker {
 type PrerequisiteRow = (String, String, String, Option<String>, Option<String>, bool);
 
 #[derive(Default)]
-pub(super) struct Readiness {
+pub(in crate::dolt) struct Readiness {
     areas: Option<HashMap<String, Area>>,
     ancestry: HashMap<String, Ancestry>,
     prerequisites_read: usize,
@@ -52,7 +51,7 @@ struct Ancestry {
 
 impl Readiness {
     #[cfg(target_os = "linux")]
-    pub(super) fn exact(
+    pub(in crate::dolt) fn exact(
         snapshot: &mut Snapshot,
         issue: &str,
         area: &str,
@@ -70,7 +69,7 @@ impl Readiness {
         )?;
         match candidates.as_slice() {
             [] => return Ok(false),
-            [(revision, true)] if super::writes::valid_revision(revision) => {}
+            [(revision, true)] if crate::dolt::writes::valid_revision(revision) => {}
             _ => {
                 return Err(HiveError::new(
                     ErrorCode::InvalidRecord,
@@ -103,8 +102,8 @@ impl Readiness {
             )?;
             if references.len() != count
                 || references.iter().any(|(revision, reviewer)| {
-                    !super::writes::valid_revision(revision)
-                        || !super::workflow::valid_ref(reviewer)
+                    !crate::dolt::writes::valid_revision(revision)
+                        || !crate::dolt::workflow::valid_ref(reviewer)
                 })
             {
                 return Err(HiveError::new(
@@ -116,7 +115,7 @@ impl Readiness {
         Ok(true)
     }
 
-    pub(super) fn reasons<'a>(
+    pub(in crate::dolt) fn reasons<'a>(
         &mut self,
         snapshot: &mut Snapshot,
         candidates: impl Iterator<Item = (&'a str, &'a str)> + Clone,

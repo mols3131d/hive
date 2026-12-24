@@ -10,7 +10,7 @@ use crate::{error::HiveError, workspace::config};
 use super::{CommonOptions, DoltSuccess, IssueParentArgs};
 use crate::dolt::{
     DoltTarget, Snapshot, is_uuid, is_uuid_v7,
-    issue_relation::{Endpoint, Grant, Issue, bind_revisions, stale},
+    issue::relation::{Endpoint, Grant, Issue, bind_revisions, stale},
     read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
     records::{self, RecordReader},

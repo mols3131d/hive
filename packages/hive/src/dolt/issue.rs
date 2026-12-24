@@ -1,3 +1,16 @@
+pub(crate) mod create;
+pub(crate) mod dependency;
+pub(super) mod list;
+pub(crate) mod note;
+pub(crate) mod parent;
+pub(super) mod readiness;
+#[cfg(target_os = "linux")]
+pub(super) mod relation;
+pub(crate) mod transition;
+pub(crate) mod update;
+
+pub(crate) use list::{IssueView, list};
+
 use serde::Serialize;
 use serde_json::json;
 

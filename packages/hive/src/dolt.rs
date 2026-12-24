@@ -17,17 +17,7 @@ mod directive_receipt;
 #[cfg(target_os = "linux")]
 pub(crate) mod draft;
 mod graph;
-mod issue;
-pub(crate) mod issue_create;
-pub(crate) mod issue_dependency;
-mod issue_list;
-pub(crate) mod issue_note;
-pub(crate) mod issue_parent;
-mod issue_readiness;
-#[cfg(target_os = "linux")]
-mod issue_relation;
-pub(crate) mod issue_transition;
-pub(crate) mod issue_update;
+pub(crate) mod issue;
 pub(crate) mod label;
 #[cfg(target_os = "linux")]
 pub(crate) mod offline_maintenance;
@@ -63,10 +53,6 @@ use crate::cli::{
 use crate::diagnostics::{self, Stage};
 use crate::error::{ErrorCode, HiveError};
 
-#[cfg(target_os = "linux")]
-pub(crate) use issue::IssueRevision;
-pub(crate) use issue::show as issue_show;
-pub(crate) use issue_list::{IssueView, list as issue_list};
 pub(crate) use project::read as project_read;
 pub(crate) use project::write as project_write;
 #[cfg(target_os = "linux")]

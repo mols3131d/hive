@@ -105,7 +105,7 @@ pub(super) fn list_handoffs(
     cursor: Option<&str>,
     binding: &serde_json::Value,
 ) -> Result<serde_json::Value, HiveError> {
-    use crate::dolt::{issue_transition::Claim, resource};
+    use crate::dolt::{issue::transition::Claim, resource};
     use serde_json::json;
 
     let work = super::collect_work_metadata(snapshot, issue)

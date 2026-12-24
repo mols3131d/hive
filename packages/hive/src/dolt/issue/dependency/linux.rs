@@ -11,7 +11,7 @@ use crate::workspace::config;
 use super::{CommonOptions, DependencyAction, DoltSuccess, IssueDependencyArgs};
 use crate::dolt::{
     DoltTarget, Snapshot, is_uuid, is_uuid_v7,
-    issue_relation::{Endpoint, Grant, Issue, as_of, bind_revisions, stale},
+    issue::relation::{Endpoint, Grant, Issue, as_of, bind_revisions, stale},
     read_error,
     receipt_history::HistoricalReceipt,
     records::{self, IssueStatus, RecordReader},

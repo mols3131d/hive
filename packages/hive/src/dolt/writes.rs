@@ -23,8 +23,7 @@ use super::{
     bot::{register as bot_register, retire as bot_retire},
     context_evidence::read_evidence_bytes,
     context_resolve::observe_time,
-    is_uuid, issue_create, issue_dependency, issue_note, issue_parent, issue_transition,
-    issue_update,
+    is_uuid, issue,
     project::planning::{self, add_issue},
     read_error,
     receipt_history::{
@@ -69,7 +68,7 @@ pub(super) enum Kind {
     #[serde(rename = "bot.retire")]
     BotRetire,
     #[serde(untagged)]
-    Transition(issue_transition::Operation),
+    Transition(issue::transition::Operation),
     #[serde(untagged)]
     Linked(linked::Operation),
 }
@@ -77,9 +76,9 @@ pub(super) enum Kind {
 impl Kind {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Note => issue_note::KIND,
-            Self::Create => issue_create::KIND,
-            Self::Update => issue_update::KIND,
+            Self::Note => issue::note::KIND,
+            Self::Create => issue::create::KIND,
+            Self::Update => issue::update::KIND,
             Self::Linked(op) => op.name(),
             Self::ArtifactCreate => artifact_create::KIND,
             Self::ArtifactUpdate => artifact_update::KIND,
@@ -227,7 +226,7 @@ impl Routine {
             Kind::ArtifactCreate
             | Kind::ArtifactUpdate
             | Kind::Linked(linked::Operation::LinkArea | linked::Operation::UpdateForIssue) => true,
-            Kind::Transition(issue_transition::Operation::Recover) => false,
+            Kind::Transition(issue::transition::Operation::Recover) => false,
             Kind::Create
             | Kind::Update
             | Kind::Note
@@ -842,20 +841,20 @@ impl PlanningInspection<'_> {
 }
 
 enum ScopedReceipt {
-    Note(Box<issue_note::ScopedNote>),
-    Create(issue_create::CreateResult),
-    Update(Box<issue_update::ScopedUpdate>),
+    Note(Box<issue::note::ScopedNote>),
+    Create(issue::create::CreateResult),
+    Update(Box<issue::update::ScopedUpdate>),
     Linked(Box<linked::Receipt>),
     ArtifactCreate(artifact_create::ScopedCreate),
     ArtifactUpdate(artifact_update::ScopedUpdate),
     AreaCreate(area_create::ScopedCreate),
     Project(Box<planning::ScopedProject>),
     ProjectAddIssue(Box<add_issue::ScopedMembership>),
-    Dependency(Box<issue_dependency::ScopedDependency>),
+    Dependency(Box<issue::dependency::ScopedDependency>),
     BotRegister(bot_register::RegisterResult),
     BotRetire(bot_retire::RetireResult),
-    Transition(Box<issue_transition::Record>),
-    Parent(Box<issue_parent::ScopedParent>),
+    Transition(Box<issue::transition::Record>),
+    Parent(Box<issue::parent::ScopedParent>),
 }
 
 impl ScopedReceipt {
@@ -873,7 +872,7 @@ impl ScopedReceipt {
                 if receipt.kind != kind.name() {
                     return Err(conflict(kind));
                 }
-                issue_transition::check_scope(
+                issue::transition::check_scope(
                     snapshot,
                     operation,
                     request,
@@ -884,7 +883,7 @@ impl ScopedReceipt {
                 )
                 .map(|record| Self::Transition(Box::new(record)))
             }
-            Kind::Note => issue_note::check_scope(
+            Kind::Note => issue::note::check_scope(
                 snapshot,
                 request,
                 area.ok_or_else(uncertain)?,
@@ -897,7 +896,7 @@ impl ScopedReceipt {
                 if receipt.kind != kind.name() {
                     return Err(conflict(kind));
                 }
-                issue_update::check_scope(
+                issue::update::check_scope(
                     snapshot,
                     request,
                     area.ok_or_else(uncertain)?,
@@ -911,7 +910,7 @@ impl ScopedReceipt {
                 if receipt.kind != kind.name() {
                     return Err(conflict(kind));
                 }
-                issue_create::check_scope(
+                issue::create::check_scope(
                     snapshot,
                     request,
                     area.ok_or_else(uncertain)?,
@@ -925,7 +924,7 @@ impl ScopedReceipt {
                 if receipt.kind != kind.name() {
                     return Err(conflict(kind));
                 }
-                issue_dependency::check_receipt(
+                issue::dependency::check_receipt(
                     snapshot,
                     kind,
                     request,
@@ -941,7 +940,7 @@ impl ScopedReceipt {
                 if receipt.kind != kind.name() {
                     return Err(conflict(kind));
                 }
-                issue_parent::check_receipt(
+                issue::parent::check_receipt(
                     snapshot,
                     request,
                     area.ok_or_else(uncertain)?,

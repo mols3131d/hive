@@ -6,9 +6,9 @@ use sha2::{Digest, Sha256};
 use crate::cli::{IssueListArgs, ProjectId};
 use crate::error::{ErrorCode, HiveError};
 
-use super::issue_readiness::{READY_CANDIDATE, Readiness};
-use super::records::{IssueStatus, is_canonical_label_name, is_issue_type};
-use super::{DoltFailure, DoltSuccess, ReadSource, Snapshot, is_uuid_v7};
+use super::readiness::{READY_CANDIDATE, Readiness};
+use crate::dolt::records::{IssueStatus, is_canonical_label_name, is_issue_type};
+use crate::dolt::{DoltFailure, DoltSuccess, MAX_ROWS_PER_TABLE, ReadSource, Snapshot, is_uuid_v7};
 
 const MAX_LIMIT: u64 = 100;
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -23,7 +23,7 @@ const SORT: &str = "i.priority IS NULL ASC, i.priority ASC, i.created_at ASC, i.
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
-pub(super) enum Scope<'a> {
+pub(in crate::dolt) enum Scope<'a> {
     All,
     Area(&'a str),
     Project(&'a str),
@@ -74,7 +74,7 @@ pub(crate) fn list(
     )
 }
 
-pub(super) fn list_selected(
+pub(in crate::dolt) fn list_selected(
     args: &IssueListArgs,
     project: Option<&ProjectId>,
     view: IssueView,
@@ -206,7 +206,7 @@ fn list_page(
     } else {
         let mut readiness = Readiness::default();
         let mut position = offset;
-        let scan_limit = super::MAX_ROWS_PER_TABLE as u64;
+        let scan_limit = MAX_ROWS_PER_TABLE as u64;
         'pages: loop {
             let remaining = scan_limit - (position - offset);
             // Read one extra candidate at the scan boundary to distinguish exhaustion.
@@ -373,14 +373,14 @@ fn verify_scope(snapshot: &mut Snapshot, scope: Scope<'_>) -> Result<(), HiveErr
             area_source,
             project_source,
         } => {
-            return super::verify_scope_at(
+            return crate::dolt::verify_scope_at(
                 snapshot,
                 None,
-                Some(super::ScopeRef {
+                Some(crate::dolt::ScopeRef {
                     id: area,
                     source: area_source,
                 }),
-                Some(super::ScopeRef {
+                Some(crate::dolt::ScopeRef {
                     id: project,
                     source: project_source,
                 }),
@@ -413,7 +413,7 @@ fn cursor_offset(cursor: &str, binding: &Value, view: IssueView) -> Result<u64, 
     let max_advance = if view == IssueView::List {
         MAX_LIMIT
     } else {
-        super::MAX_ROWS_PER_TABLE as u64
+        MAX_ROWS_PER_TABLE as u64
     };
     if cursor.len() <= 85
         && let Some((offset, _)) = cursor.split_once('.')

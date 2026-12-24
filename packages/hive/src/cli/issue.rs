@@ -120,7 +120,7 @@ pub(crate) struct IssueNoteArgs {
 
 impl IssueNoteArgs {
     pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
-        if !crate::dolt::issue_note::HOLDER_NOTE_KINDS.contains(&self.kind.as_str()) {
+        if !crate::dolt::issue::note::HOLDER_NOTE_KINDS.contains(&self.kind.as_str()) {
             return Err("Issue note requires --kind progress, evidence, or handoff.");
         }
         if common.project.is_some() {

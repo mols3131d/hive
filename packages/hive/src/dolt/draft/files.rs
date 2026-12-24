@@ -222,7 +222,7 @@ impl Draft {
             || (issue && (!is_issue_type(&h.kind) || h.link.is_some()))
             || (!issue && (!is_artifact_kind(&h.kind) || h.acceptance_criteria.is_some()))
             || h.acceptance_criteria.as_ref().is_some_and(|text| {
-                text.contains('\0') || !crate::dolt::issue_update::valid_text(text)
+                text.contains('\0') || !crate::dolt::issue::update::valid_text(text)
             })
         {
             return Err(invalid(

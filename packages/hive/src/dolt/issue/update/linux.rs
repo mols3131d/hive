@@ -80,7 +80,7 @@ struct UpdateEvidence {
     withdrawn: bool,
 }
 
-type UpdateProof = Proof<UpdateEvidence, crate::dolt::issue_relation::Endpoint>;
+type UpdateProof = Proof<UpdateEvidence, crate::dolt::issue::relation::Endpoint>;
 
 impl UpdateProof {
     fn endpoint(&self) -> (&str, &str, &str) {

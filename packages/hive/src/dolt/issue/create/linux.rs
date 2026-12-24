@@ -235,7 +235,7 @@ impl Input<'_> {
         let body = body.as_deref();
         let acceptance = self.acceptance;
         if !is_issue_type(self.kind)
-            || acceptance.is_some_and(|text| !crate::dolt::issue_update::valid_text(text))
+            || acceptance.is_some_and(|text| !crate::dolt::issue::update::valid_text(text))
         {
             return Err(invalid(
                 "Supply a supported Issue type and nonblank acceptance criteria when present.",
@@ -601,7 +601,7 @@ pub(in crate::dolt) fn verify_effect(
             .is_some_and(|hash| !valid_sha256(hash))
         || acceptance
             .as_deref()
-            .is_some_and(|text| !crate::dolt::issue_update::valid_text(text))
+            .is_some_and(|text| !crate::dolt::issue::update::valid_text(text))
         || fingerprint(
             &snapshot.workspace_id,
             area,

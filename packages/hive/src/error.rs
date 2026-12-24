@@ -106,7 +106,7 @@ pub(crate) struct ErrorInput {
 enum ErrorDetails {
     #[cfg(target_os = "linux")]
     Blockers {
-        blockers: Vec<crate::dolt::issue_transition::Blocker>,
+        blockers: Vec<crate::dolt::issue::transition::Blocker>,
     },
     #[cfg(any(test, unix))]
     ContextReference { kind: &'static str, id: String },
@@ -146,7 +146,7 @@ impl HiveError {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn blocked(blockers: Vec<crate::dolt::issue_transition::Blocker>) -> Self {
+    pub(crate) fn blocked(blockers: Vec<crate::dolt::issue::transition::Blocker>) -> Self {
         let mut error = Self::new(ErrorCode::Blocked, "The Issue is blocked.");
         error.details = Some(ErrorDetails::Blockers { blockers });
         error

@@ -1,8 +1,7 @@
 //! Guarded planning edits to the Issue parent hierarchy.
 
 use crate::cli::{CommonOptions, IssueParentArgs};
-
-use super::{DoltFailure, DoltSuccess};
+use crate::dolt::{DoltFailure, DoltSuccess};
 
 pub(crate) fn write(
     common: &CommonOptions,
@@ -25,4 +24,4 @@ pub(crate) fn write(
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(super) use linux::{ScopedParent, check_receipt, write_resolved};
+pub(in crate::dolt) use linux::{ScopedParent, check_receipt, write_resolved};

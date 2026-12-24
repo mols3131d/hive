@@ -7,7 +7,7 @@ use super::{
     read_error, workflow,
 };
 use crate::dolt::{
-    issue_readiness::NON_WHITESPACE,
+    issue::readiness::NON_WHITESPACE,
     records::{self, RecordReader},
 };
 use crate::error::HiveError;

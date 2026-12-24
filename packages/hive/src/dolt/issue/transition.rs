@@ -1,10 +1,9 @@
 //! Guarded Issue lifecycle transitions.
 
 use crate::cli::IssueTransitionCommand;
+use crate::dolt::{DoltFailure, DoltSuccess};
 
-use super::{DoltFailure, DoltSuccess};
-
-pub(super) fn write_explicit(
+pub(in crate::dolt) fn write_explicit(
     workspace: &std::path::Path,
     area: &str,
     command: &IssueTransitionCommand,
@@ -22,10 +21,10 @@ pub(super) fn write_explicit(
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn write_resolved(
+pub(in crate::dolt) fn write_resolved(
     workspace: &crate::workspace::config::Candidate,
     target: crate::workspace::runtime::RuntimeTarget<'_>,
-    area: super::scope::ScopeRef<'_>,
+    area: crate::dolt::scope::ScopeRef<'_>,
     command: &IssueTransitionCommand,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     linux::dispatch(
@@ -50,6 +49,6 @@ fn unavailable() -> Result<DoltSuccess, Box<DoltFailure>> {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use super::issue_readiness::Blocker;
+pub(crate) use super::readiness::Blocker;
 #[cfg(target_os = "linux")]
-pub(super) use linux::{Claim, Operation, Record, check_scope, verify_effect};
+pub(in crate::dolt) use linux::{Claim, Operation, Record, check_scope, verify_effect};

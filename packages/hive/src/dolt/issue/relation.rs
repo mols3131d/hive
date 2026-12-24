@@ -4,31 +4,30 @@ use mysql::prelude::Queryable;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::error::{ErrorCode, HiveError};
-
-use super::{
+use crate::dolt::{
     Snapshot, is_commit_hash, is_uuid_v7,
-    issue_readiness::NON_WHITESPACE,
+    issue::readiness::NON_WHITESPACE,
     read_error,
     records::{self, IssueStatus},
     workflow,
     writes::{invalid, valid_revision},
 };
+use crate::error::{ErrorCode, HiveError};
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Endpoint {
-    pub(super) area_id: String,
-    pub(super) issue_id: String,
-    pub(super) expected_issue_revision: String,
+pub(in crate::dolt) struct Endpoint {
+    pub(in crate::dolt) area_id: String,
+    pub(in crate::dolt) issue_id: String,
+    pub(in crate::dolt) expected_issue_revision: String,
 }
 
 impl Endpoint {
-    pub(super) fn canonical(&self) -> serde_json::Value {
+    pub(in crate::dolt) fn canonical(&self) -> serde_json::Value {
         serde_json::json!([self.area_id, self.issue_id, self.expected_issue_revision])
     }
 
-    pub(super) fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
+    pub(in crate::dolt) fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
         let owners: Vec<String> = snapshot.exec_rows(
             |commit| {
                 format!(
@@ -45,7 +44,7 @@ impl Endpoint {
         Ok(())
     }
 
-    pub(super) fn valid(&self) -> bool {
+    pub(in crate::dolt) fn valid(&self) -> bool {
         is_uuid_v7(&self.area_id)
             && is_uuid_v7(&self.issue_id)
             && valid_revision(&self.expected_issue_revision)
@@ -54,8 +53,8 @@ impl Endpoint {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Grant {
-    pub(super) endpoint: Endpoint,
+pub(in crate::dolt) struct Grant {
+    pub(in crate::dolt) endpoint: Endpoint,
     decision: String,
     evidence_id: String,
     revision: String,
@@ -67,7 +66,7 @@ pub(super) struct Grant {
 }
 
 impl Grant {
-    pub(super) fn allows(&self, endpoint: &Endpoint, now: OffsetDateTime) -> bool {
+    pub(in crate::dolt) fn allows(&self, endpoint: &Endpoint, now: OffsetDateTime) -> bool {
         self.endpoint == *endpoint
             && endpoint.valid()
             && self.decision == "allow"
@@ -85,14 +84,14 @@ impl Grant {
     }
 }
 
-pub(super) fn stale() -> HiveError {
+pub(in crate::dolt) fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleRevision,
         "An expected Issue revision is stale.",
     )
 }
 
-pub(super) fn as_of(commit: Option<&str>) -> Result<String, HiveError> {
+pub(in crate::dolt) fn as_of(commit: Option<&str>) -> Result<String, HiveError> {
     match commit {
         None => Ok(String::new()),
         Some(commit) if is_commit_hash(commit) => Ok(format!(" AS OF '{commit}'")),
@@ -100,11 +99,11 @@ pub(super) fn as_of(commit: Option<&str>) -> Result<String, HiveError> {
     }
 }
 
-pub(super) struct Issue {
+pub(in crate::dolt) struct Issue {
     area: String,
-    pub(super) revision: String,
-    pub(super) updated_at: String,
-    pub(super) parent: Option<String>,
+    pub(in crate::dolt) revision: String,
+    pub(in crate::dolt) updated_at: String,
+    pub(in crate::dolt) parent: Option<String>,
     protected: String,
     status: String,
     kind: String,
@@ -113,7 +112,7 @@ pub(super) struct Issue {
 }
 
 impl Issue {
-    pub(super) fn read(
+    pub(in crate::dolt) fn read(
         db: &mut impl Queryable,
         endpoint: &Endpoint,
         commit: Option<&str>,
@@ -174,7 +173,7 @@ impl Issue {
         })
     }
 
-    pub(super) fn verify_revision(
+    pub(in crate::dolt) fn verify_revision(
         &self,
         before: &Self,
         expected: &str,
@@ -191,7 +190,7 @@ impl Issue {
         Ok(())
     }
 
-    pub(super) fn validate_state(
+    pub(in crate::dolt) fn validate_state(
         &self,
         db: &mut impl Queryable,
         endpoint: &Endpoint,
@@ -232,7 +231,7 @@ impl Issue {
     }
 }
 
-pub(super) fn bind_revisions<'a>(
+pub(in crate::dolt) fn bind_revisions<'a>(
     revisions: &[String],
     endpoints: impl IntoIterator<Item = &'a mut Endpoint>,
 ) -> Result<(), HiveError> {

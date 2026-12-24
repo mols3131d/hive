@@ -6,14 +6,13 @@ mod fingerprint;
 mod receipt;
 
 #[cfg(target_os = "linux")]
-pub(super) use fingerprint::KIND;
+pub(in crate::dolt) use fingerprint::KIND;
 #[cfg(target_os = "linux")]
-pub(super) use receipt::{ScopedNote, check_scope, verify_effect};
+pub(in crate::dolt) use receipt::{ScopedNote, check_scope, verify_effect};
 
 use crate::cli::{CommonOptions, IssueNoteArgs};
+use crate::dolt::{DoltFailure, DoltSuccess};
 use crate::error::{ErrorCode, HiveError};
-
-use super::{DoltFailure, DoltSuccess};
 
 pub(crate) const HOLDER_NOTE_KINDS: &[&str] = &["progress", "evidence", "handoff"];
 
@@ -39,4 +38,4 @@ pub(crate) fn write(
 mod linux;
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::write_resolved;
+pub(in crate::dolt) use linux::write_resolved;

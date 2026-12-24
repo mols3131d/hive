@@ -15,15 +15,11 @@ use crate::cli::{
     AgentRole, IssueReleaseArgs, IssueReviewArgs, IssueStopArgs, IssueSubmitArgs,
     IssueSubmitEpicArgs, IssueTransitionArgs, IssueTransitionCommand,
 };
-use crate::error::{ErrorCode, HiveError};
-use crate::workspace::config::Candidate;
-use crate::workspace::runtime::RuntimeTarget;
-
-use super::super::{
+use crate::dolt::{
     DoltSuccess, DoltTarget, MAX_ROWS_PER_TABLE, Snapshot,
     context_evidence::read_evidence_bytes,
     is_commit_hash, is_uuid, is_uuid_v7,
-    issue_readiness::{Blocker, NON_WHITESPACE},
+    issue::readiness::{Blocker, NON_WHITESPACE},
     read_error,
     receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     records::{IssueStatus, is_issue_type},
@@ -34,6 +30,9 @@ use super::super::{
         invalid, new_uuid_v7, valid_revision,
     },
 };
+use crate::error::{ErrorCode, HiveError};
+use crate::workspace::config::Candidate;
+use crate::workspace::runtime::RuntimeTarget;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 pub(in crate::dolt) enum Operation {
@@ -1141,7 +1140,7 @@ impl Mutation for Transition<'_> {
         if request.operation.is_reconciliation() {
             reconcile::check_closure(db, request, None)?;
             reconcile::check_graph(
-                &mut super::super::records::RecordReader::Online(snapshot),
+                &mut crate::dolt::records::RecordReader::Online(snapshot),
                 request,
             )?;
         }
@@ -1610,7 +1609,7 @@ impl Record {
             && self
                 .effect
                 .reason_sha256()
-                .is_none_or(super::super::receipt_history::valid_sha256)
+                .is_none_or(crate::dolt::receipt_history::valid_sha256)
             && self.effect.claim().is_none_or(|(id, holder)| {
                 is_uuid_v7(id)
                     && id != self.transition_id

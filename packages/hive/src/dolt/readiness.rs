@@ -10,7 +10,7 @@ use crate::workspace::config::{Candidate, saved_work_scope};
 use crate::workspace::runtime::{RuntimeTarget, with_operation_snapshot};
 
 use super::context_resolve::{observe_time, verify_references};
-use super::issue_readiness::Readiness;
+use super::issue::readiness::Readiness;
 use super::{DoltFailure, Snapshot, is_uuid_v7, records, writes};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

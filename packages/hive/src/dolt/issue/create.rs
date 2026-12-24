@@ -1,9 +1,8 @@
 //! Issue creation and proof of its committed counter allocation.
 
 use crate::cli::{CommonOptions, IssueCreateArgs};
+use crate::dolt::{DoltFailure, DoltSuccess};
 use crate::error::{ErrorCode, HiveError};
-
-use super::{DoltFailure, DoltSuccess};
 
 pub(crate) fn write(
     common: &CommonOptions,
@@ -26,7 +25,7 @@ pub(crate) fn write(
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(super) use linux::{CreateResult, KIND, check_scope, verify_effect};
+pub(in crate::dolt) use linux::{CreateResult, KIND, check_scope, verify_effect};
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::{Input, write_resolved};
+pub(in crate::dolt) use linux::{Input, write_resolved};

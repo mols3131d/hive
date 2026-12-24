@@ -304,9 +304,9 @@ fn inspect(
         });
     };
     let (introduced, result) = if let Some(operation) =
-        super::issue_transition::Operation::parse(&receipt.kind)
+        super::issue::transition::Operation::parse(&receipt.kind)
     {
-        let record = super::issue_transition::check_scope(
+        let record = super::issue::transition::check_scope(
             snapshot,
             operation,
             selected.request,
@@ -319,11 +319,11 @@ fn inspect(
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
         let result =
-            super::issue_transition::verify_effect(snapshot, &introduced, &receipt, &record)
+            super::issue::transition::verify_effect(snapshot, &introduced, &receipt, &record)
                 .map_err(|_| uncertain())?;
         (introduced, result)
-    } else if receipt.kind == super::issue_update::KIND {
-        let scoped = super::issue_update::check_scope(
+    } else if receipt.kind == super::issue::update::KIND {
+        let scoped = super::issue::update::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -334,11 +334,11 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        let result = super::issue_update::verify_effect(snapshot, &introduced, &receipt, &scoped)
+        let result = super::issue::update::verify_effect(snapshot, &introduced, &receipt, &scoped)
             .map_err(|_| uncertain())?;
         (introduced, result)
-    } else if receipt.kind == super::issue_create::KIND {
-        let result = super::issue_create::check_scope(
+    } else if receipt.kind == super::issue::create::KIND {
+        let result = super::issue::create::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -349,11 +349,11 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        super::issue_create::verify_effect(snapshot, &introduced, &receipt, &result)
+        super::issue::create::verify_effect(snapshot, &introduced, &receipt, &result)
             .map_err(|_| uncertain())?;
         (introduced, json!(result))
     } else {
-        let result = super::issue_note::check_scope(
+        let result = super::issue::note::check_scope(
             snapshot,
             selected.request,
             selected.area,
@@ -364,7 +364,7 @@ fn inspect(
         let introduced =
             receipt_history::receipt_introduction(snapshot, selected.request, &receipt)
                 .map_err(|_| uncertain())?;
-        super::issue_note::verify_effect(snapshot, &introduced, &receipt, &result, None)
+        super::issue::note::verify_effect(snapshot, &introduced, &receipt, &result, None)
             .map_err(|_| uncertain())?;
         (introduced, json!(result.result))
     };
@@ -386,7 +386,7 @@ fn inspect(
 
 #[cfg(target_os = "linux")]
 fn current_claim(snapshot: &mut Snapshot, issue: &str, status: &str) -> Result<Value, HiveError> {
-    let claim = super::issue_transition::Claim::read(
+    let claim = super::issue::transition::Claim::read(
         &mut snapshot.connection,
         issue,
         Some(&snapshot.commit),

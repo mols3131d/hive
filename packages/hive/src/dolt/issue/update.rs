@@ -1,8 +1,7 @@
 //! Scoped edits to the ordinary Issue fields.
 
 use crate::cli::{CommonOptions, IssueUpdateArgs};
-
-use super::{DoltFailure, DoltSuccess};
+use crate::dolt::{DoltFailure, DoltSuccess};
 
 #[cfg(target_os = "linux")]
 const MAX_TEXT_BYTES: usize = 65_535;
@@ -33,7 +32,7 @@ pub(crate) fn write(
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(super) use linux::{KIND, ScopedUpdate, check_scope, verify_effect};
+pub(in crate::dolt) use linux::{KIND, ScopedUpdate, check_scope, verify_effect};
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::{Input, write_resolved};
+pub(in crate::dolt) use linux::{Input, write_resolved};

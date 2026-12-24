@@ -341,14 +341,14 @@ fn dispatch(invocation: Invocation) -> ExitCode {
         Command::Directive(DirectiveCommand::Show { selection, id }) => {
             dolt::directive::show(&selection, invocation.common.project.as_ref(), &id)
         }
-        Command::Issue(IssueCommand::Show(args)) => dolt::issue_show(&args),
-        Command::IssueNote(args) => dolt::issue_note::write(&invocation.common, &args),
-        Command::IssueCreate(args) => dolt::issue_create::write(&invocation.common, &args),
-        Command::IssueUpdate(args) => dolt::issue_update::write(&invocation.common, &args),
+        Command::Issue(IssueCommand::Show(args)) => dolt::issue::show(&args),
+        Command::IssueNote(args) => dolt::issue::note::write(&invocation.common, &args),
+        Command::IssueCreate(args) => dolt::issue::create::write(&invocation.common, &args),
+        Command::IssueUpdate(args) => dolt::issue::update::write(&invocation.common, &args),
         Command::IssueDependency(args, action) => {
-            dolt::issue_dependency::write(&invocation.common, &args, action)
+            dolt::issue::dependency::write(&invocation.common, &args, action)
         }
-        Command::IssueParent(args) => dolt::issue_parent::write(&invocation.common, &args),
+        Command::IssueParent(args) => dolt::issue::parent::write(&invocation.common, &args),
         Command::ConversationImport(args) => dolt::conversation_import(&invocation.common, &args),
         Command::Conversation(ConversationCommand::Show(args)) => {
             dolt::conversation_read(&invocation.common, &args, None)
@@ -358,20 +358,20 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             destination: Some(destination),
         }) => dolt::conversation_read(&invocation.common, &selection, Some(&destination)),
         Command::ConversationList(args) => dolt::conversation_list(&invocation.common, &args),
-        Command::Issue(IssueCommand::List(args)) => dolt::issue_list(
+        Command::Issue(IssueCommand::List(args)) => dolt::issue::list(
             &args,
             invocation.common.project.as_ref(),
-            dolt::IssueView::List,
+            dolt::issue::IssueView::List,
         ),
-        Command::Issue(IssueCommand::Ready(args)) => dolt::issue_list(
+        Command::Issue(IssueCommand::Ready(args)) => dolt::issue::list(
             &args,
             invocation.common.project.as_ref(),
-            dolt::IssueView::Ready,
+            dolt::issue::IssueView::Ready,
         ),
-        Command::Issue(IssueCommand::Blocked(args)) => dolt::issue_list(
+        Command::Issue(IssueCommand::Blocked(args)) => dolt::issue::list(
             &args,
             invocation.common.project.as_ref(),
-            dolt::IssueView::Blocked,
+            dolt::issue::IssueView::Blocked,
         ),
         _ => Err(dolt::DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,
