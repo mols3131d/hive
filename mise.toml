@@ -47,7 +47,7 @@ run = "cargo build --locked -p hive"
 
 [tasks."build:web"]
 description = "Type-check and bundle Hive Web for production"
-run = "npm run build -w hive-web"
+run = "node scripts/build-web.ts"
 
 [tasks."build:release"]
 description = "Build the optimized CLI and production Web bundle without publishing"
@@ -158,5 +158,5 @@ description = "Run shared PR checks, standard tests and both builds"
 run = [{ task = "check" }, { task = "test" }, { task = "build" }]
 
 [tasks.clean]
-description = "Remove checkout-local CLI outputs and Web bundles, keeping caches and dependencies"
+description = "Remove local build outputs, keeping selected hive-dev binaries and dependencies"
 run = "node scripts/clean-builds.ts"
