@@ -1,3 +1,7 @@
+//! Start, verify and stop the owned Dolt server for a registered workspace.
+
+mod access;
+mod files;
 mod launch;
 mod migration;
 mod pending;
@@ -5,6 +9,17 @@ mod process;
 mod recovery;
 pub(crate) mod transfer;
 
+pub(crate) use access::{
+    RuntimeTarget, WriterRuntime, with_exclusive_owned_snapshot, with_explicit_reader,
+    with_operation_snapshot, with_owned_snapshot, with_owned_target, with_owned_target_then,
+    with_writer_runtime,
+};
+pub(crate) use files::require_local_filesystem;
+use files::{
+    at, child_dir, clear_intent, create_run, lock_file, read_private, record_launch_intent,
+    regular, remove_run, require_current_directory, require_private_dir, require_private_file,
+    same_file, sync, write_new,
+};
 use launch::{path_flag, spawn_configured, verify_server_launch};
 use process::{
     exited, owns_listener, owns_store, pidfd, proc_dir, send_signal, stop_child, verify_pidfd,
@@ -16,7 +31,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::num::NonZeroU16;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,10 +40,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::cli::{CommonOptions, DoltTargetArgs, Format, WorkspaceCommand};
+use crate::cli::{CommonOptions, Format, WorkspaceCommand};
 use crate::config_file::ScopedDirectory;
 use crate::diagnostics::{self, Stage};
-use crate::dolt::{DOLT_VERSION, DoltTarget, Snapshot, is_database_name, is_uuid, parse_port};
+use crate::dolt::{DOLT_VERSION, DoltTarget, Snapshot, is_uuid, parse_port};
 use crate::error::{ErrorCode, HiveError};
 use crate::local_path::json_path;
 use crate::workspace::config::{Candidate, read_explicit, select_workspace};
@@ -465,338 +480,6 @@ fn require_no_launch_intent(state: &ScopedDirectory) -> Result<(), HiveError> {
 }
 
 /// Optional endpoint assertions for an already selected data workspace.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct RuntimeTarget<'a> {
-    id: Option<&'a str>,
-    database: Option<&'a str>,
-    port: Option<NonZeroU16>,
-}
-
-impl<'a> RuntimeTarget<'a> {
-    pub(crate) fn registered(args: &'a DoltTargetArgs) -> Result<Self, HiveError> {
-        let id = args.workspace_id.as_deref();
-        let database = args.database.as_deref();
-        let port = args.port.as_deref().map(parse_port).transpose()?;
-        if id.is_some_and(|id| !is_uuid(id)) {
-            return Err(HiveError::new(
-                ErrorCode::InvalidArgument,
-                "The expected workspace ID must be a lowercase UUID.",
-            ));
-        }
-        if database.is_some_and(|database| !is_database_name(database)) {
-            return Err(HiveError::new(
-                ErrorCode::InvalidArgument,
-                "Supply a Dolt database name using letters, digits, underscores, or hyphens.",
-            ));
-        }
-        Ok(Self { id, database, port })
-    }
-}
-
-impl<'a> From<DoltTarget<'a>> for RuntimeTarget<'a> {
-    fn from(target: DoltTarget<'a>) -> Self {
-        Self {
-            id: Some(target.workspace_id),
-            database: Some(target.database),
-            port: Some(target.port),
-        }
-    }
-}
-
-/// The launch record only locates a candidate for a fully specified read.
-/// Recheck registration, store, process and endpoint under the lifecycle lock.
-pub(crate) fn with_explicit_reader<T>(
-    target: DoltTarget<'_>,
-    read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    let state = crate::workspace::state::lookup_state(target.workspace_id, None)?;
-    let server: Server = read_json(state.as_ref(), "server.json")?
-        .ok_or_else(|| unverified("No owned server is recorded."))?;
-    let workspace = read_explicit(Path::new(&server.workspace_root))?;
-    with_owned_snapshot(&workspace, target, read)
-}
-
-/// Hold the existing lifecycle lock and process handle around one authenticated read.
-pub(crate) fn with_owned_snapshot<'a, T>(
-    workspace: &Candidate,
-    target: impl Into<RuntimeTarget<'a>>,
-    read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    with_owned_snapshot_inner(
-        workspace,
-        target.into(),
-        libc::LOCK_SH,
-        false,
-        |snapshot, _, _| read(snapshot),
-        Ok,
-    )
-}
-
-pub(crate) fn with_owned_target<T>(
-    workspace: &Candidate,
-    target: RuntimeTarget<'_>,
-    read: impl FnOnce(&mut Snapshot, DoltTarget<'_>) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    with_owned_target_then(workspace, target, read, Ok)
-}
-
-/// Finish a read or publish its prepared result after rechecking the launch.
-pub(crate) fn with_owned_target_then<T, U>(
-    workspace: &Candidate,
-    target: RuntimeTarget<'_>,
-    read: impl FnOnce(&mut Snapshot, DoltTarget<'_>) -> Result<T, HiveError>,
-    finish: impl FnOnce(T) -> Result<U, HiveError>,
-) -> Result<U, HiveError> {
-    with_owned_snapshot_inner(
-        workspace,
-        target,
-        libc::LOCK_SH,
-        false,
-        |snapshot, server, _| {
-            read(
-                snapshot,
-                DoltTarget {
-                    workspace_id: &server.workspace_id,
-                    database: &server.endpoint.database,
-                    port: server.endpoint.port,
-                },
-            )
-        },
-        finish,
-    )
-}
-
-/// Inspection reads committed history even while a pending marker is retained.
-pub(crate) fn with_operation_snapshot<'a, T>(
-    workspace: &Candidate,
-    target: impl Into<RuntimeTarget<'a>>,
-    read: impl FnOnce(&mut Snapshot, bool) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    with_owned_snapshot_inner(
-        workspace,
-        target.into(),
-        libc::LOCK_SH,
-        true,
-        |snapshot, _, pending| read(snapshot, pending),
-        Ok,
-    )
-}
-
-/// Validate at a committed snapshot, then publish while still holding the
-/// lifecycle lock. All runtime and selection checks precede publication.
-pub(crate) fn with_exclusive_owned_snapshot<'a, T, U>(
-    workspace: &Candidate,
-    target: impl Into<RuntimeTarget<'a>>,
-    read: impl FnOnce(&mut Snapshot) -> Result<T, HiveError>,
-    publish: impl FnOnce(T) -> Result<U, HiveError>,
-) -> Result<U, HiveError> {
-    with_owned_snapshot_inner(
-        workspace,
-        target.into(),
-        libc::LOCK_EX,
-        false,
-        |snapshot, _, _| read(snapshot),
-        publish,
-    )
-}
-
-fn with_owned_snapshot_inner<T, U>(
-    workspace: &Candidate,
-    target: RuntimeTarget<'_>,
-    lock_mode: libc::c_int,
-    inspect_pending: bool,
-    read: impl FnOnce(&mut Snapshot, &Server, bool) -> Result<T, HiveError>,
-    finish: impl FnOnce(T) -> Result<U, HiveError>,
-) -> Result<U, HiveError> {
-    with_selected_runtime(
-        workspace,
-        target,
-        lock_mode,
-        inspect_pending,
-        |runtime, snapshot, pending| {
-            let result = read(snapshot, runtime.server, pending);
-            runtime.check()?;
-            if pending != runtime.has_pending()? {
-                return Err(unverified(
-                    "The pending request state changed during inspection.",
-                ));
-            }
-            finish(result?)
-        },
-    )
-}
-
-pub(crate) fn with_writer_runtime<'a, T>(
-    workspace: &Candidate,
-    target: impl Into<RuntimeTarget<'a>>,
-    write: impl FnOnce(&WriterRuntime<'_>, &mut Snapshot) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    with_selected_runtime(
-        workspace,
-        target.into(),
-        libc::LOCK_EX,
-        true,
-        |runtime, snapshot, _| write(runtime, snapshot),
-    )
-}
-
-fn with_selected_runtime<T>(
-    workspace: &Candidate,
-    target: RuntimeTarget<'_>,
-    lock_mode: libc::c_int,
-    inspect_pending: bool,
-    operation: impl FnOnce(&WriterRuntime<'_>, &mut Snapshot, bool) -> Result<T, HiveError>,
-) -> Result<T, HiveError> {
-    diagnostics::stage(Stage::Runtime);
-    let id = workspace.workspace_id();
-    let root = json_path(&workspace.root.path)?;
-    let state = find_state(id, &workspace.root.path)?
-        .ok_or_else(|| unverified("No active-root registration exists for this workspace."))?;
-    require_private_dir(&state)?;
-    require_local_filesystem(&state)?;
-    if !state.contains(c"lock")? {
-        return Err(unverified(
-            "The existing workspace lifecycle lock is unavailable.",
-        ));
-    }
-    let lock = lock_file(regular(&state, "lock")?, lock_mode)?;
-    let check_selection = || -> Result<bool, HiveError> {
-        crate::local_path::check_layout()?;
-        migration::require_idle(&state)?;
-        let selected = read_explicit(&workspace.root.path)?;
-        let lock_now = regular(&state, "lock")?.metadata().map_err(io_error)?;
-        let held = lock.metadata().map_err(io_error)?;
-        if (held.dev(), held.ino()) != (lock_now.dev(), lock_now.ino())
-            || workspace.root.file_identity()? != selected.root.file_identity()?
-            || id != selected.workspace_id()
-            || workspace.policy_revision() != selected.policy_revision()
-            || workspace.storage_schema_version() != selected.storage_schema_version()
-            || find_state(id, &workspace.root.path)?
-                .ok_or_else(|| unverified("The workspace state directory disappeared."))?
-                .file_identity()?
-                != state.file_identity()?
-        {
-            return Err(unverified("The selected workspace or its state changed."));
-        }
-        transfer::require_active(&state, workspace)?;
-        let pending = state.contains(c"pending-request.json")?;
-        if state.contains(c"starting")? || (!inspect_pending && pending) {
-            return Err(unverified(
-                "The workspace has an unresolved runtime or write intent.",
-            ));
-        }
-        Ok(pending)
-    };
-    let pending = check_selection()?;
-    if pending {
-        diagnostics::pending_observed();
-    }
-    let server: Server = read_json(Some(&state), "server.json")?
-        .ok_or_else(|| unverified("No owned server is recorded."))?;
-    check_server(&server, id, root)?;
-    if target.id.is_some_and(|expected| expected != id)
-        || server.endpoint.database != DATABASE
-        || target
-            .database
-            .is_some_and(|expected| expected != server.endpoint.database)
-        || target
-            .port
-            .is_some_and(|expected| expected != server.endpoint.port)
-    {
-        return Err(unverified(
-            "The explicit target differs from the owned Dolt endpoint.",
-        ));
-    }
-    let db = child_dir(&workspace.root, DATABASE)?;
-    let noms = child_dir(&child_dir(&db, ".dolt")?, "noms")?;
-    require_local_filesystem(&noms)?;
-    drop(regular(&noms, "manifest")?);
-    let run = child_dir(&state, &format!("run-{}", server.nonce))?;
-    require_private_dir(&run)?;
-    let handle = pidfd(server.pid)?;
-    verify_with(
-        &server,
-        &state,
-        &run,
-        &noms,
-        &handle,
-        |snapshot, check_process| {
-            let check = || {
-                check_selection()?;
-                if read_json::<Server>(Some(&state), "server.json")?.as_ref() != Some(&server) {
-                    return Err(unverified("The selected Dolt launch changed."));
-                }
-                check_process()
-            };
-            if snapshot.storage_schema_version != workspace.storage_schema_version() {
-                return Err(schema_mismatch());
-            }
-            let runtime = WriterRuntime {
-                state: &state,
-                run: &run,
-                server: &server,
-                storage_schema_version: workspace.storage_schema_version(),
-                check: &check,
-            };
-            runtime.check()?;
-            operation(&runtime, snapshot, pending)
-        },
-    )
-}
-
-pub(crate) struct WriterRuntime<'a> {
-    state: &'a ScopedDirectory,
-    run: &'a ScopedDirectory,
-    server: &'a Server,
-    storage_schema_version: u32,
-    check: &'a dyn Fn() -> Result<(), HiveError>,
-}
-
-impl WriterRuntime<'_> {
-    pub(crate) fn check(&self) -> Result<(), HiveError> {
-        (self.check)()
-    }
-
-    pub(crate) fn launch_nonce(&self) -> &str {
-        &self.server.nonce
-    }
-
-    pub(crate) fn writer_grantee(&self) -> String {
-        format!(
-            "'{}'@'127.0.0.1'",
-            credential_name("writer", &self.server.nonce)
-        )
-    }
-
-    pub(crate) fn has_pending(&self) -> Result<bool, HiveError> {
-        self.state.contains(c"pending-request.json")
-    }
-
-    pub(crate) fn open(&self, writer: bool) -> Result<Snapshot, HiveError> {
-        self.check()?;
-        let role = if writer { "writer" } else { "reader" };
-        let password = read_private(self.run, &format!("{role}-password"))?;
-        if !is_uuid(&password) {
-            return Err(unverified("The private launch credential is invalid."));
-        }
-        let target = DoltTarget {
-            workspace_id: &self.server.workspace_id,
-            database: DATABASE,
-            port: self.server.endpoint.port,
-        };
-        let snapshot = Snapshot::open_runtime(
-            target,
-            &credential_name(role, &self.server.nonce),
-            &password,
-        )?;
-        self.check()?;
-        if snapshot.storage_schema_version != self.storage_schema_version {
-            return Err(schema_mismatch());
-        }
-        Ok(snapshot)
-    }
-}
-
 fn schema_mismatch() -> HiveError {
     HiveError::new(
         ErrorCode::SchemaIncompatible,
@@ -965,164 +648,6 @@ fn run_checked(command: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>, H
         let _ = child.wait();
     }
     result
-}
-
-fn lock_file(file: File, mode: libc::c_int) -> Result<File, HiveError> {
-    require_private_file(&file)?;
-    // SAFETY: the descriptor belongs to file and remains open while locked.
-    if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
-        let error = io::Error::last_os_error();
-        return if error.kind() == io::ErrorKind::WouldBlock {
-            Err(HiveError::new(
-                ErrorCode::LockBusy,
-                "The workspace lifecycle lock is busy.",
-            ))
-        } else {
-            Err(io_error(error))
-        };
-    }
-    Ok(file)
-}
-
-fn at(directory: &ScopedDirectory, name: &str) -> PathBuf {
-    PathBuf::from(format!(
-        "/proc/self/fd/{}",
-        directory.directory_file().as_raw_fd()
-    ))
-    .join(name)
-}
-
-fn child_dir(directory: &ScopedDirectory, name: &str) -> Result<ScopedDirectory, HiveError> {
-    directory
-        .open_child_directory(OsStr::new(name))?
-        .ok_or_else(|| unverified("A required workspace or runtime directory is missing."))
-}
-
-fn create_run(state: &ScopedDirectory, nonce: &str) -> Result<ScopedDirectory, HiveError> {
-    let name = format!("run-{nonce}");
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(at(state, &name))
-        .map_err(io_error)?;
-    child_dir(state, &name)
-}
-
-fn regular(directory: &ScopedDirectory, name: &str) -> Result<File, HiveError> {
-    crate::config_file::open_regular_child(directory.directory_file(), OsStr::new(name))?
-        .ok_or_else(|| unverified("A required workspace or runtime file is missing."))
-}
-
-fn same_file(first: &File, second: &File) -> Result<bool, HiveError> {
-    let first = first.metadata().map_err(io_error)?;
-    let second = second.metadata().map_err(io_error)?;
-    Ok((first.dev(), first.ino()) == (second.dev(), second.ino()))
-}
-
-fn read_private(directory: &ScopedDirectory, name: &str) -> Result<String, HiveError> {
-    let file = regular(directory, name)?;
-    require_private_file(&file)?;
-    let mut value = String::new();
-    file.take(129)
-        .read_to_string(&mut value)
-        .map_err(io_error)?;
-    if value.len() > 128 {
-        return Err(unverified(
-            "A private runtime record exceeds its size limit.",
-        ));
-    }
-    Ok(value)
-}
-
-fn write_new(directory: &ScopedDirectory, name: &str, bytes: &[u8]) -> Result<(), HiveError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(at(directory, name))
-        .map_err(io_error)?;
-    file.write_all(bytes).map_err(io_error)?;
-    file.sync_all().map_err(io_error)
-}
-
-fn sync(directory: &ScopedDirectory) -> Result<(), HiveError> {
-    directory.directory_file().sync_all().map_err(io_error)
-}
-
-fn remove_run(run: &ScopedDirectory) -> Result<(), HiveError> {
-    // Only remove the exact child we opened beneath the private state directory.
-    require_current_directory(run)?;
-    fs::remove_dir_all(&run.path).map_err(io_error)
-}
-
-fn require_current_directory(directory: &ScopedDirectory) -> Result<(), HiveError> {
-    let current = ScopedDirectory::open_absolute(&directory.path)
-        .map_err(|_| unverified("A canonical runtime directory is unavailable."))?;
-    if current.file_identity()? != directory.file_identity()? {
-        return Err(unverified("A canonical runtime directory changed."));
-    }
-    Ok(())
-}
-
-fn record_launch_intent(
-    state: &ScopedDirectory,
-    run: &ScopedDirectory,
-    db: &ScopedDirectory,
-    nonce: &str,
-) -> Result<(), HiveError> {
-    for directory in [state, run, db] {
-        require_current_directory(directory)?;
-    }
-    // A killed CLI must leave durable evidence before it can spawn Dolt.
-    write_new(state, "starting", nonce.as_bytes())?;
-    sync(state)
-}
-
-fn clear_intent(state: &ScopedDirectory, run: &ScopedDirectory) -> Result<(), HiveError> {
-    remove_run(run)?;
-    fs::remove_file(at(state, "starting")).map_err(io_error)?;
-    sync(state)
-}
-
-fn require_private_dir(dir: &ScopedDirectory) -> Result<(), HiveError> {
-    let file = dir.directory_file().metadata().map_err(io_error)?;
-    // SAFETY: geteuid takes no arguments.
-    if file.uid() != unsafe { libc::geteuid() } || file.mode() & 0o777 != 0o700 {
-        return Err(unverified(
-            "Runtime state requires an owned directory with mode 0700.",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn require_local_filesystem(dir: &ScopedDirectory) -> Result<(), HiveError> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: the directory descriptor and output buffer remain valid.
-    if unsafe { libc::fstatfs(dir.directory_file().as_raw_fd(), stat.as_mut_ptr()) } != 0 {
-        return Err(io_error(io::Error::last_os_error()));
-    }
-    // SAFETY: successful fstatfs initialized the buffer.
-    let kind = unsafe { stat.assume_init() }.f_type;
-    if !matches!(kind, libc::EXT4_SUPER_MAGIC | libc::TMPFS_MAGIC) {
-        return Err(unverified(
-            "Workspace lifecycle requires an ext-family filesystem or tmpfs.",
-        ));
-    }
-    Ok(())
-}
-
-fn require_private_file(file: &File) -> Result<(), HiveError> {
-    let meta = file.metadata().map_err(io_error)?;
-    // SAFETY: geteuid takes no arguments.
-    if !meta.is_file()
-        || meta.uid() != unsafe { libc::geteuid() }
-        || meta.mode() & 0o777 != 0o600
-        || meta.nlink() != 1
-    {
-        return Err(unverified(
-            "Runtime state requires a private, unshared file with mode 0600.",
-        ));
-    }
-    Ok(())
 }
 
 fn unverified(message: &'static str) -> HiveError {
