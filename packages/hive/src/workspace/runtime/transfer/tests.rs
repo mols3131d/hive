@@ -9,6 +9,96 @@ const RECEIVED: &str = r#"{"phase":"received","id":2}"#;
 const ACCEPTING: &str = r#"{"phase":"accepting","id":2}"#;
 const ACTIVATED: &str = r#"{"phase":"owned","nonce":2}"#;
 
+fn read(id: &str) -> Result<Option<String>, HiveError> {
+    Ok(super::read(id)?.map(|observation| observation.journal))
+}
+
+fn outgoing() -> OutgoingJournals {
+    OutgoingJournals {
+        frozen: FROZEN.into(),
+        uploading: r#"{"phase":"uploading","id":1}"#.into(),
+        publishing: r#"{"phase":"publishing","id":1}"#.into(),
+        offered: OFFERED.into(),
+        reopened: ACTIVATED.into(),
+        cancelled: ACTIVATED.into(),
+        waiting: WAITING.into(),
+    }
+}
+
+fn incoming_journals() -> IncomingJournals {
+    IncomingJournals {
+        received: RECEIVED.into(),
+        accepting: ACCEPTING.into(),
+        activated: ACTIVATED.into(),
+        waiting: WAITING.into(),
+    }
+}
+
+fn sample_copy() -> Copy {
+    Copy {
+        root: r#"/tmp/한글 "name"\copy"#.to_owned(),
+        inode: u64::MAX,
+        pins: Pins {
+            workspace_id: ID.to_owned(),
+            policy_revision: "a".repeat(40),
+            dolt_commit: "b".repeat(32),
+            asset_git_commit: "c".repeat(40),
+            projects: vec![json!({"id": ID, "slug":"project".repeat(9)})],
+            conversations_sha256: Some("d".repeat(64)),
+        },
+    }
+}
+
+#[test]
+fn capacity_checks_the_complete_v3_record_including_the_next_phase() {
+    let copy = sample_copy();
+    let journal = |phase: &str, extra: usize| {
+        json!({"phase":phase, "root": copy.root, "padding": "x".repeat(extra)}).to_string()
+    };
+    let encoded = |access, journal: &str| Enrolled::new(ID, access, journal).unwrap().bytes();
+    let size = encoded(Access::Incoming(copy.clone()), &journal("received", 0))
+        .unwrap()
+        .len();
+    let extra = MAX_FILE_BYTES - size;
+    for delta in [0, 1] {
+        let incoming = IncomingJournals {
+            received: journal("received", extra - delta),
+            accepting: journal("accepting", extra - delta),
+            ..incoming_journals()
+        };
+        assert_eq!(
+            encoded(Access::Incoming(copy.clone()), &incoming.received)
+                .unwrap()
+                .len(),
+            65536 - delta
+        );
+        let accepting = encoded(Access::Incoming(copy.clone()), &incoming.accepting);
+        if delta == 0 {
+            assert!(matches!(
+                accepting.unwrap_err().code,
+                ErrorCode::ContextLimit
+            ));
+            assert!(matches!(
+                copy.check_incoming(&incoming).unwrap_err().code,
+                ErrorCode::ContextLimit
+            ));
+        } else {
+            assert_eq!(accepting.unwrap().len(), 65536);
+            copy.check_incoming(&incoming).unwrap();
+        }
+    }
+    let outgoing = OutgoingJournals {
+        uploading: journal("uploading", extra),
+        publishing: journal("publishing", extra + 1),
+        ..outgoing()
+    };
+    assert!(encoded(Access::Frozen(copy.clone()), &outgoing.uploading).is_ok());
+    assert!(matches!(
+        copy.check_outgoing(&outgoing).unwrap_err().code,
+        ErrorCode::ContextLimit
+    ));
+}
+
 #[test]
 fn legacy_readers_cannot_open_enrolled_state_and_corrupt_journals_fail_closed() {
     let entry = Enrolled::new(ID, Access::Reserved, WAITING).unwrap();
@@ -94,6 +184,124 @@ fn reserve_and_recover() {
     });
 }
 
+#[test]
+fn status_requires_the_same_registration_and_expected_access() {
+    isolated(
+        "status_requires_the_same_registration_and_expected_access",
+        false,
+        |_| {
+            reserve(ID, WAITING).unwrap();
+            let copy = sample_copy();
+            let replace = |access, journal| {
+                Locked::open(ID)
+                    .unwrap()
+                    .replace(ID, access, journal)
+                    .unwrap();
+            };
+            let observe = || super::read(ID).unwrap().unwrap();
+            for access in [
+                Access::Reserved,
+                Access::Frozen(copy.clone()),
+                Access::Incoming(copy.clone()),
+            ] {
+                replace(access, WAITING);
+                assert_eq!(
+                    observe_status(ID, &observe(), RequiredAccess::Waiting).unwrap(),
+                    None
+                );
+            }
+            replace(Access::Incoming(copy.clone()), RECEIVED);
+            let prior = observe();
+            // No on-disk copy exists. Status reports the stored preview only.
+            assert_eq!(
+                observe_status(ID, &prior, RequiredAccess::Incoming).unwrap(),
+                Some(copy.pins.clone())
+            );
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Frozen)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthorityUnverified
+            ));
+            let mut changed = copy.clone();
+            changed.inode -= 1;
+            replace(Access::Incoming(changed), RECEIVED);
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Incoming)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ConcurrentChange
+            ));
+            replace(Access::Active(copy.clone()), OWNED);
+            let prior = observe();
+            replace(Access::Frozen(copy.clone()), FROZEN);
+            replace(Access::Active(copy), ACTIVATED);
+            assert!(matches!(
+                observe_status(ID, &prior, RequiredAccess::Active)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ConcurrentChange
+            ));
+        },
+    );
+}
+
+#[test]
+fn status_distinguishes_contention_replacement_and_corruption() {
+    isolated(
+        "status_distinguishes_contention_replacement_and_corruption",
+        false,
+        |base| {
+            reserve(ID, WAITING).unwrap();
+            let observe = || super::read(ID).unwrap().unwrap();
+            let status = |prior: &Observation| observe_status(ID, prior, RequiredAccess::Waiting);
+            let prior = observe();
+            let locked = Locked::open(ID).unwrap();
+            let path = locked.state.path.clone();
+            write_new(&locked.state, STAGED, b"interrupted").unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::LockBusy
+            ));
+            drop(locked);
+            assert_eq!(status(&prior).unwrap(), None);
+            assert!(path.join(STAGED).exists());
+            let prior = observe();
+            assert!(!path.join(STAGED).exists());
+
+            // Keep the registration and lock inodes but replace the UUID directory.
+            let old = base.join("prior");
+            fs::rename(&path, &old).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+            for name in ["lock", NAME] {
+                fs::rename(old.join(name), path.join(name)).unwrap();
+            }
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+            let prior = observe();
+            fs::rename(path.join("lock"), old.join("lock")).unwrap();
+            fs::copy(old.join("lock"), path.join("lock")).unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+
+            let prior = observe();
+            let mut entry: Enrolled =
+                serde_json::from_slice(&fs::read(path.join(NAME)).unwrap()).unwrap();
+            entry.checksum.clear();
+            fs::write(path.join(NAME), entry.bytes().unwrap()).unwrap();
+            assert!(matches!(
+                status(&prior).unwrap_err().code,
+                ErrorCode::AuthorityUnverified
+            ));
+        },
+    );
+}
+
 fn blocked(root: &Path) {
     let options = CommonOptions {
         workspace: Some(root.to_owned()),
@@ -146,20 +354,30 @@ fn frozen_restart_and_return() {
         assert!(
             serde_json::from_slice::<Registration>(&fs::read(at(&state, NAME)).unwrap()).is_err()
         );
-        let pins = preview(&root, true).unwrap();
+        let pins = preview(&root, true, OWNED, &outgoing()).unwrap();
         assert_eq!(pins.dolt_commit, init["db_commit"]);
         assert!(pins.conversations_sha256.is_some());
         write_new(&state, "pending-request.json", b"interrupted").unwrap();
-        assert!(freeze(&root, OWNED, FROZEN, &destination, true, &pins).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, &destination, &pins, &outgoing()).is_err());
         fs::remove_file(at(&state, "pending-request.json")).unwrap();
         assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
         let mut stale = pins.clone();
         stale.projects.push(json!({"id":"stale"}));
-        assert!(freeze(&root, OWNED, FROZEN, &destination, true, &stale).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, &destination, &stale, &outgoing()).is_err());
         assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
 
+        let oversized = OutgoingJournals {
+            offered: json!({"large": "x".repeat(MAX_FILE_BYTES)}).to_string(),
+            ..outgoing()
+        };
+        assert!(preview(&root, true, ACTIVATED, &outgoing()).is_err());
+        let error = freeze(&root, OWNED, FROZEN, &destination, &pins, &oversized).unwrap_err();
+        assert!(matches!(error.code, ErrorCode::ContextLimit));
+        assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
+        assert!(!destination.exists());
+
         // A refused backup destination occurs after the durable write fence.
-        assert!(freeze(&root, OWNED, FROZEN, base, true, &pins).is_err());
+        assert!(freeze(&root, OWNED, FROZEN, base, &pins, &outgoing()).is_err());
         assert_eq!(read(id).unwrap().as_deref(), Some(FROZEN));
         blocked(&root);
         assert!(reopen(&root, OFFERED, OWNED).is_err());
@@ -169,17 +387,46 @@ fn frozen_restart_and_return() {
         assert!(reopen(&root, FROZEN, OWNED).is_err());
         fs::remove_file(dirty).unwrap();
         reopen(&root, FROZEN, ACTIVATED).unwrap();
-        assert_eq!(preview(&root, true).unwrap(), pins);
+        assert_eq!(preview(&root, true, ACTIVATED, &outgoing()).unwrap(), pins);
 
         let retry = r#"{"phase":"frozen","id":2}"#;
-        assert!(freeze(&root, ACTIVATED, retry, base, true, &pins).is_err());
-        freeze(&root, retry, retry, &destination, true, &pins).unwrap();
+        assert!(freeze(&root, ACTIVATED, retry, base, &pins, &outgoing()).is_err());
+        // A pre-existing freeze is recoverable without a new capacity probe.
+        freeze(&root, retry, retry, &destination, &pins, &oversized).unwrap();
         advance(id, retry, OFFERED).unwrap();
+        let restore = |path: &Path| {
+            crate::workspace::restore::handoff(
+                &destination,
+                path,
+                true,
+                Receive {
+                    expected: OFFERED.to_owned(),
+                    access: RequiredAccess::Frozen,
+                    journals: incoming_journals(),
+                },
+            )
+        };
+        let published = restore(&target).unwrap();
+        assert_eq!(restored(&published).unwrap(), &pins);
+        assert!(restore(&root).is_err());
+        // A new restore with the same commits, conversations and projects is
+        // still a different directory. Neither recheck may accept it.
+        let original = base.join("original");
+        fs::rename(&target, &original).unwrap();
         crate::workspace::restore::run(&destination, &target, true).unwrap();
-        assert_eq!(restored(&target, true).unwrap(), pins);
-        assert!(incoming(&target, Some(FROZEN), RECEIVED, &pins).is_err());
-        assert!(incoming(&root, Some(OFFERED), RECEIVED, &pins).is_err());
-        incoming(&target, Some(OFFERED), RECEIVED, &pins).unwrap();
+        assert!(restored(&published).is_err());
+        assert!(incoming(&published, RECEIVED).is_err());
+        assert_eq!(read(id).unwrap().as_deref(), Some(OFFERED));
+        let replacement = base.join("replacement");
+        fs::rename(&target, &replacement).unwrap();
+        fs::rename(&original, &target).unwrap();
+        incoming(&published, RECEIVED).unwrap();
+        // A second request that started from OFFERED cannot publish after
+        // this request registered its copy.
+        let late = base.join("late");
+        assert!(restore(&late).is_err());
+        assert!(!late.exists());
+        assert!(replacement.join("db").is_dir());
         blocked(&target);
         assert!(reopen(&root, OFFERED, ACTIVATED).is_err());
         let dirty = target.join("assets/untracked");
@@ -197,7 +444,10 @@ fn frozen_restart_and_return() {
         assert!(activate(&target, ACCEPTING, ACTIVATED).is_err());
         assert!(incoming_pins(id, ACTIVATED).is_err());
         blocked(&root);
-        assert_eq!(preview(&target, true).unwrap(), pins);
+        assert_eq!(
+            preview(&target, true, ACTIVATED, &outgoing()).unwrap(),
+            pins
+        );
     });
 }
 
@@ -369,4 +619,27 @@ fn typed_receipts_before_enrollment() {
             );
         }
     });
+}
+
+pub(crate) fn registration_fixture(
+    pins: &Pins,
+    root: &str,
+    journal: &str,
+    mode: RequiredAccess,
+) -> Vec<u8> {
+    let copy = Copy {
+        root: root.into(),
+        inode: 42,
+        pins: pins.clone(),
+    };
+    let access = match mode {
+        RequiredAccess::Active => Access::Active(copy),
+        RequiredAccess::Waiting => Access::Reserved,
+        RequiredAccess::Incoming => Access::Incoming(copy),
+        RequiredAccess::Frozen => Access::Frozen(copy),
+    };
+    Enrolled::new(&pins.workspace_id, access, journal)
+        .unwrap()
+        .bytes()
+        .unwrap()
 }

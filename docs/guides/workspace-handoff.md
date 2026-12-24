@@ -33,6 +33,8 @@ Exchange only these public files. Set `peer_file` to the received file, run `gpg
 
 Use the same authorized `gh` account on github.com. Choose a dedicated private repository with read and write access, default branch `main`, no other writers and an already seeded control branch. Use `hive-control` or append a hyphen and lowercase letters, digits or hyphens. Reserve that branch for Hive. Choose an existing **published mutable release**, including a published prerelease. A draft, immutable release or release with 1,000 assets cannot receive a new attachment. Hive never creates, rotates or cleans up releases.
 
+Keep the seed commit small. Hive reads existing control files by path at a fixed commit. To confirm that a file is absent from the seed or that `main` has no README, Hive also needs the complete root tree within a 1 MiB response. If it cannot confirm absence, it stops before the new operation. Preserve any existing enrollment and control history.
+
 Set `REPO` to the exact `owner/name`, `BRANCH` to the control branch and `RELEASE` to the numeric release ID. Check both installations against the intended account, repository, release and trusted initial branch tip.
 
 ```bash
@@ -78,6 +80,8 @@ sync_hive preview --stop-evidence "$evidence"
 
 Check the recipient, destination, options and pinned revisions. Review **all Projects and committed history**, including historical receipts and Soul Git ancestors. The preview identifies scope and revisions. It cannot screen historical content for secrets. If anything falls outside approval, stop. Local settings, credentials, drafts and external checkouts stay behind. Allow space for staging and restoration. The uncompressed archive is limited to 128 MiB minus 64 KiB and the ciphertext to 128 MiB.
 
+Each installation has a 64 KiB limit for the entire local registration, including the Project list, paths and transfer journal. Preview and offer check that the sender can record later phases before freezing the source. The receiver checks its own registration separately because its path and directory identity depend on the chosen target.
+
 Hive checks the asset tree before approving an offer and again before checkout. Each file or symbolic link counts its full Git blob size at every path, even for identical content. The handoff allows up to 128 MiB in total, 2,048 file and link paths and 2,048 parent directories. Git attributes that expand content through CRLF conversion, identifier substitution or working-tree encoding can block the move. Ordinary local backup and restore retain their existing limits.
 
 Only after review, set `offer_approval` from `data.approval` and repeat the same options. This disables writes on A, uploads a unique encrypted release attachment and publishes a signed offer after reading back the bytes. The control branch retains transfer IDs, generation, decision metadata and digests. Keep evidence references opaque.
@@ -87,6 +91,8 @@ sync_hive offer --stop-evidence "$evidence" --approve "$offer_approval"
 sync_hive status --remote
 ```
 
+If publication is uncertain, keep the source stopped and follow the [interruption procedure](#recover-after-an-interruption).
+
 ## Receive and activate on B
 
 A can go offline after the verified offer. On B run `sync_hive status --remote`. Check `data.remote.decision` is `offered` and match `data.remote.transfer_id` to A's `data.transfer_id`. Set `id` to that value and `target` to a fresh canonical absolute path on local Linux storage, outside existing workspaces.
@@ -95,6 +101,8 @@ A can go offline after the verified offer. On B run `sync_hive status --remote`.
 mkdir -m 700 "$target"
 sync_hive receive --target "$target" --transfer-id "$id"
 ```
+
+Run the command from outside the target. If the staged registration exceeds the limit, use a shorter fresh path and check that the same offer is still pending. If it still cannot fit, withdraw the offer on the sender using the [interruption procedure](#recover-after-an-interruption).
 
 The restore is inactive. Verify the exact offer, target, UUID, revisions, policy and conversation choice against the reviewed source. Only after approving activation, set `activation_approval` from this receive result's `data.approval`.
 
@@ -122,6 +130,8 @@ From the configured work root, run `hive --json config show --scope work-root --
 ## Recover after an interruption
 
 Check `sync_hive status` locally and `sync_hive status --remote` when online. Compare the transfer ID, generation, local phase and verified remote decision. Never infer permission from an error, timeout, attachment or README.
+
+If local state changes during a remote check, run status again before acting. A publication can be confirmed even if the following history check or local update fails. Inspect the current transfer on both installations before retrying. Keep the original transfer ID.
 
 - **Sender** — To withdraw before acceptance, set `id` from the local status and run `sync_hive cancel --transfer-id "$id"`. A frozen source can abort locally. Later phases require a verified remote abort or cancellation. After uncertainty, check status and retry cancellation for the same transfer. Resume only when the unchanged source reports `owned`. If the peer accepted, keep the old root blocked and wait for a return offer.
 - **Receiver** — After a lost receive or activation response, check `sync_hive status`. If the phase is `received` or `accepting`, do not receive the same offer again. Compare the offer, target root and conversation choice with the transfer you approved. Match `data.snapshot` against the sender’s preview, including `workspace_id`, `policy_revision`, `dolt_commit` and `asset_git_commit`. These are the pins recorded at receive time. Run `sync_hive status --remote` and verify the same offer is still pending. In `accepting`, you can also resume if that exact offer was accepted. After review, use the `data.approval` from that remote check with the same target for `sync_hive activate`. Activation rechecks the local files and the signed decision before granting writes. If an interrupted receive left an unregistered copy, preserve it and receive the still-current offer at a fresh target.

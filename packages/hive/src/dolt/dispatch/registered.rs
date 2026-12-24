@@ -18,10 +18,11 @@ fn needs_inspection(code: ErrorCode) -> bool {
     )
 }
 
-/// Read from the workspace owned by the sync journal. No CLI command or
-/// saved work-root selection is involved.
+/// Require the journal's workspace ID under the runtime lock even if the
+/// enrolled path now selects a different registered workspace.
 pub(crate) fn issue_revision(
     root: &std::path::Path,
+    workspace_id: &str,
     selector: &str,
 ) -> Result<issue::IssueRevision, HiveError> {
     diagnostics::stage(Stage::Validation);
@@ -29,7 +30,10 @@ pub(crate) fn issue_revision(
     diagnostics::stage(Stage::Target);
     let selected = crate::workspace::config::resolve_explicit_records(root, None, None)?;
     diagnostics::stage(Stage::Operation);
-    let source = ReadSource::Owned(&selected.workspace, RuntimeTarget::default());
+    let source = ReadSource::Owned(
+        &selected.workspace,
+        RuntimeTarget::for_workspace(workspace_id),
+    );
     issue::read_revision(&selector, source).map_err(|failure| {
         let mut error = failure.error;
         if needs_inspection(error.code) {

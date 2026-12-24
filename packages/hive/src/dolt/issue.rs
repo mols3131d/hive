@@ -148,8 +148,7 @@ impl SelectedIssue {
     /// Validate the selected Issue and return whether it has a current Claim.
     pub(super) fn validate_context(&self, snapshot: &mut Snapshot) -> Result<bool, HiveError> {
         let mut diagnostics = Diagnostics::default();
-        validate_issue(&self.meta, &mut diagnostics);
-        let claimed = load_claim_id(snapshot, &self.meta, &mut diagnostics)?.is_some();
+        let claimed = validate_issue_and_claim(snapshot, &self.meta, &mut diagnostics)?.is_some();
         let revision = &self.meta.7;
         if !diagnostics.items.is_empty() || revision.trim().is_empty() {
             return Err(HiveError::new(
@@ -231,15 +230,32 @@ pub(super) fn read_revision(
     source: ReadSource<'_>,
 ) -> Result<IssueRevision, Box<DoltFailure>> {
     source.read(|snapshot, _| {
-        let issue = show_in_snapshot(snapshot, selector)
-            .map_err(DoltFailure::without_context)?
-            .issue;
-        Ok(IssueRevision {
-            id: issue.id,
-            revision: issue.revision,
-            status: issue.status,
-            commit: snapshot.commit.clone(),
-        })
+        revision_in_snapshot(snapshot, selector).map_err(DoltFailure::without_context)
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn revision_in_snapshot(
+    snapshot: &mut Snapshot,
+    selector: &IssueSelector,
+) -> Result<IssueRevision, HiveError> {
+    // A summary neither discloses Issue text nor lists related records.
+    let meta = load_issue_meta(snapshot, selector)?;
+    let mut diagnostics = Diagnostics::default();
+    validate_issue_and_claim(snapshot, &meta, &mut diagnostics)?;
+    check_diagnostics(diagnostics)?;
+    let (id, _, _, _, _, status, _, revision, ..) = meta;
+    if revision.trim().is_empty() {
+        return Err(HiveError::new(
+            ErrorCode::StaleRevision,
+            "The selected committed Issue revision could not be verified.",
+        ));
+    }
+    Ok(IssueRevision {
+        id,
+        revision,
+        status,
+        commit: snapshot.commit.clone(),
     })
 }
 
@@ -250,9 +266,7 @@ fn show_in_snapshot(
     let meta = load_issue_meta(snapshot, selector)?;
     let issue = load_issue_detail(snapshot, meta.clone(), MAX_INLINE_BYTES)?;
     let mut diagnostics = Diagnostics::default();
-    validate_issue(&meta, &mut diagnostics);
-
-    let claim_id = load_claim_id(snapshot, &meta, &mut diagnostics)?;
+    let claim_id = validate_issue_and_claim(snapshot, &meta, &mut diagnostics)?;
     let children = load_child_ids(snapshot, &issue.id, &mut diagnostics)?;
     let prerequisites = load_relation_ids(
         snapshot,
@@ -318,12 +332,7 @@ fn show_in_snapshot(
         &mut diagnostics,
     )?;
 
-    if !diagnostics.items.is_empty() {
-        return Err(HiveError::record_violations(
-            diagnostics.items,
-            diagnostics.truncated,
-        ));
-    }
+    check_diagnostics(diagnostics)?;
 
     let detail = IssueShowData {
         issue,
@@ -507,6 +516,25 @@ fn not_found() -> HiveError {
     )
 }
 
+fn check_diagnostics(diagnostics: Diagnostics) -> Result<(), HiveError> {
+    if diagnostics.items.is_empty() {
+        return Ok(());
+    }
+    Err(HiveError::record_violations(
+        diagnostics.items,
+        diagnostics.truncated,
+    ))
+}
+
+fn validate_issue_and_claim(
+    snapshot: &mut Snapshot,
+    meta: &IssueMetaRow,
+    diagnostics: &mut Diagnostics,
+) -> Result<Option<String>, HiveError> {
+    validate_issue(meta, diagnostics);
+    load_claim_id(snapshot, meta, diagnostics)
+}
+
 fn validate_issue(meta: &IssueMetaRow, diagnostics: &mut Diagnostics) {
     let (id, number, area_id, parent_id, kind, status, priority, .., closure_fields) = meta;
     let id = id.as_str();
@@ -678,7 +706,28 @@ fn collect_bounded_ids(
 
 #[cfg(test)]
 mod tests {
-    use super::{IssueDetail, IssueSelector, parse_selector};
+    use super::{Diagnostics, IssueDetail, IssueSelector, parse_selector, validate_issue};
+
+    #[test]
+    fn issue_metadata_rejects_noncanonical_status_even_without_detail() {
+        let meta = (
+            "01900000-0000-7000-8000-00000000001a".into(),
+            1,
+            "01900000-0000-7000-8000-000000000003".into(),
+            None,
+            "task".into(),
+            "TODO".into(),
+            None,
+            "r1".into(),
+            "2026-01-01T00:00:00Z".into(),
+            "2026-01-01T00:00:00Z".into(),
+            65_542,
+            0,
+        );
+        let mut diagnostics = Diagnostics::default();
+        validate_issue(&meta, &mut diagnostics);
+        assert_eq!(diagnostics.items[0].code, "INVALID_ISSUE_STATUS");
+    }
 
     #[test]
     fn measures_whole_utf8_issue_fields() {

@@ -29,7 +29,9 @@ use directory::{open_directory, sync_directory, verify_entry};
 use publication::publish;
 pub(crate) use registration::{register_import, reserve_state};
 use target::{absolute_target, check_target_path, inspect};
-pub(crate) use target::{inspect_empty_target, inspect_target_parent, verify_target_directory};
+pub(crate) use target::{
+    check_target_access, inspect_empty_target, inspect_target_parent, verify_target_directory,
+};
 pub(crate) use tools::{Installed, probe_versions, restrict_db_modes};
 
 const POLICY_REVISION: &str = "c66b3c50150e18426485d134de92c6b311dac125";

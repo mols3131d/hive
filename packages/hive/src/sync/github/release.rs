@@ -56,7 +56,7 @@ impl Github {
         Ok(assets)
     }
 
-    fn check_capacity(&self, name: Option<&str>) -> Result<()> {
+    pub(super) fn check_capacity(&self, name: Option<&str>) -> Result<()> {
         let assets = self.assets()?;
         if assets.len() >= ASSET_LIMIT {
             return Err(HiveError::new(
@@ -71,11 +71,6 @@ impl Github {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) fn preflight(&self) -> Result<String> {
-        self.check_capacity(None)?;
-        self.tip(&self.control_branch)
     }
 
     pub(crate) fn upload(&self, id: &str, bytes: &[u8]) -> Result<u64> {

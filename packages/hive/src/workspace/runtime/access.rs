@@ -30,6 +30,13 @@ pub(crate) struct RuntimeTarget<'a> {
 }
 
 impl<'a> RuntimeTarget<'a> {
+    pub(crate) fn for_workspace(id: &'a str) -> Self {
+        Self {
+            id: Some(id),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn registered(args: &'a DoltTargetArgs) -> Result<Self, HiveError> {
         let id = args.workspace_id.as_deref();
         let database = args.database.as_deref();

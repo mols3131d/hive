@@ -1,42 +1,24 @@
 //! Optional transport. Callers authenticate each decision and own every
 //! local transition. No workspace or lifecycle lock across these requests.
 mod checkpoint;
+mod file;
 mod gh;
 mod release;
 #[cfg(test)]
 mod tests;
 
-use serde::{Deserialize, Serialize};
+use file::File;
 use serde_json::{Value, json};
 
+use super::{Commit, Github};
 use crate::error::{ErrorCode, HiveError};
 
 type Result<T> = std::result::Result<T, HiveError>;
 
-const CONTROL: &str = "hive-control.json";
-const README: &str = "README.md";
 const MAIN: &str = "main";
 const MAX_CONTROL: usize = 64 * 1024;
 const MAX_README: usize = 128 * 1024;
 const MAX_CHAIN: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Github {
-    pub(crate) repo: String,
-    pub(crate) repo_id: u64,
-    pub(crate) node_id: String,
-    pub(crate) account: String,
-    pub(crate) release_id: u64,
-    pub(crate) control_branch: String,
-}
-
-#[derive(Debug)]
-pub(crate) struct Commit {
-    pub(crate) oid: String,
-    pub(crate) parent: String,
-    pub(crate) body: Vec<u8>,
-}
 
 fn unverified() -> HiveError {
     HiveError::new(
@@ -135,54 +117,23 @@ impl Github {
         Ok(sha(&value["object"])?.to_owned())
     }
 
-    fn commit(&self, id: &str) -> Result<Value> {
-        let commit = self.git(&format!("commits/{}", oid(id)?))?;
-        if sha(&commit)? != id {
+    // Enrollment and new offers only. Never gate recovery on spare release
+    // slots or on proving the absence of a file at an old seed.
+    pub(crate) fn preflight(&self, expected: &str, seed: &str) -> Result<()> {
+        self.check_capacity(None)?;
+        let tip = self.tip(&self.control_branch)?;
+        if tip != expected {
             return Err(unverified());
         }
-        Ok(commit)
-    }
-
-    fn file(&self, commit: &Value, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-        let tree_id = sha(&commit["tree"])?;
-        let tree = self.git(&format!("trees/{tree_id}"))?;
-        if sha(&tree)? != tree_id || tree["truncated"] != false {
-            return Err(unverified());
+        if tip == seed {
+            self.initial_file(&tip, File::Control)?;
+        } else {
+            self.decision(tip, File::Control)?;
         }
-        let entries = tree["tree"].as_array().ok_or_else(unverified)?;
-        let Some(entry) = entries.iter().find(|e| e["path"] == path) else {
-            return Ok(None);
-        };
-        let size = entry["size"].as_u64().ok_or_else(unverified)?;
-        if entry["type"] != "blob" || entry["mode"] != "100644" || size > limit as u64 {
-            return Err(unverified());
+        if self.tip(&self.control_branch)? != expected {
+            return Err(conflict());
         }
-        let endpoint = format!("repos/{}/git/blobs/{}", self.repo, sha(entry)?);
-        let body = gh::raw(
-            &endpoint,
-            "Accept: application/vnd.github.raw+json",
-            size as usize,
-        )?;
-        if body.len() != size as usize {
-            return Err(unverified());
-        }
-        Ok(Some(body))
-    }
-
-    fn decision(&self, id: String, path: &str, limit: usize) -> Result<Commit> {
-        let commit = self.commit(&id)?;
-        let [parent] = commit["parents"]
-            .as_array()
-            .ok_or_else(unverified)?
-            .as_slice()
-        else {
-            return Err(unverified());
-        };
-        Ok(Commit {
-            oid: id,
-            parent: sha(parent)?.to_owned(),
-            body: self.file(&commit, path, limit)?.ok_or_else(unverified)?,
-        })
+        Ok(())
     }
 
     /// Return a contiguous oldest-first suffix, excluding the trusted anchor.
@@ -196,7 +147,7 @@ impl Github {
             if chain.len() == MAX_CHAIN {
                 return Err(unverified());
             }
-            let decision = self.decision(next, CONTROL, MAX_CONTROL)?;
+            let decision = self.decision(next, File::Control)?;
             next = decision.parent.clone();
             chain.push(decision);
         }
@@ -211,37 +162,40 @@ impl Github {
         if body.is_empty() || body.len() > MAX_CONTROL {
             return Err(unverified());
         }
-        self.cas(&self.control_branch, parent, CONTROL, body)
+        self.cas(&self.control_branch, parent, File::Control, body)
     }
 
     pub(crate) fn preview_readme(&self, markdown: &str) -> Result<(String, String)> {
         self.verify()?;
         let parent = self.tip(MAIN)?;
         let previous = self
-            .file(&self.commit(&parent)?, README, MAX_README)?
+            .initial_file(&parent, File::Readme)?
             .unwrap_or_default();
         let old = std::str::from_utf8(&previous).map_err(|_| unverified())?;
         if old.contains('\0') || markdown.is_empty() || markdown.len() + old.len() + 2 > MAX_README
         {
             return Err(unverified());
         }
+        if self.tip(MAIN)? != parent {
+            return Err(conflict());
+        }
         Ok((parent, format!("{markdown}\n\n{old}")))
     }
 
-    pub(crate) fn publish_readme(&self, parent: &str, markdown: &str) -> Result<String> {
-        let (current, readme) = self.preview_readme(markdown)?;
-        if current != parent {
-            return Err(conflict());
+    pub(crate) fn publish_readme(&self, parent: &str, readme: &str) -> Result<String> {
+        if readme.is_empty() || readme.contains('\0') || readme.len() > MAX_README {
+            return Err(unverified());
         }
-        self.cas(MAIN, parent, README, readme.as_bytes())
+        self.cas(MAIN, parent, File::Readme, readme.as_bytes())
     }
 
-    fn cas(&self, branch: &str, parent: &str, path: &str, body: &[u8]) -> Result<String> {
+    fn cas(&self, branch: &str, parent: &str, file: File, body: &[u8]) -> Result<String> {
         oid(parent)?;
         self.verify()?;
         if self.tip(branch)? != parent {
             return Err(conflict());
         }
+        let path = file.path();
         let request = json!({
             "query": "mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}",
             "variables":{"input":{
@@ -258,24 +212,35 @@ impl Github {
             "Content-Type: application/json",
             request.to_string().as_bytes(),
         );
-        self.verify().map_err(|_| uncertain())?;
-        let tip = self.tip(branch).map_err(|_| uncertain())?;
-        if tip == parent {
-            return Err(uncertain());
-        }
-        let limit = if path == CONTROL {
-            MAX_CONTROL
-        } else {
-            MAX_README
-        };
-        let observed = self.decision(tip, path, limit).map_err(|_| uncertain())?;
-        if observed.parent != parent || observed.body != body {
+        let observed = self.published_child(branch, parent, file).map_err(|_| {
+            let mut error = uncertain();
+            error.add_hint(match file {
+                File::Control => "Check sync status --remote and the control history.",
+                File::Readme => {
+                    "Check the README and its history before reviewing a fresh preview."
+                }
+            });
+            error
+        })?;
+        if observed.body != body {
             return Err(conflict());
         }
-        if self.tip(branch).map_err(|_| uncertain())? != observed.oid {
-            return Err(uncertain());
-        }
         Ok(observed.oid)
+    }
+
+    // A later descendant may already contain our write. Only a stable
+    // direct child can prove either success or a competing publication.
+    fn published_child(&self, branch: &str, parent: &str, file: File) -> Result<Commit> {
+        self.verify()?;
+        let tip = self.tip(branch)?;
+        if tip == parent {
+            return Err(unverified());
+        }
+        let observed = self.decision(tip, file)?;
+        if observed.parent != parent || self.tip(branch)? != observed.oid {
+            return Err(unverified());
+        }
+        Ok(observed)
     }
 }
 

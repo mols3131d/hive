@@ -4,8 +4,21 @@ use super::*;
 use first_ready::Request;
 use project_slug::{init, with_running};
 
+#[path = "sync/local.rs"]
+mod local;
+#[path = "sync/view.rs"]
+mod view;
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap()
+}
+
+fn events(host: &Path, event: &str) -> usize {
+    fs::read_to_string(host.join("events"))
+        .unwrap()
+        .lines()
+        .filter(|line| *line == event)
+        .count()
 }
 
 struct Installation {
@@ -223,6 +236,23 @@ fn edit(device: &Device, root: &Path, area: &str, issue: &Value, title: &str) ->
     .confirm(device)
 }
 
+fn view_args(issue: &str) -> [&str; 12] {
+    [
+        "--issue",
+        issue,
+        "--timestamp",
+        "2026-12-01T00:00:00Z",
+        "--progress",
+        "Checked",
+        "--result",
+        "Ready",
+        "--handoff",
+        "Continue",
+        "--verification",
+        "Passed",
+    ]
+}
+
 #[test]
 #[ignore = "requires pinned Dolt, Git, GnuPG, Python 3, loopback and Linux pidfds"]
 fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
@@ -253,6 +283,7 @@ fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
     a.enroll(&b, &id, Some(&source));
     b.enroll(&a, &id, None);
     fs::write(host.0.join("lost"), "").unwrap();
+    fs::write(host.0.join("large-after"), "").unwrap();
     a.sync(&id, "catch-up", &[], 7);
     let (first, expected) = a.offer(&id);
     b.sync(&id, "catch-up", &[], 7);
@@ -291,13 +322,20 @@ fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
 test ! -e "$FAKE_GH_DIR/offline" || exit 1
 "$0-fixture" "$@"
 code=$?
-if test "$2" = graphql; then : > "$FAKE_GH_DIR/offline"; fi
+if test "$2" = graphql; then
+    while read -r event; do last="$event"; done < "$FAKE_GH_DIR/events"
+    if test "$last" = accept; then : > "$FAKE_GH_DIR/offline"; fi
+fi
 exit "$code"
 "#,
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let mutations = events(&host.0, "mutation");
     b.sync(&id, "activate", &approve, 8);
+    assert!(host.0.join("offline").is_file());
+    assert_eq!(events(&host.0, "accept"), 1);
+    assert_eq!(events(&host.0, "mutation"), mutations + 1);
     let local = b.sync(&id, "status", &[], 0);
     assert_eq!(local["phase"], "accepting");
     assert_eq!(local["active"], false);
@@ -317,6 +355,7 @@ exit "$code"
     assert!(text(&sender["next"]).contains("wait"));
     b.sync(&id, "catch-up", &[], 7);
     b.sync(&id, "activate", &approve, 0);
+    assert_eq!(events(&host.0, "mutation"), mutations + 1);
     a.sync(&id, "cancel", &["--transfer-id", &first], 7);
     let waiting = a.sync(&id, "catch-up", &[], 0);
     assert_eq!(waiting["active"], false);
@@ -324,20 +363,7 @@ exit "$code"
     assert_eq!(waiting["generation"], 1);
     a.blocked(&source);
     let updated = with_running(&b.device, &laptop, |_| {
-        let args = [
-            "--issue",
-            "#1",
-            "--timestamp",
-            "2026-12-01T00:00:00Z",
-            "--progress",
-            "Checked",
-            "--result",
-            "Ready",
-            "--handoff",
-            "Continue",
-            "--verification",
-            "Passed",
-        ];
+        let args = view_args("#1");
         let before_edit = b.sync(&id, "view", &args, 0);
         let updated = edit(&b.device, &laptop, &area, &issue["result"], "Second title");
         // A private title edit changes the source revision even though the
@@ -354,6 +380,8 @@ exit "$code"
         assert_ne!(preview["readme"], before_edit["readme"]);
         assert_ne!(preview["approval"], before_edit["approval"]);
         assert!(!text(&preview["readme"]).contains("Second title"));
+        // A second read of this same parent would yield different bytes.
+        fs::write(host.0.join("alter-preview"), "").unwrap();
         let published = b.sync(
             &id,
             "view",
@@ -361,6 +389,11 @@ exit "$code"
             0,
         );
         assert_eq!(published["published"], true);
+        let state: Value =
+            serde_json::from_slice(&fs::read(host.0.join("state")).unwrap()).unwrap();
+        let commit = text(&published["commit"]);
+        assert_eq!(state["commits"][commit][2], preview["readme"]);
+        assert_eq!(events(&host.0, "readme"), 1);
         updated
     });
     let (second, expected) = b.offer(&id);
@@ -480,7 +513,10 @@ fn uncertain_offer_requires_remote_abort_before_reopening() {
     a.sync(&id, "cancel", &id_args, 8);
     a.blocked(&source);
     fs::remove_file(host.0.join("stale")).unwrap();
+    fs::write(host.0.join("large-tree"), "").unwrap();
+    fs::write(host.0.join("full"), "").unwrap();
     let resumed = a.sync(&id, "cancel", &id_args, 0);
+    fs::remove_file(host.0.join("full")).unwrap();
     assert_eq!(resumed["generation"], 1);
     assert_eq!(resumed["active"], true);
     let remote = b.sync(&id, "status", &["--remote"], 0);
@@ -492,4 +528,267 @@ fn uncertain_offer_requires_remote_abort_before_reopening() {
     b.sync(&id, "catch-up", &[], 7);
     a.sync(&id, "offer", &args, 5);
     assert!(host.0.join("asset-1").exists());
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn large_tree_blocks_unproven_absence_before_freeze_but_not_offer_recovery() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    // The first preflight can prove absence. The one just before freezing cannot.
+    fs::write(host.0.join("grow-after-read"), "").unwrap();
+    a.sync(&id, "offer", &args, 7);
+    a.sync(&id, "preview", &scope, 7);
+    assert_eq!(a.sync(&id, "status", &[], 0)["active"], true);
+    assert!(!host.0.join("state").exists());
+    assert_eq!(events(&host.0, "mutation"), 0);
+    fs::remove_file(host.0.join("grow-after-read")).unwrap();
+    fs::remove_file(host.0.join("large-tree")).unwrap();
+
+    fs::write(host.0.join("large-after"), "").unwrap();
+    fs::write(host.0.join("hide-published"), "").unwrap();
+    a.sync(&id, "offer", &args, 8);
+    let local = a.sync(&id, "status", &[], 0);
+    assert_eq!(local["phase"], "publishing");
+    assert_eq!(local["active"], false);
+    assert_eq!(events(&host.0, "offer"), 1);
+    fs::remove_file(host.0.join("hide-published")).unwrap();
+    fs::write(host.0.join("full"), "").unwrap();
+    fs::write(host.0.join("large-tree"), "").unwrap();
+    let trees = events(&host.0, "tree");
+    let tx = text(&local["transfer_id"]);
+    for installation in [&a, &b] {
+        let current = installation.sync(&id, "status", &["--remote"], 0);
+        assert_eq!(current["remote"]["transfer_id"], tx);
+        assert_eq!(current["remote"]["decision"], "offered");
+        assert_eq!(current["active"], false);
+    }
+    let target = b.device.fixture.dir("incoming");
+    b.receive(&id, tx, &target, false);
+    let resumed = a.sync(&id, "cancel", &["--transfer-id", tx], 0);
+    assert_eq!(resumed["active"], true);
+    assert_eq!(events(&host.0, "cancel"), 1);
+    assert_eq!(events(&host.0, "mutation"), 2);
+    let waiting = b.sync(&id, "catch-up", &[], 0);
+    assert_eq!(waiting["phase"], "waiting");
+    assert_eq!(waiting["active"], false);
+    assert_eq!(events(&host.0, "tree"), trees);
+    b.blocked(&target);
+}
+
+// Pause one history read while the other installation can still proceed.
+struct Confirmation {
+    child: std::process::Child,
+    gate: PathBuf,
+    resume: fs::File,
+}
+
+impl Installation {
+    fn hold_registration(&self, id: &str) -> fs::File {
+        let state = self.device.fixture.0.join("state/hive/workspaces").join(id);
+        let lock = fs::File::open(state.join("lock")).unwrap();
+        lock.try_lock().unwrap();
+        lock
+    }
+
+    fn pause_confirmation(&self, id: &str, op: &str, args: &[&str]) -> Confirmation {
+        let gate = self.device.fixture.dir(&format!("pause-{op}"));
+        self.pause_history(id, op, args, gate)
+    }
+
+    fn pause_accepted_retry(&self, id: &str, args: &[&str]) -> Confirmation {
+        let gate = self.device.fixture.dir("accepted-retry");
+        // CAS already ran on the previous invocation. Pause the first read
+        // after loading the accepting journal, before replaying the history.
+        fs::write(gate.join("read-back"), "").unwrap();
+        self.pause_history(id, "activate", args, gate)
+    }
+
+    fn pause_history(&self, id: &str, op: &str, args: &[&str], gate: PathBuf) -> Confirmation {
+        let resume = fs::File::create(gate.join("resume")).unwrap();
+        resume.lock().unwrap();
+        let mut child = self
+            .command(&self.device.binary)
+            .env("FAKE_GH_GATE", &gate)
+            .env("HIVE_DIAGNOSTICS", "1")
+            .args(["--json", "sync", op, "--workspace-id", id])
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !gate.join("paused").exists() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{op} ended before confirmation"
+            );
+            assert!(Instant::now() < deadline, "{op} never reached confirmation");
+            thread::sleep(Duration::from_millis(20));
+        }
+        Confirmation {
+            child,
+            gate,
+            resume,
+        }
+    }
+}
+
+impl Confirmation {
+    fn finish(self, exit: i32, code: &str) -> String {
+        drop(self.resume);
+        let mut result = self.child.wait_with_output().unwrap();
+        let trace: Value = serde_json::from_slice(&result.stderr).unwrap();
+        result.stderr.clear();
+        let body = response(result, exit);
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(trace["stage"], "confirmation");
+        assert_eq!(
+            trace["outcome"],
+            if exit == 8 { "uncertain" } else { "failure" }
+        );
+        let message = text(&body["error"]["message"]);
+        assert!(message.contains("confirmed"), "{message}");
+        assert!(message.contains("sync status --remote"));
+        for secret in ["synthetic secret", path(&self.gate)] {
+            assert!(!message.contains(secret));
+            assert!(!trace.to_string().contains(secret));
+        }
+        message.to_owned()
+    }
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn confirmed_offer_and_cancel_preserve_intent_on_outage_and_local_lock_failure() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    fs::write(publication.gate.join("offline"), "").unwrap();
+    publication.finish(8, "UNKNOWN_WRITE_OUTCOME");
+    let status = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(status["phase"], "publishing");
+    assert_eq!(status["remote"]["decision"], "offered");
+    let cancel = ["--transfer-id", text(&status["transfer_id"])];
+    let withdrawal = a.pause_confirmation(&id, "cancel", &cancel);
+    let lock = a.hold_registration(&id);
+    withdrawal.finish(5, "LOCK_BUSY");
+    drop(lock);
+    let current = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(current["remote"]["decision"], "cancelled");
+    assert_eq!(current["phase"], "publishing");
+    assert_eq!(current["active"], false);
+    a.blocked(&source);
+    assert_eq!(a.sync(&id, "cancel", &cancel, 0)["active"], true);
+    assert_eq!(events(&host.0, "mutation"), 2);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn sender_observes_peer_acceptance_during_confirmation_and_never_republishes() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let target = b.device.fixture.dir("incoming");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    let local = a.sync(&id, "status", &[], 0);
+    assert_eq!(local["phase"], "publishing");
+    let received = b.receive(&id, text(&local["transfer_id"]), &target, false);
+    let approve = [
+        "--target",
+        path(&target),
+        "--approve",
+        text(&received["approval"]),
+    ];
+    let acceptance = b.pause_confirmation(&id, "activate", &approve);
+    fs::write(host.0.join("move-after-blob"), "").unwrap();
+    acceptance.finish(8, "UNKNOWN_WRITE_OUTCOME");
+    fs::remove_file(host.0.join("move-after-blob")).unwrap();
+    assert!(!host.0.join("moved-ref").exists());
+    let accepting = b.sync(&id, "status", &[], 0);
+    assert_eq!(accepting["phase"], "accepting");
+    let retry = b.pause_accepted_retry(&id, &approve);
+    let lock = b.hold_registration(&id);
+    retry.finish(5, "LOCK_BUSY");
+    drop(lock);
+    assert_eq!(b.sync(&id, "status", &[], 0), accepting);
+    assert_eq!(events(&host.0, "mutation"), 2);
+    b.blocked(&target);
+    assert_eq!(b.sync(&id, "activate", &approve, 0)["active"], true);
+    let message = publication.finish(7, "AUTHORITY_UNVERIFIED");
+    assert!(message.contains("peer already accepted"), "{message}");
+    let current = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(current["remote"]["decision"], "accepted");
+    assert_eq!(current["phase"], "publishing");
+    assert_eq!(current["active"], false);
+    a.blocked(&source);
+    assert_eq!(events(&host.0, "mutation"), 2);
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git, GnuPG and Python 3"]
+fn confirmation_rejects_an_unseen_commit_or_invalid_signature() {
+    let host = Fixture::new();
+    let a = Installation::new("source", &host.0);
+    let b = Installation::new("peer", &host.0);
+    let source = a.device.fixture.dir("workspace");
+    let id = init(&a.device, &source);
+    a.enroll(&b, &id, Some(&source));
+    b.enroll(&a, &id, None);
+    let scope = ["--stop-evidence", "synthetic-stop"];
+    let preview = a.sync(&id, "preview", &scope, 0);
+    let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
+    let publication = a.pause_confirmation(&id, "offer", &args);
+    let state = host.0.join("state");
+    let branch = "hive-control-test";
+    // The offer signature still verifies under the same parent. The observed
+    // commit itself must have been replayed before recording offered.
+    let mut remote: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    let tip = text(&remote["tips"][branch]).to_owned();
+    let other = "e".repeat(40);
+    remote["commits"][&other] = remote["commits"][tip].clone();
+    remote["tips"][branch] = json!(other);
+    fs::write(&state, remote.to_string()).unwrap();
+    publication.finish(7, "AUTHORITY_UNVERIFIED");
+    let local = a.sync(&id, "status", &["--remote"], 0);
+    assert_eq!(local["remote"]["decision"], "offered");
+    assert_eq!(local["phase"], "publishing");
+
+    let cancel = ["--transfer-id", text(&local["transfer_id"])];
+    let withdrawal = a.pause_confirmation(&id, "cancel", &cancel);
+    // Same observed OID and decision, but a complete, unauthenticated body.
+    let mut remote: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    let tip = text(&remote["tips"][branch]).to_owned();
+    let body = &mut remote["commits"][tip][2];
+    let mut signed: Value = serde_json::from_str(text(body)).unwrap();
+    signed["signature"] = json!("invalid");
+    *body = json!(signed.to_string());
+    fs::write(&state, remote.to_string()).unwrap();
+    withdrawal.finish(7, "AUTHORITY_UNVERIFIED");
+    assert_eq!(a.sync(&id, "status", &[], 0)["phase"], "publishing");
+    a.blocked(&source);
+    assert_eq!(events(&host.0, "mutation"), 2);
 }

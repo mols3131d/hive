@@ -20,8 +20,28 @@ use crate::workspace::runtime::{token as nonce, transfer};
 
 pub(crate) use args::SyncCommand;
 use args::{Device, Enrollment};
-use control::{Anchor, Attempt, Chain, Offer, Outcome, Pair, Published};
+use control::{Anchor, Attempt, Chain, Decision, Offer, Outcome, Pair, Published};
 use package::digest;
+
+// Field order is part of the v1 signed pair and the persisted journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Github {
+    repo: String,
+    repo_id: u64,
+    node_id: String,
+    account: String,
+    release_id: u64,
+    control_branch: String,
+}
+
+// A single-parent commit still needs its signature and transition verified.
+#[derive(Debug, Clone)]
+struct Commit {
+    oid: String,
+    parent: String,
+    body: Vec<u8>,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -73,6 +93,18 @@ fn approve(expected: &str, actual: &str) -> Result<(), HiveError> {
 }
 
 impl Phase {
+    fn required_access(&self) -> transfer::RequiredAccess {
+        use transfer::RequiredAccess;
+        match self {
+            Self::Owned { .. } => RequiredAccess::Active,
+            Self::Waiting => RequiredAccess::Waiting,
+            Self::Frozen(_) | Self::Uploading(_) | Self::Publishing(_) | Self::Offered(_) => {
+                RequiredAccess::Frozen
+            }
+            Self::Received(_) | Self::Accepting(_) => RequiredAccess::Incoming,
+        }
+    }
+
     fn can_activate(&self, chain: &Chain) -> bool {
         let (Self::Received(p) | Self::Accepting(p)) = self else {
             return false;
@@ -99,17 +131,21 @@ impl Phase {
 
 impl Journal {
     fn load(id: &str) -> Result<Self, HiveError> {
+        Self::load_observed(id).map(|(journal, _)| journal)
+    }
+
+    fn load_observed(id: &str) -> Result<(Self, transfer::Observation), HiveError> {
         if !is_uuid(id) {
             return Err(invalid("Supply a canonical workspace UUID."));
         }
         let current = transfer::read(id)?.ok_or_else(|| {
             HiveError::new(ErrorCode::NotFound, "This installation is not enrolled.")
         })?;
-        let journal: Self = serde_json::from_str(&current).map_err(|_| unverified())?;
-        if journal.pair.workspace_id != id || journal.encode()? != current {
+        let journal: Self = serde_json::from_str(&current.journal).map_err(|_| unverified())?;
+        if journal.pair.workspace_id != id || journal.encode()? != current.journal {
             return Err(unverified());
         }
-        Ok(journal)
+        Ok((journal, current))
     }
 
     fn encode(&self) -> Result<String, HiveError> {
@@ -141,7 +177,7 @@ impl Journal {
         }
         let pair = Pair {
             workspace_id: id.to_owned(),
-            github: github::Github {
+            github: Github {
                 repo: args.repo.clone(),
                 repo_id: args.repo_id,
                 node_id: args.node_id.clone(),
@@ -154,9 +190,7 @@ impl Journal {
             seed: args.seed.clone(),
         };
         package::check_keys(pair.key(args.device), pair.key(args.device.peer()))?;
-        if pair.github.preflight()? != pair.seed {
-            return Err(unverified());
-        }
+        pair.github.preflight(&pair.seed, &pair.seed)?;
         let journal = Self {
             pair,
             device: args.device,
@@ -177,7 +211,7 @@ impl Journal {
             Some(path) => transfer::enroll(id, path, &next)?,
             None => transfer::reserve(id, &next)?,
         }
-        journal.status(false)
+        journal.status(None)
     }
 
     fn root(&self) -> Result<&Path, HiveError> {
@@ -198,7 +232,13 @@ impl Journal {
     }
 
     fn chain(&self) -> Result<Chain, HiveError> {
-        Chain::read(&self.pair, &self.anchor)
+        let commits = self.pair.github.chain(&self.anchor.tip)?;
+        Chain::verify(&self.pair, &self.anchor, commits, |_, _| Ok(()))
+    }
+
+    fn publish_decision(&self, chain: &Chain, decision: Decision) -> Result<String, HiveError> {
+        let (parent, body) = chain.signed_decision(&self.pair, self.device, decision)?;
+        self.pair.github.publish(parent, &body)
     }
 
     // A checkpoint can only move a blocked installation into waiting.
@@ -210,7 +250,8 @@ impl Journal {
         ) {
             return Err(unverified());
         }
-        let anchor = Chain::checkpoint(&self.pair, &self.anchor, |anchor, outcome| {
+        let prefix = self.pair.github.checkpoint_prefix(&self.anchor.tip)?;
+        let chain = Chain::verify(&self.pair, &self.anchor, prefix, |anchor, outcome| {
             let first = self.anchor.generation.checked_add(1) == Some(anchor.generation);
             let phase = if first { &self.phase } else { &Phase::Waiting };
             if anchor.owner == self.device || !phase.can_retire(outcome) {
@@ -218,13 +259,38 @@ impl Journal {
             }
             Ok(())
         })?;
+        // A page can end with an offer. Leave that edge for the next read.
+        if chain.anchor.generation == self.anchor.generation {
+            return Err(unverified());
+        }
         let next = Self {
-            anchor,
+            anchor: chain.anchor,
             phase: Phase::Waiting,
             ..self.clone()
         };
         transfer::advance(&self.pair.workspace_id, &self.encode()?, &next.encode()?)?;
-        next.status(false)
+        next.status(None)
+    }
+
+    fn offer_approval(
+        &self,
+        pins: &transfer::Pins,
+        evidence: &str,
+        include: bool,
+    ) -> Result<String, HiveError> {
+        Ok(digest(&bytes(&("offer", self, pins, evidence, include))?))
+    }
+
+    fn readme_approval(
+        &self,
+        issue: &str,
+        commit: &str,
+        parent: &str,
+        markdown: &str,
+    ) -> Result<String, HiveError> {
+        Ok(digest(&bytes(&(
+            "readme", self, issue, commit, parent, markdown,
+        ))?))
     }
 
     fn activation_approval(&self, offer: &Published) -> Result<String, HiveError> {
@@ -255,7 +321,7 @@ impl Journal {
         local
     }
 
-    fn status(&self, remote: bool) -> Result<Value, HiveError> {
+    fn status(&self, remote: Option<&transfer::Observation>) -> Result<Value, HiveError> {
         let (phase, attempt, next) = match &self.phase {
             Phase::Owned { .. } => (
                 "owned",
@@ -294,7 +360,16 @@ impl Journal {
                 "Retry sync activate with the same target and approval.",
             ),
         };
-        let chain = remote.then(|| self.chain()).transpose()?;
+        let id = &self.pair.workspace_id;
+        let (chain, pins) = if let Some(prior) = remote {
+            let chain = self.chain()?;
+            let pins = transfer::observe_status(id, prior, self.phase.required_access())?;
+            (Some(chain), pins)
+        } else if matches!(self.phase, Phase::Received(_) | Phase::Accepting(_)) {
+            (None, Some(transfer::incoming_pins(id, &self.encode()?)?))
+        } else {
+            (None, None)
+        };
         let next = chain.as_ref().map_or(next, |c| self.remote_next(c, next));
         let mut result = json!({
             "workspace_id":self.pair.workspace_id,"device":self.device,"root":self.root,
@@ -306,8 +381,7 @@ impl Journal {
         if let Phase::Received(p) | Phase::Accepting(p) = &self.phase {
             // Report the exact registered restore even if the initial response
             // was lost. Activation separately rechecks the target on disk.
-            let pins = transfer::incoming_pins(&self.pair.workspace_id, &self.encode()?)?;
-            result["snapshot"] = json!(pins);
+            result["snapshot"] = json!(pins.ok_or_else(unverified)?);
             if chain.as_ref().is_none_or(|c| self.phase.can_activate(c)) {
                 result["approval"] = self.activation_approval(p)?.into();
             }
@@ -338,7 +412,7 @@ impl Journal {
         if !matches!(self.phase, Phase::Owned { .. }) {
             return Err(unverified());
         }
-        let read = dolt::issue_revision(self.root()?, &args.issue)?;
+        let read = dolt::issue_revision(self.root()?, &self.pair.workspace_id, &args.issue)?;
         let snippet = view::render(
             &read,
             &args.timestamp,
@@ -349,17 +423,10 @@ impl Journal {
         )?;
         let github = &self.pair.github;
         let (parent, markdown) = github.preview_readme(&snippet)?;
-        let approval = digest(&bytes(&(
-            "readme",
-            self,
-            &args.issue,
-            &read.commit,
-            &parent,
-            &markdown,
-        ))?);
+        let approval = self.readme_approval(&args.issue, &read.commit, &parent, &markdown)?;
         if let Some(token) = &args.approve {
             approve(&approval, token)?;
-            let oid = github.publish_readme(&parent, &snippet)?;
+            let oid = github.publish_readme(&parent, &markdown)?;
             Ok(json!({"published":true,"commit":oid}))
         } else {
             Ok(
@@ -387,7 +454,10 @@ pub(crate) fn run(command: &SyncCommand, common: &CommonOptions) -> Result<Value
         Status {
             workspace_id,
             remote,
-        } => Journal::load(workspace_id)?.status(*remote),
+        } => {
+            let (journal, prior) = Journal::load_observed(workspace_id)?;
+            journal.status(remote.then_some(&prior))
+        }
         CatchUp { workspace_id } => Journal::load(workspace_id)?.catch_up(),
         Preview {
             workspace_id,

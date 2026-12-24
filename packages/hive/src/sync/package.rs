@@ -14,6 +14,8 @@ use tempfile::TempDir;
 use crate::error::{ErrorCode, HiveError};
 
 pub(crate) use gpg::{check_keys, sign, verify};
+#[cfg(test)]
+pub(super) use tests::{isolated_keys, isolated_keys_with};
 
 pub(crate) const MAX_CIPHERTEXT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: usize = MAX_CIPHERTEXT_BYTES - 64 * 1024;

@@ -3,9 +3,7 @@
 //! the caller, which must never treat a prefix as the current branch state.
 use serde::Deserialize;
 
-use super::{
-    CONTROL, Commit, Github, MAX_CHAIN, MAX_CONTROL, Result, conflict, gh, oid, unverified,
-};
+use super::{Commit, File, Github, MAX_CHAIN, Result, conflict, gh, oid, unverified};
 
 // GitHub can include file patches on page one. Ignore those fields and
 // bound the response separately from single-commit metadata.
@@ -76,7 +74,7 @@ impl Github {
             let page: Comparison = gh::json(&endpoint, COMPARE_BYTES)?;
             page.validate(anchor, &tip)?;
             for candidate in page.commits {
-                let decision = self.decision(candidate.sha, CONTROL, MAX_CONTROL)?;
+                let decision = self.decision(candidate.sha, File::Control)?;
                 if decision.parent != candidate.parents[0].sha {
                     return Err(unverified());
                 }

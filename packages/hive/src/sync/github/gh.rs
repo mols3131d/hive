@@ -23,6 +23,16 @@ pub(super) fn raw(endpoint: &str, accept: &str, limit: usize) -> Result<Vec<u8>>
     request(endpoint, accept, None, limit)
 }
 
+pub(super) fn query(request_body: &Value) -> Result<Value> {
+    let bytes = request(
+        "graphql",
+        "Content-Type: application/json",
+        Some(request_body.to_string().as_bytes()),
+        MAX_RESPONSE,
+    )?;
+    serde_json::from_slice(&bytes).map_err(|_| unverified())
+}
+
 pub(super) fn post(endpoint: &str, content_type: &str, body: &[u8]) -> Result<()> {
     request(endpoint, content_type, Some(body), MAX_RESPONSE).map(drop)
 }
@@ -33,6 +43,8 @@ fn request(endpoint: &str, header: &str, body: Option<&[u8]>, limit: usize) -> R
         .args(["api", endpoint, "--hostname", "github.com", "-H", header])
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .env_remove("CLICOLOR_FORCE")
         .env_remove("GH_DEBUG")
         .env_remove("GH_FORCE_TTY")
         .stdin(Stdio::null())
