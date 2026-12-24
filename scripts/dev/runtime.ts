@@ -11,6 +11,8 @@ import {
 import { join } from "node:path";
 import { binary, digest, directory, type Environment } from "./environment.ts";
 
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
 // Let init/start/stop finish under Hive's lifecycle lock even if the terminal
 // interrupts the supervisor. In particular never kill a publishing init.
 function run({ env, root }: Environment, args: string[], executable = binary) {
@@ -53,11 +55,12 @@ export function runtime(context: Environment) {
   const { env, root, workspace } = context;
   const receipt = join(root, "owned.json");
 
-  async function hive(...args: string[]) {
-    const result = JSON.parse(await run(context, ["--json", ...args]));
+  async function invoke(child: Environment, ...args: string[]) {
+    const result = JSON.parse(await run(child, ["--json", ...args]));
     if (result.ok !== true) throw new Error("Unexpected Hive response.");
     return result;
   }
+  const hive = (...args: string[]) => invoke(context, ...args);
 
   async function inspect() {
     const { data } = await hive(
@@ -70,7 +73,8 @@ export function runtime(context: Environment) {
       data.development !== true ||
       data.active_root !== "matched" ||
       data.workspace_root !== workspace ||
-      !/^[a-f0-9-]{36}$/.test(data.workspace_id)
+      !uuid.test(data.workspace_id) ||
+      !["recorded", "unrecorded"].includes(data.runtime?.endpoint)
     ) {
       throw new Error(
         "Expected a registered development workspace. Preserve the existing state for inspection.",
@@ -82,34 +86,66 @@ export function runtime(context: Environment) {
     };
   }
 
+  const stateDir = (id: string) =>
+    join(env.XDG_STATE_HOME, "hive-dev/workspaces", id);
+  const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+  const hasReceipt = () => Boolean(entry(receipt));
+
   function launch(id: string) {
-    const path = join(
-      env.XDG_STATE_HOME,
-      "hive-dev/workspaces",
-      id,
-      "server.json",
-    );
-    const record = readFileSync(path);
+    const record = readFileSync(join(stateDir(id), "server.json"));
     const server = JSON.parse(record.toString());
     if (server.workspace_id !== id || server.workspace_root !== workspace) {
       throw new Error("Unexpected server registration.");
     }
-    return { id, hash: digest(record), port: server.endpoint.port as number };
+    return {
+      id,
+      hash: digest(record),
+      port: server.endpoint.port as number,
+      nonce: server.nonce as string,
+    };
   }
 
-  function owner(expected?: string) {
-    if (!lstatSync(receipt, { throwIfNoEntry: false })) return;
+  function readReceipt() {
+    if (!entry(receipt)?.isFile())
+      throw new Error("Missing or invalid Dolt launch receipt.");
     const { id, hash } = JSON.parse(readFileSync(receipt, "utf8"));
-    if (
-      !/^[a-f0-9-]{36}$/.test(id) ||
-      (expected && expected !== hash) ||
-      launch(id).hash !== hash
-    ) {
+    if (!uuid.test(id) || !/^[a-f0-9]{64}$/.test(hash))
+      throw new Error("Invalid Dolt launch receipt.");
+    return { id: id as string, hash: hash as string };
+  }
+
+  function owner(current: ReturnType<typeof launch>) {
+    if (!hasReceipt()) return false;
+    const saved = readReceipt();
+    if (saved.id !== current.id || saved.hash !== current.hash) {
       throw new Error(
         "Dolt launch changed. Leaving the current runtime untouched.",
       );
     }
-    return id as string;
+    return true;
+  }
+
+  function clearReceipt(id: string, hash: string) {
+    const saved = readReceipt();
+    if (saved.id !== id || saved.hash !== hash)
+      throw new Error("Dolt receipt changed during cleanup.");
+    unlinkSync(receipt);
+  }
+
+  // Older supervisors could die between Hive removing server.json and
+  // removing owned.json. Never infer ownership from an absent record.
+  function reconcileStopped(state: Awaited<ReturnType<typeof inspect>>) {
+    const { id, hash } = readReceipt();
+    if (
+      state.id !== id ||
+      state.running ||
+      entry(join(stateDir(id), "starting")) ||
+      entry(join(stateDir(id), "server.json"))
+    )
+      throw new Error(
+        "Dolt state changed. Preserve the receipt for inspection.",
+      );
+    clearReceipt(id, hash);
   }
 
   async function connect(dolt: string, port?: number) {
@@ -123,9 +159,11 @@ export function runtime(context: Environment) {
         "--register-runtime",
       );
     }
-    const { id, running } = await inspect();
-    const previous = owner();
+    const state = await inspect();
+    const { id, running } = state;
+    let current: ReturnType<typeof launch>;
     if (!running) {
+      if (hasReceipt()) reconcileStopped(state);
       const { data } = await hive(
         "--workspace",
         workspace,
@@ -136,10 +174,14 @@ export function runtime(context: Environment) {
         "--port",
         String(port ?? 33308),
       );
-      const current = launch(id);
+      current = launch(id);
       if (
         data.state !== "running" ||
         data.workspace_id !== id ||
+        data.workspace_root !== workspace ||
+        !uuid.test(current.nonce) ||
+        data.reader_password_file !==
+          join(stateDir(id), `run-${current.nonce}`, "reader-password") ||
         data.port !== current.port ||
         data.verification?.endpoint !== "owned_loopback_listener_verified"
       ) {
@@ -148,14 +190,13 @@ export function runtime(context: Environment) {
       const temp = join(root, `owned-${randomUUID()}.tmp`);
       writeFileSync(temp, JSON.stringify(current), { flag: "wx", mode: 0o600 });
       renameSync(temp, receipt);
-    }
-    const current = launch(id);
+    } else current = launch(id);
     if (port !== undefined && port !== current.port) {
       throw new Error(
         `Dolt already uses port ${current.port}. Leave --dolt-port unset to reuse it.`,
       );
     }
-    return { ...current, owned: !running || previous === id };
+    return { ...current, owned: owner(current) };
   }
 
   async function verify(expected: Awaited<ReturnType<typeof connect>>) {
@@ -178,18 +219,53 @@ export function runtime(context: Environment) {
   }
 
   async function stop(expected?: string) {
-    const id = owner(expected);
-    if (expected && !id) throw new Error("Dolt launch receipt missing.");
-    if (!id) return false;
-    const { data } = await hive("--workspace", workspace, "workspace", "stop");
-    if (data.workspace_id !== id || data.process_exit !== "pidfd_verified") {
+    if (!expected && !hasReceipt()) return false;
+    const { id, hash } = readReceipt();
+    if (expected && hash !== expected)
+      throw new Error(
+        "Dolt launch changed. Leaving the current runtime untouched.",
+      );
+    const serverPath = join(stateDir(id), "server.json");
+    if (!entry(serverPath)) {
+      reconcileStopped(await inspect());
+      return false;
+    }
+    // Use the nonce from the exact bytes matched against the receipt. Hive
+    // checks it under its own lifecycle lock, closing the stop/restart race.
+    const current = launch(id);
+    if (current.hash !== hash || !uuid.test(current.nonce))
+      throw new Error(
+        "Dolt launch changed. Leaving the current runtime untouched.",
+      );
+    const stopEnv = { ...env, HIVE_DEV_STOP_NONCE: current.nonce };
+    const { data } = await invoke(
+      { ...context, env: stopEnv },
+      "--workspace",
+      workspace,
+      "workspace",
+      "stop",
+    );
+    if (
+      data.workspace_id !== id ||
+      data.workspace_root !== workspace ||
+      data.state !== "stopped" ||
+      data.process_exit !== "pidfd_verified" ||
+      entry(serverPath)
+    ) {
       throw new Error(
         "Could not verify Dolt shutdown. Inspect the development workspace.",
       );
     }
-    unlinkSync(receipt);
+    clearReceipt(id, hash);
     return true;
   }
 
-  return { inspect, owner, connect, verify, stop };
+  return {
+    inspect,
+    hasReceipt,
+    owns: (id: string) => owner(launch(id)),
+    connect,
+    verify,
+    stop,
+  };
 }

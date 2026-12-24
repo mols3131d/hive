@@ -11,6 +11,7 @@ import {
   type Environment,
   environment,
 } from "./environment.ts";
+import { lifecycle } from "./lifecycle.ts";
 import { checkBinary, runtime } from "./runtime.ts";
 import { checkPort, web } from "./web.ts";
 
@@ -47,17 +48,28 @@ function options(args: string[]) {
   return { actor, webPort, doltPort };
 }
 
-function cli({ workspace, env }: Environment, args: string[]) {
+export function checkCliArgs(args: string[]) {
+  // Only the command position selects the lifecycle. A value like
+  // --project workspace or --name workspace is ordinary record input.
+  let index = 0;
+  while (args[index]?.startsWith("-")) {
+    const option = args[index++];
+    if (["--project", "--format", "--agent-role"].includes(option)) index++;
+  }
   if (
     args.some((arg) =>
       /^--(workspace|work-root|database|port)(=|$)/.test(arg),
     ) ||
-    args.some((arg, i) => arg === "workspace" && args[i + 1] !== "status")
+    (args[index] === "workspace" && args[index + 1] !== "status")
   ) {
     throw new Error(
       "dev:cli uses this checkout's workspace. Manage its lifecycle with dev and dev:stop.",
     );
   }
+}
+
+function cli({ workspace, env }: Environment, args: string[]) {
+  checkCliArgs(args);
   const child = spawnSync(binary, ["--workspace", workspace, ...args], {
     env,
     stdio: "inherit",
@@ -68,7 +80,7 @@ function cli({ workspace, env }: Environment, args: string[]) {
 
 async function serve(
   context: Environment,
-  path: string,
+  guard: ReturnType<typeof lock>,
   config: ReturnType<typeof options>,
 ) {
   using bundle = createBundle();
@@ -77,12 +89,14 @@ async function serve(
   const interrupt = () => cancel.abort();
   for (const event of ["SIGINT", "SIGTERM", "SIGHUP"])
     process.on(event, interrupt);
-  const control = await supervise(path, cancel);
+  const control = await supervise(guard.socket, cancel);
   const files = lock(checkout);
+  const changes = lifecycle(context, [guard.fd, files.fd]);
   const hive = runtime(context);
   const { actor, webPort, doltPort } = config;
   let browser: ReturnType<typeof web> | undefined;
   let joined: string | undefined;
+  let borrowed = false;
   try {
     if (!files.acquired)
       throw new Error(
@@ -93,8 +107,9 @@ async function serve(
     const version = await build(context, bundle.path, signal);
     signal.throwIfAborted();
     console.error("Opening the development workspace and Dolt…");
-    const db = await hive.connect(dolt, doltPort);
+    const db = await changes.connect(dolt, doltPort);
     if (db.owned) joined = db.hash;
+    else borrowed = true;
     signal.throwIfAborted();
     await hive.verify(db);
     const connected = web(context, bundle.path, webPort, actor);
@@ -141,9 +156,12 @@ async function serve(
       try {
         await browser?.stop();
       } finally {
-        if (joined) await hive.stop(joined);
+        if (joined) await changes.stop(joined);
       }
-      control.finish();
+      control.finish(
+        undefined,
+        borrowed ? "Web stopped. Dolt not owned, left running." : undefined,
+      );
     } catch (error) {
       control.finish(error);
       console.error(
@@ -156,13 +174,17 @@ async function serve(
   }
 }
 
-async function offline(context: Environment, action: Action) {
+async function offline(context: Environment, action: Action, fd: number) {
   const hive = runtime(context);
   if (action === "cli") throw new Error("Start with mise run dev first.");
-  if (action === "stop" && hive.owner()) {
+  if (action === "stop" && hive.hasReceipt()) {
     await checkBinary(context);
-    await hive.stop();
-    console.log("Stopped the surviving development Dolt launch.");
+    const stopped = await lifecycle(context, [fd]).stop();
+    console.log(
+      stopped
+        ? "Stopped the surviving development Dolt launch."
+        : "Development services already stopped. Cleared the old launch receipt.",
+    );
     return;
   }
   if (directory(context.workspace, false)) {
@@ -170,7 +192,13 @@ async function offline(context: Environment, action: Action) {
     const state = await hive.inspect();
     if (state.running) {
       console.log(
-        `Web stopped. Dolt ${hive.owner() ? "owned, run mise run dev:stop" : "not owned, left running"}.`,
+        `Web stopped. Dolt ${hive.owns(state.id) ? "owned, run mise run dev:stop" : "not owned, left running"}.`,
+      );
+      return;
+    }
+    if (hive.hasReceipt()) {
+      console.log(
+        "No recorded server. A development receipt remains. Run mise run dev:stop to reconcile it.",
       );
       return;
     }
@@ -192,8 +220,8 @@ async function execute(action: Action, args: string[]) {
   const guard = lock(context.root);
   try {
     if (guard.acquired) {
-      if (action === "start") return await serve(context, guard.socket, config);
-      return await offline(context, action);
+      if (action === "start") return await serve(context, guard, config);
+      return await offline(context, action, guard.fd);
     }
     const report = await request(
       guard.socket,
