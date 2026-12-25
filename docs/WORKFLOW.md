@@ -21,10 +21,11 @@ flowchart TD
 
 ## Choose and scope work
 
-Follow the assigned scope. When choosing work independently, start with **Ready**
-items on the project board. Check dependencies first, then prefer higher priority
-and smaller size. If you cannot see the board, get the assignment from the coordinator.
-An unassigned issue may still be blocked or waiting for a decision.
+Follow the assigned scope. When choosing work independently, consider **Ready**
+items whose prerequisites are complete. Pick the highest priority first. For
+equal priorities, prefer the smaller task. If you cannot see the board, get the
+assignment from the coordinator. An unassigned issue may still be blocked or
+waiting for a decision.
 
 Reuse a matching issue or open one when authorized. Record the goal, boundaries
 and observable acceptance criteria there. If the owner requests a change without
