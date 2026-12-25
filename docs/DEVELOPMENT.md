@@ -4,7 +4,8 @@ description: "Read before changing Hive code, tests, development tools, agent as
 
 # Development
 
-Keep executable contracts in code, tests and configuration, and authoring conventions in templates. This document provides the shared context needed to develop Hive.
+Keep executable contracts in code, tests and configuration, and authoring conventions in templates.
+Follow the [repository workflow](WORKFLOW.md) to coordinate work, hand off a session or prepare a PR.
 
 ## Packages
 
@@ -201,18 +202,6 @@ To enable the repository's commit template, run
 - Verify affected behavior using the relevant checks. For installed CLI verification, use reviewed Hive/Dolt binaries and disposable synthetic workspaces. See [CLI verification](guides/cli-verification.md), [WSL2](guides/wsl2.md) and the [Hive QA tool](../tools/hive-qa/README.md).
 - Before editing Hive QA, read its [scoped instructions](../tools/hive-qa/AGENTS.md) and follow [Start a change](../tools/hive-qa/README.md#start-a-change) to find the contracts and checks for the affected paths.
 
-### Git and collaboration
-
-- Use dedicated topic branches for changes to the default branch. Preserve unrelated work; inspect staged changes before committing.
-- Use [.gitmessage](../.gitmessage) for commits and the applicable [GitHub template](../.github/templates/README.md) when authoring issues, PRs or reviews.
-- Prefer follow-up commits for shared work; checkpoint at meaningful handoffs and recheck state on resumption. Resolve conflicts against intended behavior and verify the combined diff. Shared history rewrites and destructive recovery require explicit authorization; use a lease for authorized force-pushes. Retire branches only after preserving their useful work.
-
-### Session records and delegation
-
-Keep session artifacts under `.local/<branch>/<number>-<name>.md`. Use the exact branch name, including `/`. Number artifacts in creation order from `00`. Update the relevant artifact when a key decision or work status changes.
-
-Before delegating, record the goal and instructions in a session artifact. The chief uses a separate artifact for each lead. Send each assignee the absolute path to their artifact and ask them to read it before starting. Update the artifact before asking affected assignees to review and apply changes to their assignment.
-
 ## Tooling
 
 ### Rust checks
@@ -293,7 +282,7 @@ runtime, ref, loaded sources, outcome and limitations.
 ## Documentation
 
 - Keep a single canonical owner: [GOAL.md](GOAL.md) for product outcomes and scope, [architecture/](architecture/README.md) for technical decisions and workspace contracts, and [guides/](guides/README.md) for detailed procedures.
-- For Hive workspace behavior, read the [workspace contract](architecture/dolt-workspace-contract.md). Repository development records follow [Session records and delegation](#session-records-and-delegation).
+- For Hive workspace behavior, read the [workspace contract](architecture/dolt-workspace-contract.md). For repository session records, follow [Session records and delegation](WORKFLOW.md#session-records-and-delegation).
 - Add or split documents for distinct reader needs. Link directly to known owners. Avoid redundant entrypoints, generic explanations and duplication of code, configuration or templates.
 - Preserve meaningful facts, constraints, exceptions and evidence; distinguish implemented behavior, proposals and verification. Minimize total reading, reasoning, navigation and maintenance cost.
 
