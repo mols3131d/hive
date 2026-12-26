@@ -463,8 +463,9 @@ After a [Linux or WSL2 restart](../guides/wsl2.md#recover-after-a-reboot),
 the active root with a different valid Linux boot UUID and an absent PID.
 The saved launch configuration must match the canonical database, nonce
 directory and loopback port. A legacy launch without this file, an interrupted
-launch or migration, a pending request, a retained stop proof or unexpected
-runtime entries block cleanup.
+launch or migration, a pending request or a retained stop proof blocks cleanup.
+Hive also refuses unknown entries in the state or launch directory, including
+unexpected files inside Dolt's private `.dolt` and `.doltcfg` directories.
 
 Hive holds the lifecycle lock, the exclusive lock on `db/.dolt/noms/LOCK`
 and the recorded loopback port while rechecking ownership and removing
@@ -472,8 +473,8 @@ and the recorded loopback port while rechecking ownership and removing
 `db/.dolt/sql-server.info`, its PID and port must agree with the launch.
 Hive leaves that file for Dolt to refresh on start. Recovery signals no
 process, produces no exit proof and reports `state: stopped` and
-`outcome: previous_boot`. Repeating it with no record or a current-boot
-record refuses without changing the launch. Start explicitly to verify
+`outcome: previous_boot`. Hive refuses a repeat attempt with no record or a
+current-boot record and leaves the state unchanged. Start explicitly to verify
 committed identity and obtain fresh credentials.
 
 ##### Pending request

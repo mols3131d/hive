@@ -149,22 +149,7 @@ pub(super) fn verify_recorded_launch(
     run: &ScopedDirectory,
     port: NonZeroU16,
 ) -> Result<(), HiveError> {
-    require_private_dir(run)?;
-    // Cleanup removes this whole directory. Preserve unexpected entries.
-    for entry in fs::read_dir(at(run, "")).map_err(io_error)? {
-        let entry = entry.map_err(io_error)?.file_name();
-        match entry.to_str() {
-            Some(name @ (".dolt" | ".doltcfg")) => require_private_dir(&child_dir(run, name)?)?,
-            Some(
-                name @ (CONFIG_ID | "binary-id" | "reader-password" | "writer-password"
-                | "privileges.db"),
-            ) => {
-                require_private_file(&regular(run, name)?)?;
-            }
-            Some(SERVER_CONFIG) => {}
-            _ => return Err(unverified("Unexpected launch files require inspection.")),
-        }
-    }
+    verify_launch_entries(run, "")?;
     let config = regular(run, SERVER_CONFIG).map_err(|_| {
         unverified("Previous-boot recovery requires the original private Dolt configuration.")
     })?;
@@ -172,6 +157,56 @@ pub(super) fn verify_recorded_launch(
     if !matches_config(config, db, run, port)? {
         return Err(unverified(
             "The saved Dolt configuration does not match. Preserve the launch files for inspection.",
+        ));
+    }
+    Ok(())
+}
+
+// Cleanup removes the entire tree. Only descend through the two levels of
+// private metadata created by Dolt 2.7.6 in the launch's isolated HOME.
+fn verify_launch_entries(dir: &ScopedDirectory, parent: &str) -> Result<(), HiveError> {
+    let unexpected = || unverified("Unexpected launch files require inspection.");
+    require_private_dir(dir)?;
+    for entry in fs::read_dir(at(dir, "")).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let filename = entry.file_name();
+        let name = filename.to_str().ok_or_else(unexpected)?;
+        match (parent, name) {
+            ("", ".dolt" | ".doltcfg") | (".dolt", "eventsData") => {
+                verify_launch_entries(&child_dir(dir, name)?, name)?;
+            }
+            ("", SERVER_CONFIG) => {} // The caller checks its exact bytes.
+            (
+                "",
+                CONFIG_ID | "binary-id" | "reader-password" | "writer-password" | "privileges.db",
+            ) => {
+                require_private_file(&regular(dir, name)?)?;
+            }
+            (".dolt", "config_global.json") | ("eventsData", "dolt.lock") => {
+                require_dolt_file(dir, name)?;
+            }
+            ("eventsData", name) if is_event_file(name) => require_dolt_file(dir, name)?,
+            _ => return Err(unexpected()),
+        }
+    }
+    Ok(())
+}
+
+fn is_event_file(name: &str) -> bool {
+    name.strip_suffix(".devts").is_some_and(|id| {
+        id.len() == 22
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+// Dolt sets its own file modes inside the private directory.
+fn require_dolt_file(dir: &ScopedDirectory, name: &str) -> Result<(), HiveError> {
+    let file = regular(dir, name)?.metadata().map_err(io_error)?;
+    if file.nlink() != 1 || file.uid() != dir.directory_file().metadata().map_err(io_error)?.uid() {
+        return Err(unverified(
+            "Shared or foreign Dolt launch files require inspection.",
         ));
     }
     Ok(())

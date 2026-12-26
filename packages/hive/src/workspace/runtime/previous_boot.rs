@@ -43,7 +43,10 @@ pub(super) fn recover(
     })?;
     let name = format!("run-{}", server.nonce);
     let run = child_dir(state, &name)?;
+    launch::verify_recorded_launch(&store.db.path, &run, server.endpoint.port)?;
+    check_native_record(&store.dolt, &server)?;
 
+    // Recheck the registration and evidence after walking the private launch.
     check_selection()?;
     require_no_request(state)?;
     require_private_file(&regular(state, "active-root.json")?)?;
@@ -52,8 +55,6 @@ pub(super) fn recover(
         &["lock", "active-root.json", "server.json", &name],
     )
     .map_err(|_| unverified("Unexpected workspace runtime state requires inspection."))?;
-    launch::verify_recorded_launch(&store.db.path, &run, server.endpoint.port)?;
-    check_native_record(&store.dolt, &server)?;
     // A reused PID is never a target for a signal, even with a matching name.
     if proc_dir(server.pid).try_exists().map_err(io_error)? {
         return Err(unverified(

@@ -172,6 +172,42 @@ fn refuses_nonprivate_files_or_unexpected_launch_contents() {
 }
 
 #[test]
+fn preserves_unexpected_nested_files_but_accepts_dolt_launch_metadata() {
+    const EVENT: &str = "0123456789_-ABCDEFGHIQ.devts";
+    let (launch, _) = stale_launch();
+    let cfg = launch.run.join(".doltcfg");
+    let dolt = launch.run.join(".dolt");
+    let events = dolt.join("eventsData");
+    let mut dirs = fs::DirBuilder::new();
+    dirs.mode(0o700).recursive(true);
+    dirs.create(&cfg).unwrap();
+    dirs.create(&events).unwrap();
+    private(&dolt.join("config_global.json"), "{}");
+    private(&events.join("dolt.lock"), b"");
+    private(&events.join(EVENT), b"synthetic event");
+
+    for unexpected in [
+        cfg.join("evidence"),
+        events.join("pending-request.json"),
+        dolt.join(EVENT),
+    ] {
+        private(&unexpected, SECRET);
+        launch.refused(RECOVER, "AUTHORITY_UNVERIFIED", 7);
+        fs::remove_file(unexpected).unwrap();
+    }
+    let noms = dolt.join("noms");
+    dirs.create(&noms).unwrap();
+    private(&noms.join("LOCK"), SECRET);
+    launch.refused(RECOVER, "AUTHORITY_UNVERIFIED", 7);
+    fs::remove_file(noms.join("LOCK")).unwrap();
+    fs::remove_dir(noms).unwrap();
+
+    let output = launch.invoke(RECOVER);
+    assert!(output.status.success(), "{output:?}");
+    assert!(!launch.run.exists());
+}
+
+#[test]
 fn preserves_pending_requests_stop_proofs_and_interrupted_operations() {
     let (launch, _) = stale_launch();
     for name in ["starting", "project-slug-migration.json", "unknown"] {

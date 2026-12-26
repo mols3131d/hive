@@ -172,8 +172,8 @@ workspace and the same `hive` and `ws` variables as in the start block.
 Check for `state: stopped` and `outcome: previous_boot`. Repeat the
 [start block](#start-inspect-and-stop) to verify the workspace and obtain
 fresh credentials. Reopen Hive Web against the same workspace. If you lost
-the recovery response, check status first. An unrecorded process with no
-pending request and a matched active root allows a normal start.
+the recovery response, check status first. If the active root matches, the
+process is unrecorded and there is no pending request, try a normal start.
 
 If a lock, PID or port is busy, inspect the conflict and leave other
 processes alone. Preserve the runtime files on any refusal. Do not delete
