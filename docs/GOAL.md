@@ -4,44 +4,159 @@ description: "Use when defining project outcomes, requirements, scope, non-goals
 
 # Goals
 
-Hive is an agent-native, user-owned personal work management system. It enables an individual to manage and sustain their own work across projects, organizations, collaboration services, and execution environments through active collaboration with AI agents. Even when a team maintains its own Notion, Jira, or GitHub workspace, the individual keeps an independent personal workspace for their own work. AI agents are a core operating assumption: the individual delegates both work execution and work management while retaining control over direction, decisions, review, and external representation.
+Hive is a user-owned system for managing personal work with AI agents.
+One person can plan, delegate, review and resume work across projects,
+organizations and tools. The user controls priorities, decisions and what
+agents may publish on their behalf.
 
-Dolt v2 is the adopted MVP development baseline, reconciled with the product identity, role, authority, and continuity decisions in [#34](https://github.com/mols3131d/hive-system/issues/34).
+## Tasks and Artifacts
+
+A **Task** is the unit of work in Hive. Each Task belongs to one Area in a
+hierarchy and can participate in several Projects across Areas. Its number
+is unique across the entire Hive workspace. Changing Project membership or
+handing the workspace to another device preserves that number.
+
+A Task can reference work in GitHub, Jira or another team workspace.
+For example, investigating a bug and testing a fix can be separate Tasks
+for one GitHub issue. Completing either Task leaves the external issue
+unchanged. The team keeps its own records and decides when to close them.
+
+An **Artifact** is a Markdown document that people and agents can both read.
+For example, a person can understand a review finding and its evidence
+without opening a chat or loading a Skill. A report or handoff can be an
+Artifact. An Artifact can also stand alone.
+
+### Task schemas and Skills
+
+A Task follows a user-defined or built-in schema. The schema names the
+Artifacts for that Task and lists one or more Skills for the whole Task.
+The same names in another Task identify independent documents with their
+own revisions.
+
+For example, one `hivetask-rpi` Task groups `research.md`, `plan.md`,
+`implementation.md` and `review.md`. The `hivetask-rpi` Skill tells the agent
+how to write, revisit and hand off those documents. A user can add a
+specialist Skill without changing the document list. Hive tracks the
+records and protects their integrity. The Skills own the work procedure,
+so users can change it without changing Hive.
+
+Ship `hivetask-rpi` and `hivetask-rpi-lite` as two schema and Skill pairs,
+both enabled by default. Users can disable either or both and keep using
+custom schemas. Disabling a pair leaves existing records readable and
+prevents automatic use of the disabled Skill. Show missing or disabled
+Skills explicitly when work resumes. See the [Task proposal](https://github.com/mols3131d/hive/issues/204)
+for open design choices, including the Lite document set.
 
 ## Collaboration through records
 
-People and agents can inspect, review and hand off personal work through Hive Artifacts and other durable records of progress, results and evidence. They can do this even if the agents never communicate directly or share host chat transcripts. See [#132](https://github.com/mols3131d/hive-system/issues/132) for Drone reporting to an Overlord and the CLI access rules.
+Hive will remove the Queen, Overlord and Drone roles. Users can delegate work
+through their chosen tools without reproducing an agent hierarchy inside Hive.
+Hive records the actor responsible for each action. An exclusive Claim
+identifies the execution currently responsible for a Task. A replacement can
+resume from progress notes, decisions, Artifacts, verification evidence and
+handoffs without the original session or access to its chat history.
 
-The orchestrator and agent development environment (ADE) coordinate execution and direct agent communication under user and team instructions. Hive context leaves those instructions intact, including any host requirement to communicate directly.
+**Current implementation.** The CLI and storage still use `Issue` for a Task.
+Task schemas and the two built-in pairs are product goals pending implementation.
+The CLI still enforces [role restrictions](../packages/hive/src/cli/role.rs).
+See [#34](https://github.com/mols3131d/hive-system/issues/34) and
+[#132](https://github.com/mols3131d/hive-system/issues/132) for the earlier
+identity and reporting decisions. Removing roles grants no new permission
+to read private records or publish externally.
 
 ## Outcomes
 
-- Own the individual's personal work records, direction, artifacts, reports, decisions, verification evidence, and handoffs while minimizing human operational and cognitive overhead.
-- Keep external project and team records with their canonical owners. A Hive Issue may reference an external Issue or workspace without mirroring its lifecycle, duplicating organizational data, or requiring synchronization.
-- Preserve independence from any ADE, IDE, agent harness, model provider, Git host, or collaboration service. Environments may be combined or replaced without losing Hive-owned work records or preserved human-agent collaboration history. Optional integrations must not define the core contract.
-- Support one active development environment per project, with multiple concurrent agent sessions and sequential, controlled environment moves; no simultaneous multi-environment development of one project is required.
-- Use logical **Queen**, **Overlord**, and **Drone** roles to distinguish internal Hive work authority, external representation, and durable session retention without imposing fixed process types, model configurations, or a mandatory runtime hierarchy.
-- Restrict authorized external collaboration writes on the human's behalf to **Queen**, guided by natural-language policies (preferring existing Directives, with no new policy DSL or approval engine). Limit Overlord and Drone to authorized external reads and internal drafts for Queen review; keep authorized local implementation (code edits, tests, local commits) distinct from external publication.
-- Permit multiple registered Queens in one workspace without a one-to-one Queen–Project mapping, and allow multiple concurrent independent sessions per Queen. Retain portable `SOUL.md` identity in Git-tracked Markdown, and track execution claims at execution/work scope rather than conflating all sessions of one Queen.
-- Preserve **Queen conversation history** via an explicit user-selected UTF-8 Markdown import and read path in a private local data root outside Git worktrees and Git-tracked `SOUL.md` assets (excluded from context resolution and ordinary backups by default, with optional explicit export or backup inclusion for portability), explicitly distinct from host-provided **native session resume** and **worker continuity**. Do not require durable archival of Overlord or Drone sessions; preserve all roles' work through Issues, claims, progress/history, artifacts, reports, decisions, verification evidence, and handoffs so a replacement worker can resume from records.
-- Do not require autonomous Bot memory that independently learns and accumulates private AI personalities. Treat preserved Queen conversations as shared human-agent collaboration history, keep `SOUL.md`, and propose deferring Bot-specific curated Memory operations for MVP dogfooding (preserving the pinned SQL table) while relying on work records, artifacts/handoffs, Directives, and preserved Queen conversations.
-- Keep setup, daily operation, and maintenance lightweight through local-first operation, explicit synchronization, and user-controlled backup and restoration.
-- Keep Hive records and harness assets outside external projects by default. Using Hive to manage personal work must not require a project to adopt Hive, install its tooling, or change its repository.
-- Use one authoritative local Dolt database per workspace for structured collaboration records and their revision history, with Git-tracked Markdown for `SOUL.md`. Give each Issue one owning Area in a recursive hierarchy, allow purpose-based Projects across Areas, and confirm Issue number allocation and exclusive Claims against the selected workspace authority.
-- Minimize repeated parameters through explicit configuration and optional local bindings. Reuse existing per-repository Git identity and authentication for Git assets.
-- Provide an independent Rust CLI that people and agents can use directly for repeatable, safe workspace operations with host-native orchestration.
-- Separate reusable system software and policies from user collaboration data. Use synthetic fixtures; no private workspace contents or history belong in the public system.
+### Independent tools
+
+- Provide a standalone Rust CLI for people and agents. Keep Hive usable across
+  IDEs, agent development environments (ADEs), model providers, Git hosts and
+  collaboration services.
+- Make [Hive Web](architecture/hive-web-mvp.md) usable directly in a browser.
+  An optional Paseo plugin can show that same app in the right-hand Explorer
+  panel. Navigation and data access stay in Hive Web, and the panel respects
+  the running app's permissions. The CLI and Web must build and run without
+  Paseo.
+- Keep agent scheduling, delegation and direct communication in the user's
+  chosen host. Allow multiple agents per workspace and concurrent sessions
+  for one agent without tying an agent to a single Project.
+- Keep local implementation, internal drafts and external publication separate.
+  Publishing requires the user's authorization. Permission to edit, test or
+  commit locally does not authorize publication. Use natural-language
+  Directives for policy without adding a policy language or approval engine.
+
+### Personal data and continuity
+
+- Keep one authoritative local Dolt database per workspace for structured
+  records and revision history. Allocate Task numbers and confirm exclusive
+  Claims there. Support concurrent sessions in one active development
+  environment per project and sequential handoff between devices. Only
+  one installation may write to a workspace at a time.
+- Keep portable agent identities in Git-tracked `SOUL.md` files. Let users
+  explicitly import and read selected conversations as UTF-8 Markdown in
+  private local storage outside Git worktrees and identity files. Exclude
+  conversations from context resolution and ordinary backups by default.
+  Allow explicit export or backup inclusion for portability.
+- Keep setup and operation lightweight with explicit configuration, optional
+  local bindings, explicit synchronization and user-controlled backup and
+  restore. Reuse existing Git credentials and repository-specific identities.
+- Keep personal records and harness assets outside external projects by
+  default. A project can remain unaware of Hive. Keep user data separate from
+  reusable software and policies. Use synthetic fixtures in the public system.
 
 ## Non-goals
 
-Hive is not a multi-user collaboration platform, team-wide project management replacement, competing agent orchestration engine, model-provider router, or identity and access management (IAM) / sandbox / credential-broker service. Hive is not a mandatory IDE or ADE, another project specification owner, a personal or environment-specific configuration manager, or an automatic synchronization service. Hive does not own IDE configuration, agent-vendor or model-provider integrations, or an external project's development harness. It is not an instant messaging or real-time communication system between agent sessions, nor implicit host capture, raw host session database reading, or a generalized execution-log or worker-session archive. It does not implement message delivery guarantees, automatic notifications, scheduling, session control, distributed lock services, automatic leases, automatic retention cleanup, or autonomous Bot memory learning. The MVP uses a local Dolt SQL Server and defers MCP, a separate Hive service, remote workspace synchronization, Bot curated Memory operations, and any wholesale Dolt redesign.
+- Hive does not replace team project management, own external project
+  specifications or configure the user's editor, agent harness or development
+  environment. It does not require teams to mirror or synchronize their data.
+- Hive does not orchestrate agents, route models, control sessions, deliver
+  messages or schedule notifications. It does not provide identity management,
+  sandboxing or credential brokering.
+- Hive does not capture sessions implicitly, read raw host session databases,
+  archive every execution or learn agent personalities autonomously.
+- The MVP uses a local Dolt SQL Server. It excludes simultaneous writes from
+  multiple installations, automatic synchronization, distributed locks,
+  automatic leases and automatic retention cleanup. It defers MCP, a separate
+  Hive service, continuous remote synchronization, curated Bot Memory
+  operations and a wholesale Dolt redesign. Preserve the pinned Memory table.
 
 ## Acceptance
 
-A usable system must demonstrate that one individual can coordinate, review, and resume work across multiple Queens, sessions, projects, and execution environments without requiring a vendor service or hosting provider. Verify scoped reads and validation, machine-readable failures, guarded mutations, deterministic domain guards, and recovery from stale or uncertain writes. Demonstrate unique Issue numbers and at most one confirmed Claim per Issue under contention in the same authoritative workspace, and reject invalid workspace or credential selections. Verify that ordinary Hive record operations and setup leave a synthetic non-adopting external project's tracked files, untracked files, Git configuration, and hooks unchanged. Exercise explicitly opted-in local bindings and repository-specific Git identities where Git assets are involved.
+Use synthetic records and executable tests for the
+[v2 acceptance matrix](architecture/dolt-mvp-contract.md#acceptance-matrix-and-evidence).
+Verify that one person can coordinate, review and resume work locally without
+selecting a Hive role or depending on a hosted service. Test optional
+integrations separately.
 
-For minimal MVP dogfooding, demonstrate with synthetic fixtures: returning to a prior preserved Queen conversation imported as user-selected UTF-8 Markdown in user-owned readable form (outside Git worktrees and Soul assets, excluded from context resolution and ordinary backups by default); resuming Overlord or Drone work from Hive records without the original worker session; operating multiple concurrent Queen sessions while keeping claims bound to execution scope; preparing proposed external changes internally and publishing externally only through authorized Queen action; and switching execution environments without losing Hive-owned work (with explicit export or backup inclusion for conversation portability). Document which role restrictions are technically enforced in the selected host versus procedural; never claim enforcement without evidence, and leave native host verification to the dedicated integration gates.
+- Create Tasks in different Areas and verify workspace-wide number uniqueness.
+  Reference the same external issue from two Tasks and confirm that completing
+  one leaves the other Task's status and the external issue unchanged.
+- Create two Tasks from the same schema. Revise one plan and check that
+  the other stays intact. Have a person read the finding and an agent
+  resume with the Task's Skills and the latest authorized revisions.
+- Verify both built-in pairs on a fresh setup. Disable each independently
+  and then both. Confirm that the choices persist, existing work remains
+  readable and a custom schema with an additional Skill still works.
+- Run concurrent sessions for the same agent. Under contention, confirm at
+  most one Claim for a Task and bind it to the winning execution. Resume work
+  from records in another session after the prior execution stops and its
+  Claim is released or recovered.
+- Build and run the CLI and Hive Web without Paseo. Test the optional
+  plugin separately by checking that the Explorer shows the same workspace
+  and respects the same access settings as the standalone browser.
+- Verify scoped reads, guarded writes, deterministic state transitions,
+  machine-readable failures and recovery from stale or uncertain writes.
+  Reject invalid workspace and credential selections.
+- Prepare changes internally and verify that external publication requires
+  authorization. Distinguish host-enforced checks from procedure and verify
+  native host behavior separately.
+- Verify that ordinary setup and record operations leave an external project's
+  tracked and untracked files, Git configuration and hooks untouched. Test
+  explicitly enabled local bindings and repository-specific Git identities.
+- Start with a fresh workspace and verify paired Dolt and Soul Git backup and
+  restore on disposable copies. Read an explicitly imported conversation and
+  verify its default exclusion from backups. Hand off the workspace without
+  losing Task identities, numbers or history. A workspace authority switch
+  requires separate explicit operator approval.
 
-Exercise a fresh Dolt workspace and verify paired Dolt and Soul Git backup and restore on disposable copies. Keep Queen conversations excluded by default unless explicitly exported or included. Use synthetic records and executable tests for the [v2 acceptance matrix](architecture/dolt-mvp-contract.md#acceptance-matrix-and-evidence). A workspace authority switch requires separate explicit operator approval.
-
-See [Architecture](architecture/README.md) for the Dolt design and workspace contract. See [Development](DEVELOPMENT.md) for implementation and verification procedures.
+See [Architecture](architecture/README.md) for the Dolt design and workspace
+contract and [Development](DEVELOPMENT.md) for verification procedures.
