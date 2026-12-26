@@ -129,7 +129,7 @@ impl<'a> Installed<'a> {
         .ok_or_else(|| {
             HiveError::new(
                 ErrorCode::NotFound,
-                "The selected Queen's Soul is missing from the asset commit.",
+                "The selected Bot's Soul is missing from the asset commit.",
             )
         })
     }

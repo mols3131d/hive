@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 
-const ACTOR: &str = "fixture-queen-registrar";
-const NAME: &str = "Synthetic Queen";
+const ACTOR: &str = "fixture-bot-registrar";
+const NAME: &str = "Synthetic Bot";
 const SOUL: &str = "synthetic private Soul body";
 
 #[test]
@@ -250,7 +250,7 @@ fn bot_register_checks_soul_and_confirms_replays_and_recovers() {
             let bot = &result["bot"];
             assert_eq!(result["asset_revision"], asset);
             assert_eq!(bot["slug"], slug);
-            assert_eq!(bot["role"], "queen");
+            assert!(bot.get("role").is_none());
             assert_eq!(bot["display_name"], NAME);
             assert_eq!(bot["status"], "active");
             assert_eq!(bot["id"], result["bot_id"]);

@@ -1,6 +1,7 @@
 mod area;
 mod artifact;
 mod bot;
+mod caller;
 mod config;
 mod context;
 mod conversation;
@@ -13,7 +14,6 @@ mod project;
 mod recovery;
 mod resource;
 mod review;
-mod role;
 mod workspace;
 
 use std::ffi::OsString;
@@ -33,12 +33,13 @@ pub(crate) use artifact::{
     ArtifactCreateArgs, ArtifactListArgs, ArtifactShowArgs, ArtifactUpdateArgs, DoltArtifactCommand,
 };
 pub(crate) use bot::{BotCommand, BotRegisterArgs, BotRetireArgs};
+pub(crate) use caller::Caller;
 pub(crate) use config::{
     ConfigCommand, ConfigExportArgs, ConfigScope, ConfigSetupArgs, ConfigShowArgs,
 };
 #[cfg(unix)]
 pub(crate) use config::{ConfigScopeArgs, TaskSchemaArgs};
-pub(crate) use context::{ContextCommand, ContextResolveArgs, ContextRole, MAX_CONTEXT_ARTIFACTS};
+pub(crate) use context::{ContextCommand, ContextResolveArgs, MAX_CONTEXT_ARTIFACTS};
 pub(crate) use conversation::{
     ConversationCommand, ConversationImportArgs, ConversationListArgs, ConversationSelectionArgs,
 };
@@ -63,15 +64,12 @@ pub(crate) use resource::{ResourceCommand, ResourceListArgs, ResourceShowArgs};
 #[cfg(target_os = "linux")]
 pub(crate) use review::Decision as ReviewDecision;
 pub(crate) use review::WriteReview;
-pub(crate) use role::AgentRole;
-#[cfg(target_os = "linux")]
-pub(crate) use role::ProjectCaller;
 pub(crate) use workspace::{BackupCommand, ValidateArgs, WorkspaceAction, WorkspaceCommand};
 #[cfg(target_os = "linux")]
 pub(crate) use workspace::{DevCommand, ReadinessArgs};
 
 pub(crate) struct Invocation {
-    pub(crate) role: Option<AgentRole>,
+    pub(crate) caller: Caller,
     pub(crate) common: CommonOptions,
     pub(crate) command: Command,
     pub(crate) command_name: String,
@@ -223,9 +221,8 @@ pub(crate) enum Command {
     Config(ConfigCommand),
     /// Draft, inspect and apply worktree Issue and Artifact files.
     ///
-    /// An operator connects the work root. Agents use --agent (Drone by default).
-    /// Agents need an assigned Overlord or Queen role to preview or apply Issue
-    /// writes and new Issue links. A Drone can edit an Issue-linked Artifact body.
+    /// An operator connects the work root. Agents use --agent for scoped
+    /// Issue and Artifact writes. Each request keeps its own revision checks.
     ///
     /// Renaming a Markdown file within its folder preserves the request ID.
     /// Removing a file leaves the Hive record intact.
@@ -240,7 +237,7 @@ pub(crate) enum Command {
     /// List or read directives.
     #[command(subcommand)]
     Directive(DirectiveCommand),
-    /// List or inspect registered Queens.
+    /// List or inspect registered Bots.
     #[command(subcommand)]
     Bot(BotCommand),
     /// Resolve the selected workspace context.
@@ -272,7 +269,7 @@ pub(crate) enum Command {
     Backup(BackupCommand),
     #[command(skip)]
     Label(LabelCommand),
-    /// Inspect preserved Queen conversations.
+    /// Inspect preserved Bot conversations.
     #[command(subcommand)]
     Conversation(ConversationCommand),
     #[command(skip)]
@@ -286,7 +283,7 @@ pub(crate) enum Command {
 }
 
 fn command_tree() -> clap::Command {
-    let cli = role::root_options(CommonArgs::augment_args(
+    let cli = caller::root_options(CommonArgs::augment_args(
         Cli::command().mut_subcommands(add_leaf_options),
     ));
     let cli = issue::add_commands(cli);
@@ -339,7 +336,7 @@ pub(crate) fn parse() -> Result<Invocation, ParseFailure> {
 pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, ParseFailure> {
     // Global clap arguments propagate values across levels. Separate declarations
     // retain every occurrence at the root and at the selected leaf.
-    let mut cli = role::configure(command_tree(), &args);
+    let mut cli = caller::configure(command_tree(), &args);
     if let Some(result) = artifact::parse(&cli, &args) {
         return result;
     }
@@ -440,23 +437,21 @@ fn parse_invocation(
             return Err("Supply common options before context or after resolve.");
         }
         let common = decode_args::<CommonArgs>(matches)?.resolve(decode_args(leaf)?)?;
-        let mut command = parse_command(matches, leaf)?;
-        command.validate_before_role(&common)?;
-        let role = role::resolve(matches)?;
-        command.assign_role(role);
+        let command = parse_command(matches, leaf)?;
+        let caller = caller::resolve(matches);
         if let Command::IssueTransition(transition) = &command
             && transition.args().review.evidence_file.is_none()
-            && transition.args().review.routine_role().is_none()
+            && !transition.args().review.routine_agent_for(caller)
             && review::inline_command(matches).is_none()
         {
             return Err("This Issue transition requires --evidence-file.");
         }
         command.validate(&common)?;
-        Ok((common, command, role))
+        Ok((common, command, caller))
     };
     match parsed() {
-        Ok((common, command, role)) => Ok(Invocation {
-            role,
+        Ok((common, command, caller)) => Ok(Invocation {
+            caller,
             common,
             command,
             command_name,
@@ -677,27 +672,6 @@ fn one_path(
 }
 
 impl Command {
-    // Preserve the custom parsers' selection errors ahead of malformed role
-    // options. Other commands validate after the role and review are assigned.
-    fn validate_before_role(&self, common: &CommonOptions) -> Result<(), &'static str> {
-        match self {
-            Self::ConversationImport(args) => args.validate(common),
-            Self::ConversationList(_) if common.project.is_some() => {
-                Err("Conversation list accepts only explicit workspace and Queen selection.")
-            }
-            Self::DoltArtifact(_) if common.project.is_some() => {
-                Err("Use Artifact --scope or --area instead of --project.")
-            }
-            Self::ProjectRead(_) if common.project.is_some() => {
-                Err("Dolt Project reads accept only an explicit local database and workspace ID.")
-            }
-            Self::ProjectWrite(_) if common.project.is_some() => Err(
-                "Project mutations require an explicit current workspace and positional record IDs.",
-            ),
-            _ => Ok(()),
-        }
-    }
-
     fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if common.work_root.is_some()
             && !matches!(
@@ -731,6 +705,19 @@ impl Command {
             return Err("This command does not accept --work-root.");
         }
         match self {
+            Self::ConversationImport(args) => args.validate(common),
+            Self::ConversationList(_) if common.project.is_some() => {
+                Err("Conversation list accepts only explicit workspace and Bot selection.")
+            }
+            Self::DoltArtifact(_) if common.project.is_some() => {
+                Err("Use Artifact --scope or --area instead of --project.")
+            }
+            Self::ProjectRead(_) if common.project.is_some() => {
+                Err("Dolt Project reads accept only an explicit local database and workspace ID.")
+            }
+            Self::ProjectWrite(_) if common.project.is_some() => Err(
+                "Project mutations require an explicit current workspace and positional record IDs.",
+            ),
             #[cfg(target_os = "linux")]
             Self::Dev(_) if common.workspace.is_some() || common.project.is_some() => {
                 Err("Development commands do not accept workspace or project overrides.")

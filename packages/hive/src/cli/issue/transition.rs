@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Args;
 
-use crate::cli::{AgentRole, DoltTargetArgs, WriteReview};
+use crate::cli::{DoltTargetArgs, WriteReview};
 
 pub(crate) enum IssueTransitionCommand {
     Select(IssueTransitionArgs),
@@ -31,20 +31,18 @@ impl IssueTransitionCommand {
         }
     }
 
-    pub(in crate::cli) fn assign_role(&mut self, role: Option<AgentRole>) {
+    pub(in crate::cli) fn review_mut(&mut self) -> &mut WriteReview {
         let args = match self {
             Self::Select(args) => args,
             Self::Claim(args) => &mut args.transition,
             Self::Cancel(args) | Self::Reopen(args) => &mut args.transition,
-            Self::Release(args) => &mut args.stopped.claim_args.transition,
-            // Recovery always requires a reviewed decision for the stopped Claim.
-            Self::Recover(_) => return,
+            Self::Release(args) | Self::Recover(args) => &mut args.stopped.claim_args.transition,
             Self::Submit(args) => &mut args.stopped.claim_args.transition,
             Self::SubmitEpic(args) => &mut args.transition,
             Self::RequestChanges(args) => &mut args.transition,
             Self::Accept(args) => &mut args.review.transition,
         };
-        args.review.role = role;
+        &mut args.review
     }
 }
 

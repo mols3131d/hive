@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 #[ignore = "requires pinned Dolt and Git, local TCP, Linux pidfds and ext4 outside Git"]
-fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
+fn bot_retire_preserves_both_conversations_and_the_bot_asset() {
     let fixture = Fixture::initialize(&seed_sql(CASE_INSENSITIVE));
     let workspace_id = id(1);
     let bot = id(15);
@@ -14,7 +14,7 @@ fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
     register_fixture(&fixture, &workspace, &state);
     let assets = workspace.join("assets");
     let soul = assets.join("bots/fixture/SOUL.md");
-    let soul_bytes = b"# Synthetic Queen\r\nPortable purpose.\r\n";
+    let soul_bytes = b"# Synthetic Bot\r\nPortable purpose.\r\n";
     fs::create_dir_all(soul.parent().unwrap()).unwrap();
     fs::write(&soul, soul_bytes).unwrap();
     let path = std::env::var_os("PATH").unwrap();
@@ -38,7 +38,7 @@ fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
     };
     git(&["init", "-q"]);
     git(&["add", "."]);
-    git(&["commit", "-qm", "Synthetic Queen asset"]);
+    git(&["commit", "-qm", "Synthetic Bot asset"]);
     let asset_head = git(&["rev-parse", "HEAD"]);
     let asset_index = fs::read(assets.join(".git/index")).unwrap();
 
@@ -190,7 +190,7 @@ fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
         assert_eq!(active["data"]["bot"]["revision"], revision);
         assert_eq!(active["data"]["bot"]["status"], "active");
 
-        // The committed holder is opaque even though it does not resemble the Queen UUID.
+        // The committed holder is opaque even though it does not resemble the Bot UUID.
         let claimed = head();
         assert_eq!(
             retire(&request, &revision, &claimed.0, "", 5)["error"]["code"],
@@ -284,6 +284,7 @@ fn bot_retire_preserves_both_conversations_and_the_queen_asset() {
         assert_eq!(retired["data"]["base_commit"], before.0);
         let result = &retired["data"]["result"];
         assert_eq!(result["bot"]["id"], bot);
+        assert!(result["bot"].get("role").is_none());
         assert_eq!(result["bot"]["status"], "retired");
         assert_ne!(result["bot_revision"], revision);
         assert_eq!(

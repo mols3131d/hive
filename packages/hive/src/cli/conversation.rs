@@ -10,9 +10,9 @@ use super::{
 
 #[derive(Subcommand)]
 pub(crate) enum ConversationCommand {
-    /// Show one preserved Queen conversation.
+    /// Show one preserved Bot conversation.
     Show(ConversationSelectionArgs),
-    /// Export one preserved Queen conversation to a new Markdown file.
+    /// Export one preserved Bot conversation to a new Markdown file.
     Export {
         #[command(flatten)]
         selection: ConversationSelectionArgs,
@@ -24,7 +24,7 @@ pub(crate) enum ConversationCommand {
 
 #[derive(Args)]
 pub(crate) struct ConversationSelectionArgs {
-    /// Canonical lowercase UUIDv7 of the registered Queen.
+    /// Canonical lowercase UUIDv7 of the registered Bot.
     #[arg(long, value_name = "UUID", allow_negative_numbers = true)]
     pub(crate) bot: Option<OsString>,
     /// Canonical lowercase UUIDv7 of the preserved conversation.
@@ -36,7 +36,7 @@ pub(crate) struct ConversationSelectionArgs {
 
 #[derive(Args)]
 pub(crate) struct ConversationListArgs {
-    /// Canonical lowercase UUIDv7 of the registered Queen.
+    /// Canonical lowercase UUIDv7 of the registered Bot.
     #[arg(long, value_name = "UUID", allow_negative_numbers = true)]
     pub(crate) bot: Option<OsString>,
     /// Page size (default 25, maximum 100).
@@ -51,7 +51,7 @@ pub(crate) struct ConversationListArgs {
 
 #[derive(Args)]
 pub(crate) struct ConversationImportArgs {
-    /// Canonical lowercase UUIDv7 of the active registered Queen.
+    /// Canonical lowercase UUIDv7 of the active registered Bot.
     #[arg(long, value_name = "UUID", allow_negative_numbers = true)]
     pub(crate) bot: Option<OsString>,
     /// Read Markdown from this regular file.
@@ -90,7 +90,7 @@ impl ConversationCommand {
 impl ConversationImportArgs {
     pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if common.project.is_some() {
-            return Err("Conversation import accepts only explicit workspace and Queen selection.");
+            return Err("Conversation import accepts only explicit workspace and Bot selection.");
         }
         if self.file.is_some() == self.stdin {
             return Err("Conversation import requires exactly one of --file or --stdin.");
@@ -180,10 +180,10 @@ pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
             )
     };
     let list =
-        ConversationListArgs::augment_args(leaf("list", "List published metadata for one Queen."));
+        ConversationListArgs::augment_args(leaf("list", "List published metadata for one Bot."));
     let import = ConversationImportArgs::augment_args(leaf(
         "import",
-        "Import explicitly selected Markdown for an active registered Queen.",
+        "Import explicitly selected Markdown for an active registered Bot.",
     ));
     cli.mut_subcommand("conversation", |command| {
         command

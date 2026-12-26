@@ -475,7 +475,7 @@ fn artifact_create_confirms_replays_and_recovers() {
         };
         publish(&withdrawn);
         assert_eq!(run(&original, 7)["error"]["code"], "AUTHORITY_UNVERIFIED");
-        // A role assignment cannot turn a revoked delegation into a routine replay.
+        // An agent cannot replay a revoked delegation as a routine write.
         let mut routine = vec!["--agent"];
         routine.extend_from_slice(&original[..original.len() - 8]);
         routine.extend_from_slice(&original[original.len() - 4..]);

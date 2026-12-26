@@ -132,7 +132,6 @@ impl<'a> Request<'a> {
 mod tests {
     use super::super::evidence::{Proof, ReviewBinding, RoutineTransition};
     use super::*;
-    use crate::cli::AgentRole;
 
     #[test]
     fn routine_review_binds_observation_and_cannot_be_supplied_as_a_decision() {
@@ -166,10 +165,9 @@ mod tests {
             fingerprint
         );
 
-        let proof = |role, reviewer: &str| {
+        let proof = |reviewer: &str| {
             Proof::Routine(Box::new(RoutineTransition {
                 routine: writes::Routine::new(
-                    role,
                     Kind::Transition(request.operation),
                     request.workspace,
                     request.actor,
@@ -185,7 +183,7 @@ mod tests {
                 }),
             }))
         };
-        let valid = proof(AgentRole::Overlord, request.actor);
+        let valid = proof(request.actor);
         assert!(request.verify(&valid, &fingerprint, now).is_ok());
         assert!(
             request
@@ -194,14 +192,18 @@ mod tests {
         );
         assert!(
             request
-                .verify(&proof(AgentRole::Queen, "different"), &fingerprint, now)
+                .verify(&proof("different"), &fingerprint, now)
                 .is_err()
         );
-        assert!(
-            request
-                .verify(&proof(AgentRole::Drone, request.actor), &fingerprint, now)
-                .is_err()
-        );
+        let mut legacy = json!(valid);
+        legacy["routine"].as_object_mut().unwrap().remove("caller");
+        legacy["routine"]["version"] = json!(2);
+        for (role, allowed) in [("drone", false), ("overlord", true)] {
+            legacy["routine"]["role"] = json!(role);
+            let proof = Proof::Routine(serde_json::from_value(legacy.clone()).unwrap());
+            assert_eq!(request.verify(&proof, &fingerprint, now).is_ok(), allowed);
+            assert_eq!(json!(proof.references())["role"], role);
+        }
         let supplied = json!({"decision": "allow", "evidence": valid}).to_string();
         assert!(serde_json::from_str::<Decision<Evidence>>(&supplied).is_err());
     }

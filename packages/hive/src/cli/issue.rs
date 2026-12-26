@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clap::{ArgMatches, Args, Subcommand};
 
 use super::{
-    AgentRole, Cli, Command, CommonOptions, DoltTargetArgs, WriteReview, add_leaf_options,
+    Caller, Cli, Command, CommonOptions, DoltTargetArgs, WriteReview, add_leaf_options,
     decode_args, defer_project_check,
 };
 #[cfg(target_os = "linux")]
@@ -216,7 +216,7 @@ pub(crate) struct IssueDependencyArgs {
     #[arg(long, required = true)]
     pub(crate) evidence_file: Option<PathBuf>,
     #[arg(skip)]
-    pub(crate) role: Option<AgentRole>,
+    pub(crate) caller: Caller,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
 }
@@ -257,7 +257,7 @@ pub(crate) struct IssueParentArgs {
     #[arg(long, required = true)]
     pub(crate) evidence_file: Option<PathBuf>,
     #[arg(skip)]
-    pub(crate) role: Option<AgentRole>,
+    pub(crate) caller: Caller,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
 }

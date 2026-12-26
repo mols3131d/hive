@@ -19,8 +19,8 @@ impl Workspace {
     fn new(id: String, active: &str, retired: &str) -> Self {
         let fixture = Fixture::initialize(&format!(
             "{}\nINSERT INTO bots VALUES
-            ('{active}', 'active', 'Synthetic active Queen', '{active}', NULL),
-            ('{retired}', 'retired', 'Synthetic retired Queen', '{retired}', '2026-01-01');",
+            ('{active}', 'active', 'Synthetic active Bot', '{active}', NULL),
+            ('{retired}', 'retired', 'Synthetic retired Bot', '{retired}', '2026-01-01');",
             empty_seed_sql(CASE_INSENSITIVE).replace(&super::id(1), &id)
         ));
         let root = fixture.root.join("workspace");
@@ -352,8 +352,8 @@ fn configured_conversation_pairs_runtime_and_private_storage() {
     let next = report(first.invoke(&continuation), None, &redacted);
     assert_ne!(next["data"]["items"][0], page["data"]["items"][0]);
     let copy = first.root.with_file_name("inactive-copy");
-    let copy_queen = copy.join("conversations/bots").join(&active);
-    fs::create_dir_all(&copy_queen).unwrap();
+    let copy_bot = copy.join("conversations/bots").join(&active);
+    fs::create_dir_all(&copy_bot).unwrap();
     fs::copy(
         first.root.join("hive-workspace.yml"),
         copy.join("hive-workspace.yml"),
@@ -361,7 +361,7 @@ fn configured_conversation_pairs_runtime_and_private_storage() {
     .unwrap();
     fs::copy(
         &active_file,
-        copy_queen.join(active_file.file_name().unwrap()),
+        copy_bot.join(active_file.file_name().unwrap()),
     )
     .unwrap();
     let (user, password) = fixture_credentials(&first.state, "reader");

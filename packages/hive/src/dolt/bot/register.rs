@@ -197,7 +197,7 @@ impl<'a> Mutation for Register<'a> {
         if existing.is_some() {
             return Err(HiveError::new(
                 ErrorCode::AlreadyExists,
-                "The selected Queen slug is already registered, including retired Queens.",
+                "The selected Bot slug is already registered, including retired Bots.",
             ));
         }
         PinnedAssets::open(&self.workspace.root, &self.args.asset_revision)
@@ -221,7 +221,7 @@ impl<'a> Mutation for Register<'a> {
         let bytes = assets.read_blob(Path::new(&relative))?.ok_or_else(|| {
             HiveError::new(
                 ErrorCode::NotFound,
-                "The selected Queen's Soul is missing from the asset commit.",
+                "The selected Bot's Soul is missing from the asset commit.",
             )
         })?;
         soul_body(&bytes, self.workspace.workspace_id(), &bot)?;

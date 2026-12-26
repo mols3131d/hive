@@ -6,7 +6,7 @@ fn hash(bytes: &[u8]) -> String {
 
 #[test]
 #[ignore = "requires pinned Dolt, local TCP and Linux pidfds"]
-fn installed_agent_roles_preserve_ordinary_workflow() {
+fn installed_agent_preserves_ordinary_workflow() {
     let workspace = id(1);
     let area = id(2);
     let revision = id(4);
@@ -96,10 +96,10 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             );
             output
         };
-        let run = |role: &[&str], args: &[&str], expected| -> Value {
+        let run = |caller: &[&str], args: &[&str], expected| -> Value {
             let args: Vec<_> = ["--json"]
                 .into_iter()
-                .chain(role.iter().copied())
+                .chain(caller.iter().copied())
                 .chain(args.iter().copied())
                 .collect();
             let output = invoke(&args);
@@ -111,12 +111,8 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             }
             report
         };
-        let roles: [&[&str]; 4] = [
-            &[],
-            &["--agent"],
-            &["--agent", "--agent-role", "queen"],
-            &["--agent", "--agent-role", "overlord"],
-        ];
+        let operator = &[][..];
+        let agent = &["--agent"][..];
         let endpoint = [
             "--workspace-id",
             &workspace,
@@ -126,17 +122,17 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             &port,
         ];
         let explicit_show = [["issue", "show", "#1"].as_slice(), &endpoint].concat();
-        let expected_show = run(roles[0], &explicit_show, 0);
+        let expected_show = run(operator, &explicit_show, 0);
         assert_eq!(expected_show["data"]["issue"]["parent_id"], hidden);
         assert_eq!(expected_show["data"]["claim_id"], claim);
-        for role in roles {
-            assert_eq!(run(role, &explicit_show, 0), expected_show);
+        for caller in [operator, agent] {
+            assert_eq!(run(caller, &explicit_show, 0), expected_show);
             assert_eq!(
-                run(role, &["--work-root", ".", "issue", "show", &issue], 0),
+                run(caller, &["--work-root", ".", "issue", "show", &issue], 0),
                 expected_show
             );
             assert_eq!(
-                run(role, &["--work-root", ".", "issue", "list"], 0)["data"]["items"]
+                run(caller, &["--work-root", ".", "issue", "list"], 0)["data"]["items"]
                     .as_array()
                     .unwrap()
                     .len(),
@@ -144,25 +140,25 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             );
             assert_eq!(
                 run(
-                    role,
+                    caller,
                     &["--work-root", ".", "issue", "list", "--project", &other],
                     0
                 )["data"]["items"][0]["id"],
                 hidden
             );
-            run(role, &["--work-root", ".", "issue", "ready"], 0);
-            run(role, &["--work-root", ".", "issue", "blocked"], 0);
-            run(role, &["--work-root", ".", "project", "show"], 0);
+            run(caller, &["--work-root", ".", "issue", "ready"], 0);
+            run(caller, &["--work-root", ".", "issue", "blocked"], 0);
+            run(caller, &["--work-root", ".", "project", "show"], 0);
             run(
-                role,
+                caller,
                 &[["project", "list"].as_slice(), &endpoint].concat(),
                 0,
             );
         }
-        let page = run(roles[1], &["issue", "list", "--limit", "1"], 0);
+        let page = run(agent, &["issue", "list", "--limit", "1"], 0);
         let cursor = page["data"]["next_cursor"].as_str().unwrap();
         let second_page = run(
-            roles[1],
+            agent,
             &["issue", "list", "--limit", "1", "--cursor", cursor],
             0,
         );
@@ -225,7 +221,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         };
         use serde_json::json;
 
-        let artifact_body = "Synthetic Drone result";
+        let artifact_body = "Synthetic agent result";
         fs::write(&artifact_file, artifact_body).unwrap();
         let artifact_request = id(30);
         authorize(
@@ -246,7 +242,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         );
         let area_match = format!("{area}={revision}");
         let artifact = run(
-            roles[1],
+            agent,
             &[
                 "artifact",
                 "create",
@@ -271,10 +267,10 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         );
         let artifact_id = artifact["data"]["result"]["artifact_id"].as_str().unwrap();
         let artifact_scope = format!("area:{area}");
-        for role in roles {
+        for caller in [operator, agent] {
             assert_eq!(
                 run(
-                    role,
+                    caller,
                     &["artifact", "show", artifact_id, "--scope", &artifact_scope],
                     0
                 )["data"]["artifact"]["body"],
@@ -282,7 +278,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             );
             assert_eq!(
                 run(
-                    role,
+                    caller,
                     &[
                         ["artifact", "list", "--scope", &artifact_scope].as_slice(),
                         &endpoint
@@ -333,7 +329,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             "--evidence-file",
             evidence,
         ];
-        let confirmed_artifact = run(roles[3], &update_artifact, 0);
+        let confirmed_artifact = run(agent, &update_artifact, 0);
         assert_eq!(confirmed_artifact["data"]["outcome"], "confirmed");
         let explicit_artifact = [
             ["--workspace", root.to_str().unwrap()].as_slice(),
@@ -341,7 +337,7 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             &endpoint,
         ]
         .concat();
-        let replayed_artifact = run(roles[2], &explicit_artifact, 0);
+        let replayed_artifact = run(agent, &explicit_artifact, 0);
         assert_eq!(replayed_artifact["data"]["outcome"], "replayed");
         assert_eq!(
             replayed_artifact["data"]["confirmed_commit"],
@@ -392,15 +388,30 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         ]
         .concat();
         let before_denial = storage_state(&mut connection);
-        run(roles[1], &update, 6);
-        run(roles[1], &explicit_update, 6);
-        let denied_registered = invoke(&[["--agent"].as_slice(), &update].concat());
+        let inline = [
+            &update[..update.len() - 2],
+            &["--decision", "allow", "--review-id", "forbidden"],
+        ]
+        .concat();
+        let explicit_inline = [
+            ["--workspace", workspace_path].as_slice(),
+            &inline,
+            &endpoint,
+        ]
+        .concat();
+        run(agent, &inline, 6);
+        run(agent, &explicit_inline, 6);
+        for original in [&update[..], &explicit_update] {
+            let retired = run(&["--agent", "--agent-role", "overlord"], original, 2);
+            assert_eq!(retired["error"]["code"], "INVALID_ARGUMENT");
+        }
+        let denied_registered = invoke(&[agent, &inline].concat());
         assert_eq!(denied_registered.status.code(), Some(6));
         assert_eq!(
             serde_json::from_slice::<Value>(&denied_registered.stdout).unwrap()["error"]["code"],
             "UNAUTHORIZED"
         );
-        let denied_explicit = invoke(&[["--agent"].as_slice(), &explicit_update].concat());
+        let denied_explicit = invoke(&[agent, &explicit_inline].concat());
         assert_eq!(denied_explicit.status.code(), Some(6));
         assert!(denied_explicit.stdout.is_empty());
         assert!(
@@ -410,30 +421,30 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
         );
 
         assert_eq!(storage_state(&mut connection), before_denial);
-        let confirmed = run(roles[3], &update, 0);
+        let confirmed = run(agent, &update, 0);
         assert_eq!(confirmed["data"]["outcome"], "confirmed");
         let after_write = storage_state(&mut connection);
         let receipt = stored_receipt(&mut connection, &update_request);
-        let replay = run(roles[2], &explicit_update, 0);
+        let replay = run(agent, &explicit_update, 0);
         assert_eq!(replay["data"]["outcome"], "replayed");
         assert_eq!(
             replay["data"]["confirmed_commit"],
             confirmed["data"]["confirmed_commit"]
         );
-        assert_eq!(run(roles[0], &explicit_update, 0)["data"], replay["data"]);
+        assert_eq!(run(operator, &explicit_update, 0)["data"], replay["data"]);
 
         let marker = state.join("pending-request.json");
         record_intent(&state, &json!({"fixture": "must be preserved"}));
         let marker_bytes = fs::read(&marker).unwrap();
-        run(roles[1], &update, 6);
-        run(roles[1], &explicit_update, 6);
+        run(agent, &inline, 6);
+        run(agent, &explicit_inline, 6);
         assert_eq!(fs::read(&marker).unwrap(), marker_bytes);
         fs::remove_file(&marker).unwrap();
         assert_eq!(stored_receipt(&mut connection, &update_request), receipt);
         assert_eq!(storage_state(&mut connection), after_write);
 
         let project_request = id(32);
-        let project_name = "Synthetic Queen project";
+        let project_name = "Synthetic agent project";
         authorize(
             &project_request,
             "project.create",
@@ -452,11 +463,17 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             "--evidence-file",
             evidence,
         ];
-        for role in [roles[1], roles[3]] {
-            run(role, &create, 6);
-        }
+        run(
+            agent,
+            &[
+                &create[..create.len() - 2],
+                &["--decision", "allow", "--review-id", "forbidden"],
+            ]
+            .concat(),
+            6,
+        );
         assert_eq!(storage_state(&mut connection), after_write);
-        let project_result = run(roles[2], &create, 0);
+        let project_result = run(agent, &create, 0);
         assert_eq!(project_result["data"]["outcome"], "confirmed");
         let new_project = project_result["data"]["result"]["project_id"]
             .as_str()
@@ -506,11 +523,17 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             evidence,
         ];
         let before_add = storage_state(&mut connection);
-        for role in [roles[1], roles[3]] {
-            run(role, &add, 6);
-        }
+        run(
+            agent,
+            &[
+                &add[..add.len() - 2],
+                &["--decision", "allow", "--review-id", "forbidden"],
+            ]
+            .concat(),
+            6,
+        );
         assert_eq!(storage_state(&mut connection), before_add);
-        assert_eq!(run(roles[2], &add, 0)["data"]["outcome"], "confirmed");
+        assert_eq!(run(agent, &add, 0)["data"]["outcome"], "confirmed");
 
         let release_request = id(35);
         let release = [
@@ -537,9 +560,13 @@ fn installed_agent_roles_preserve_ordinary_workflow() {
             &release_request,
         ];
         let before_release = storage_state(&mut connection);
-        run(roles[1], &release, 6);
+        let without_stop = [&release[..9], &release[13..]].concat();
+        assert_eq!(
+            run(agent, &without_stop, 2)["error"]["code"],
+            "INVALID_ARGUMENT"
+        );
         assert_eq!(storage_state(&mut connection), before_release);
-        assert_eq!(run(roles[3], &release, 0)["data"]["outcome"], "confirmed");
+        assert_eq!(run(agent, &release, 0)["data"]["outcome"], "confirmed");
         assert_eq!(
             stored_receipt(&mut connection, &release_request).0,
             "issue.release"

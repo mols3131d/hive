@@ -2,14 +2,14 @@
 //! between deciding which operation is permitted and hashing the input.
 use std::path::Path;
 
-use crate::cli::{AgentRole, WriteReview, draft::Record};
+use crate::cli::{WriteReview, draft::Record};
 use crate::dolt::{
     DoltSuccess,
     artifact::{self, linked},
     issue,
     writes::{TextInput, invalid},
 };
-use crate::error::{ErrorCode, HiveError};
+use crate::error::HiveError;
 
 use super::{
     Context,
@@ -22,16 +22,6 @@ pub(super) enum Mode<'a> {
 }
 
 impl Draft {
-    pub(super) fn authorize(&self, role: Option<AgentRole>) -> Result<(), HiveError> {
-        if self.writes_issue() && role.is_some_and(|role| !role.issue_write()) {
-            return Err(HiveError::new(
-                ErrorCode::Unauthorized,
-                "This draft requires Issue write permission.",
-            ));
-        }
-        Ok(())
-    }
-
     pub(super) fn request(
         &self,
         ctx: &Context<'_>,
@@ -39,14 +29,13 @@ impl Draft {
         mode: Mode<'_>,
     ) -> Result<DoltSuccess, HiveError> {
         self.validate(ctx.workspace.workspace_id(), ctx.area)?;
-        self.authorize(ctx.role)?;
         let changes = self.changes();
         if changes.is_empty() {
             return Err(invalid("The draft has no changes."));
         }
         let h = &self.header;
         let review = WriteReview {
-            role: ctx.role,
+            caller: ctx.caller,
             draft_preview: matches!(mode, Mode::Preview),
             evidence_file: match mode {
                 Mode::Apply(Some(path)) => Some(path.to_owned()),

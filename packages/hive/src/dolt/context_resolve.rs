@@ -2,23 +2,13 @@
 
 use std::path::Path;
 
-use crate::cli::{CommonOptions, ContextResolveArgs, ContextRole};
+use crate::cli::{CommonOptions, ContextResolveArgs};
 use crate::error::{ErrorCode, HiveError};
 
 use super::{DoltFailure, DoltSuccess, DoltTarget, is_uuid, is_uuid_v7};
 
 const DEFAULT_BUDGET: usize = 32 * 1024;
 const MAX_BUDGET: usize = 64 * 1024;
-
-impl ContextRole {
-    pub(super) fn policy_name(self) -> &'static str {
-        match self {
-            Self::Queen => "Queen",
-            Self::Overlord => "Overlord",
-            Self::Drone => "Drone",
-        }
-    }
-}
 
 pub(crate) fn resolve(
     common: &CommonOptions,
@@ -51,7 +41,6 @@ struct ValidatedRequest<'a> {
     policy_root: &'a Path,
     asset_commit: Option<&'a str>,
     actor_ref: &'a str,
-    role: ContextRole,
     bot_id: Option<&'a str>,
     area: Option<&'a str>,
     project: Option<&'a str>,
@@ -147,14 +136,6 @@ fn validate_request<'a>(
             "Select an Area, Project, or Issue explicitly.",
         ));
     }
-    let role = match (args.bot.as_ref(), args.role) {
-        (Some(_), Some(ContextRole::Overlord | ContextRole::Drone)) => {
-            return Err(invalid("A registered Bot requires the Queen role."));
-        }
-        (Some(_), _) => ContextRole::Queen,
-        (None, Some(role)) => role,
-        (None, None) => return Err(invalid("Select a role or a registered Queen.")),
-    };
     let budget = match args.budget.as_deref() {
         Some(value) => value
             .parse::<usize>()
@@ -167,7 +148,6 @@ fn validate_request<'a>(
         policy_root: args.policy_root.as_deref().expect("validated policy root"),
         asset_commit: args.asset_commit.as_deref(),
         actor_ref: actor,
-        role,
         bot_id: args.bot.as_deref(),
         area: args.area.as_deref(),
         project,
@@ -216,7 +196,7 @@ fn resolve_workspace(
     use serde_json::json;
 
     let policy_revision = workspace.policy_revision();
-    let policy = local_path::current_dir()
+    local_path::current_dir()
         .and_then(|cwd| {
             local_path::resolve_path(
                 request.policy_root,
@@ -224,19 +204,9 @@ fn resolve_workspace(
                 local_path::absolute_env("HOME").as_deref(),
             )
         })
-        .and_then(|root| read_role(&root, policy_revision, request.role))
+        .and_then(|root| verify_policy(&root, policy_revision))
         .map_err(DoltFailure::without_context)?;
     let context = json!({"policy_revision": policy_revision});
-    if !request.list_handoffs && policy.len() > request.budget {
-        return Err(DoltFailure::with_context(
-            context,
-            HiveError::new(
-                ErrorCode::ContextLimit,
-                "The required Role policy exceeds the inline context budget.",
-            )
-            .context_limit_ref("role", request.role.policy_name()),
-        ));
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use super::context_evidence::EvidenceFile;
@@ -258,7 +228,6 @@ fn resolve_workspace(
                     snapshot,
                     workspace,
                     asset_commit,
-                    &policy,
                     evidence.as_ref(),
                     observe_time()?,
                 )
@@ -308,7 +277,6 @@ impl ValidatedRequest<'_> {
         snapshot: &mut super::Snapshot,
         workspace: &crate::workspace::config::Candidate,
         asset_commit: &str,
-        policy: &str,
         evidence: Option<&super::context_evidence::EvidenceFile>,
         observed_at: time::OffsetDateTime,
     ) -> Result<DoltSuccess, HiveError> {
@@ -329,9 +297,7 @@ impl ValidatedRequest<'_> {
                 actor_ref: self.actor_ref,
                 bot_id: self.bot_id,
                 invocation_id: self.invocation_id.unwrap_or_default(),
-                role: self.role,
                 policy_revision: workspace.policy_revision(),
-                role_body: policy,
                 budget: self.budget,
                 cursor: self.cursor,
                 observed_at,
@@ -342,7 +308,7 @@ impl ValidatedRequest<'_> {
 }
 
 /// Use only the existing reference discovery path. It checks exact membership,
-/// the Role, optional Queen, pinned assets and applicable Directive receipts.
+/// the policy pin, optional Bot, pinned assets and applicable Directive receipts.
 /// No invocation or body selection is supplied or returned.
 #[cfg(target_os = "linux")]
 pub(super) fn verify_references(
@@ -355,7 +321,6 @@ pub(super) fn verify_references(
     let context = ContextResolveArgs {
         policy_root: Some(args.policy_root.clone()),
         actor: Some(args.actor.clone()),
-        role: Some(args.role),
         bot: args.bot.clone(),
         area: Some(args.area.clone()),
         issue: Some(args.issue.clone()),
@@ -365,11 +330,7 @@ pub(super) fn verify_references(
         ..Default::default()
     };
     let request = validate_request(common, &context)?;
-    let policy = read_role(
-        request.policy_root,
-        workspace.policy_revision(),
-        request.role,
-    )?;
+    verify_policy(request.policy_root, workspace.policy_revision())?;
     let evidence = request
         .evidence_file
         .map(super::context_evidence::EvidenceFile::read)
@@ -378,7 +339,6 @@ pub(super) fn verify_references(
         snapshot,
         workspace,
         &args.asset_commit,
-        &policy,
         evidence.as_ref(),
         observed_at,
     )?;
@@ -414,13 +374,13 @@ fn preflight(
 }
 
 #[cfg(unix)]
-fn read_role(root: &Path, pinned: &str, role: ContextRole) -> Result<String, HiveError> {
+fn verify_policy(root: &Path, pinned: &str) -> Result<(), HiveError> {
     use crate::config_git;
 
     let unavailable = || {
         HiveError::new(
             ErrorCode::PolicyUnavailable,
-            "The required local Role policy is unavailable.",
+            "The required local policy contract is unavailable.",
         )
     };
     let repository = config_git::verify_workspace(root).map_err(|_| unavailable())?;
@@ -431,8 +391,7 @@ fn read_role(root: &Path, pinned: &str, role: ContextRole) -> Result<String, Hiv
             "The installed policy commit differs from the workspace descriptor pin.",
         ));
     }
-    // The adopted contract owns the role table and the shared identity rules.
-    // Read that section from the exact commit, independent of working files.
+    // Verify the committed contract without injecting its contents into Context.
     let bytes = config_git::read_blob(
         &repository.root,
         installed,
@@ -441,24 +400,10 @@ fn read_role(root: &Path, pinned: &str, role: ContextRole) -> Result<String, Hiv
     .map_err(|_| unavailable())?
     .ok_or_else(unavailable)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| unavailable())?;
-    let (_, section) = text
-        .split_once("\n### Bot and curated memory\n")
-        .ok_or_else(unavailable)?;
-    let (body, _) = section
-        .split_once("\n#### Continuity boundaries and proposed MVP scope\n")
-        .ok_or_else(unavailable)?;
-    let body = body.trim();
-    let prefix = format!("| {} |", role.policy_name());
-    if body.contains('\0')
-        || body
-            .lines()
-            .filter(|line| line.starts_with(&prefix))
-            .count()
-            != 1
-    {
+    if text.trim().is_empty() || text.contains('\0') {
         return Err(unavailable());
     }
-    Ok(body.to_owned())
+    Ok(())
 }
 
 fn invalid(message: &'static str) -> HiveError {

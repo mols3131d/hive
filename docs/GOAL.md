@@ -49,8 +49,7 @@ for the Lite document set, settings and migration rules.
 
 ## Collaboration through records
 
-Hive will remove the Queen, Overlord and Drone roles. Users can delegate work
-through their chosen tools without reproducing an agent hierarchy inside Hive.
+Users delegate work through their chosen tools without selecting a Hive role.
 Hive records the actor responsible for each action. An exclusive Claim
 identifies the execution currently responsible for a Task. A replacement can
 resume from progress notes, decisions, Artifacts, verification evidence and
@@ -58,13 +57,15 @@ handoffs without the original session or access to its chat history.
 
 **Current implementation.** The CLI and storage still use `Issue` for a Task.
 The CLI can [preview Task schemas](architecture/tasks.md#choose-a-schema).
-It includes the [two workflow Skills](architecture/tasks.md#read-the-bundled-skills).
-Creating Tasks and using those Skills through an agent host remain separate work.
-The CLI still enforces [role restrictions](../packages/hive/src/cli/role.rs).
-See [#34](https://github.com/mols3131d/hive-system/issues/34) and
-[#132](https://github.com/mols3131d/hive-system/issues/132) for the earlier
-identity and reporting decisions. Removing roles grants no new permission
-to read private records or publish externally.
+It includes the [two workflow Skills](architecture/tasks.md#read-the-bundled-skills)
+and [returns saved definitions](architecture/tasks.md#inspect-a-handoff).
+Creating Tasks with a schema remains separate work.
+The CLI distinguishes [operator and agent calls](architecture/dolt-mvp-contract.md#callers-and-routine-work).
+Agents keep `--agent` on every call. An assignment grants no additional
+access to private records or authority to publish externally.
+[#183](https://github.com/mols3131d/hive/issues/183) updates the earlier
+identity and reporting decisions in [#34](https://github.com/mols3131d/hive-system/issues/34)
+and [#132](https://github.com/mols3131d/hive-system/issues/132).
 
 ## Outcomes
 

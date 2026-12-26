@@ -20,4 +20,15 @@ covers browser support, frontend dependencies and CJK Markdown.
 
 ## Dolt v2 development baseline
 
-The operator adopted Dolt v2 for MVP development in [#22](https://github.com/mols3131d/hive-system/issues/22#issuecomment-7198810176), and [#34](https://github.com/mols3131d/hive-system/issues/34) reconciles the v2 product identity, Queen–Overlord–Drone roles, external representation boundary, explicit user-selected Queen conversation import/read boundary, and proposed MVP deferral of Bot curated Memory operations on top of that baseline without altering the initial schema migration, stable IDs, or domain guards. Read the [Dolt architecture](dolt-redesign.md) for the Area and Issue model, role/continuity boundaries, and storage ownership, the [MVP contract](dolt-mvp-contract.md) for domain operations, open implementation questions, and acceptance, the [workspace layout and local file contract](dolt-workspace-contract.md) for the v2 descriptor, XDG configuration, local bindings, runtime state, and private Queen conversation files, and the [relational schema](dolt-schema.md) for tables, constraints and validation. Begin with [read-only schema and record validation (#10)](https://github.com/mols3131d/hive-system/issues/10) and follow the [delivery order and acceptance plan (#15)](https://github.com/mols3131d/hive-system/issues/15).
+The operator adopted Dolt v2 in [#22](https://github.com/mols3131d/hive-system/issues/22#issuecomment-7198810176).
+[#34](https://github.com/mols3131d/hive-system/issues/34) established the identity,
+conversation and continuity boundaries. [#183](https://github.com/mols3131d/hive/issues/183)
+removes agent roles while preserving the initial migration, stable IDs and domain guards.
+
+- [Dolt architecture](dolt-redesign.md) covers Areas, Issues, continuity and storage ownership.
+- [MVP contract](dolt-mvp-contract.md) covers callers, domain operations, open questions and acceptance.
+- [Workspace contract](dolt-workspace-contract.md) covers the descriptor, XDG configuration, local bindings, runtime state and private conversations.
+- [Relational schema](dolt-schema.md) covers tables, constraints and validation.
+
+Begin with [read-only schema and record validation (#10)](https://github.com/mols3131d/hive-system/issues/10)
+and follow the [delivery order and acceptance plan (#15)](https://github.com/mols3131d/hive-system/issues/15).

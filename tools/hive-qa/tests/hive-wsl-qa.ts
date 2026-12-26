@@ -69,7 +69,7 @@ function invoke(
   if (child.error) throw child.error;
   assert.equal(child.status, expected, child.stderr);
   console.log(`${label} PASS`);
-  return expected === 0 || expected === 6
+  return expected === 0 || expected === 3
     ? JSON.parse(child.stdout)
     : child.stderr;
 }
@@ -95,69 +95,48 @@ try {
     second.workspace_id,
   );
   assert.equal(
-    invoke(
-      "queen-area-refused",
-      "alpha",
-      ["hive", "--role", "queen", "area", "show", first.area_id],
-      6,
-    ).error.code,
-    "UNAUTHORIZED",
+    invoke("agent-area-read", "alpha", ["hive", "area", "show", first.area_id])
+      .data.area.id,
+    first.area_id,
   );
   assert.ok(
-    invoke("queen-artifact-list", "alpha", [
-      "hive",
-      "--role",
-      "queen",
-      "artifact",
-      "list",
-    ]).ok,
+    invoke("agent-artifact-list", "alpha", ["hive", "artifact", "list"]).ok,
   );
   assert.ok(
-    invoke("overlord-project-read", "beta", [
+    invoke("agent-project-read", "beta", [
       "hive",
-      "--role",
-      "overlord",
       "project",
       "show",
       second.project_id,
     ]).ok,
   );
-  for (const [label, role] of [
-    ["empty", ""],
-    ["drone", "drone"],
-    ["unknown", "admin"],
-  ]) {
+  for (const option of ["--role", "--agent-role"]) {
     assert.match(
       invoke(
-        `explicit-${label}-role-rejected`,
+        `obsolete${option}-rejected`,
         "alpha",
-        ["hive", "--role", role, "project", "show"],
+        ["hive", option, "queen", "project", "show"],
         1,
       ),
-      /Select --role/,
+      /Expected a Hive fixture command/,
     );
   }
-  assert.ok(invoke("drone-default", "alpha", ["hive", "project", "show"]).ok);
   for (const [label, args, exit] of [
     ["read", ["project", "show"], 0],
-    ["denial", ["area", "show", first.area_id], 6],
+    ["missing-area", ["area", "show", first.project_id], 3],
   ] as const) {
     const evidence = join(sandboxes, "alpha/evidence");
     const call = (enabled: boolean) => {
       const name = `${label}-diagnostics-${enabled ? "on" : "off"}`;
       const previous = new Set(fs.readdirSync(evidence));
-      invoke(
+      const reply = invoke(
         name,
         "alpha",
-        [
-          "hive",
-          ...(enabled ? ["--diagnostics"] : []),
-          "--role",
-          "queen",
-          ...args,
-        ],
+        ["hive", ...(enabled ? ["--diagnostics"] : []), ...args],
         exit,
       );
+      if (exit) assert.equal(reply.error.code, "NOT_FOUND");
+      else assert.equal(reply.ok, true);
       const created = fs
         .readdirSync(evidence)
         .filter((dir) => !previous.has(dir));
@@ -184,10 +163,12 @@ try {
           const line = JSON.parse(raw(target).split("\n")[event.line - 1]);
           assert.equal(line.event, "hive.diagnostic");
           assert.equal(line.invocation_id, event.invocation_id);
-          assert.equal(event.role, "queen");
+          assert.equal(line.caller, "agent");
+          assert.equal(event.caller, "agent");
+          assert.ok(!("role" in line) && !("role" in event));
           assert.equal(event.response_written, true);
           assert.equal(event.outcome, exit ? "failure" : "success");
-          assert.equal(event.error_code, exit ? "UNAUTHORIZED" : undefined);
+          assert.equal(event.error_code, exit ? "NOT_FOUND" : undefined);
         }
       } else assert.doesNotMatch(raw(target), /hive\.diagnostic/);
       return out;
@@ -220,7 +201,7 @@ try {
     const stderr = invoke(
       label,
       "alpha",
-      ["hive", "--diagnostics", "--role", "queen", "project", "show"],
+      ["hive", "--diagnostics", "project", "show"],
       8,
       hook,
     );

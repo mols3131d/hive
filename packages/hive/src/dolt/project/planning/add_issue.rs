@@ -133,7 +133,6 @@ pub(super) fn write(
     plan(
         workspace,
         target,
-        request.caller,
         &args.review,
         review,
         scope.clone(),

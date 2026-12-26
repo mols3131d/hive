@@ -286,14 +286,14 @@ node --experimental-ffi "$qa" --workspaces-root "$base" --sandbox first-brief ru
 
 The runner uses `<base>/hive-qa-sandboxes/<slug>/`. `HIVE_QA_WORKSPACES_ROOT` can set the default base. An optional private `.env` in that sandbox accepts only literal `HIVE_QA_WORK=sample` and `HIVE_QA_PORT=33307` entries. Blank lines and comment lines are allowed. Omit the port for an automatically selected spare loopback port. A bind conflict fails without contacting or stopping the listener. Each sandbox gets its own HOME and XDG directories, synthetic Workspace UUID, Area and Project, and `workspaces/<work>` Git root. The runner passes its environment to child commands only. This does not provide isolation from other processes running as the same UID.
 
-Use the `hive` subcommand **from the assigned session** to run the installed binary in that work root. For an Artifact already published with a valid request-bound decision, an assigned Queen can verify the exact direct Area link and read the brief with:
+Use the `hive` subcommand **from the assigned session** to run the installed binary in that work root. For an assigned brief, verify its exact direct Area link and read its body.
 
 ```sh
-node --experimental-ffi "$qa" --workspaces-root "$base" --sandbox first-brief hive --role queen \
+node --experimental-ffi "$qa" --workspaces-root "$base" --sandbox first-brief hive \
   artifact show "$artifact_id" --scope "area:$area_id"
 ```
 
-The bridge supplies the fixture connection and invokes the selected Hive agent role. It cannot authorize a write. Follow [the Artifact brief procedure](getting-started.md#publish-a-work-brief-and-assign-the-drone) to get approval for the Overlord's exact Markdown bytes and request. Omit the bridge role for the default Drone. Verify the assigned agent session's PID and socket access separately. The [handoff rehearsal](../../tools/hive-qa/HANDOFF.md) distinguishes CLI evidence from observed host behavior.
+The bridge supplies the fixture connection and adds `--agent` to the installed Hive command. It cannot grant authority. Follow [the Artifact brief procedure](getting-started.md#publish-a-work-brief) with the assigned actor, exact Markdown and scope. Verify the assigned agent session's PID and socket access separately. The [handoff rehearsal](../../tools/hive-qa/HANDOFF.md) distinguishes CLI evidence from observed host behavior.
 
 `run` leaves a started fixture available. `stop` requires Hive's PID-verified exit. Each command writes private evidence under `evidence/`, with original CLI stdout, stderr and exit status and the nonsecret invocation details. Keep this directory private and inspect or redact the files before sharing them. After a verified stop, `clean` removes the selected sandbox's generated work and runtime data and retains its executables, `.env` and evidence. Incomplete initialization, boot changes with an active launch, unverifiable runtimes and pending writes preserve local state for inspection. Rerun with a new name if the previous fixture needs investigation.
 

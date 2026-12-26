@@ -256,7 +256,7 @@ impl LinkProof {
             Self::Reviewed(evidence) if evidence.operation == operation => {
                 evidence.verify(workspace, request, actor, fingerprint, now)
             }
-            // Derive the operation from the endpoints before checking role permissions.
+            // Derive the operation from the endpoints before checking routine authority.
             // A body edit never carries an Issue revision or inserts a new Issue link.
             Self::Routine { routine, scope }
                 if scope.link.operation().ok() == Some(operation)
@@ -516,18 +516,16 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::AgentRole;
 
     #[test]
-    fn drone_can_edit_an_issue_linked_body_but_cannot_add_the_link() {
+    fn historical_drone_receipts_cannot_add_an_issue_link() {
         let workspace = "01900000-0000-7000-8000-000000000001";
         let request = "01900000-0000-7000-8000-000000000002";
         let actor = "fixture-actor";
         let fingerprint = digest(b"request");
         let check = |role, operation, target| {
-            let proof = LinkProof::Routine {
+            let mut proof = LinkProof::Routine {
                 routine: writes::Routine::new(
-                    role,
                     Kind::Linked(operation),
                     workspace,
                     actor,
@@ -544,6 +542,10 @@ mod tests {
                     },
                 },
             };
+            if let LinkProof::Routine { routine, .. } = &mut proof {
+                routine.version = 2;
+                routine.attribution = writes::Attribution::Role(role);
+            }
             let encoded = writes::encode(&proof, Kind::Linked(operation)).unwrap();
             let decoded: LinkProof = serde_json::from_str(&encoded).unwrap();
             decoded.verify(
@@ -556,16 +558,23 @@ mod tests {
             )
         };
         let revision = Some(String::from("issue-r1"));
-        assert!(check(AgentRole::Drone, Operation::UpdateForIssue, None).is_ok());
+        assert!(check(writes::LegacyRole::Drone, Operation::UpdateForIssue, None).is_ok());
         assert!(
             check(
-                AgentRole::Drone,
+                writes::LegacyRole::Drone,
                 Operation::UpdateForIssue,
                 revision.clone()
             )
             .is_err()
         );
-        assert!(check(AgentRole::Drone, Operation::LinkIssue, revision.clone()).is_err());
-        assert!(check(AgentRole::Overlord, Operation::LinkIssue, revision).is_ok());
+        assert!(
+            check(
+                writes::LegacyRole::Drone,
+                Operation::LinkIssue,
+                revision.clone()
+            )
+            .is_err()
+        );
+        assert!(check(writes::LegacyRole::Overlord, Operation::LinkIssue, revision).is_ok());
     }
 }

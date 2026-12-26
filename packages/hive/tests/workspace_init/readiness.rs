@@ -46,8 +46,6 @@ fn args<'a>(
         assets,
         "--actor",
         ACTOR,
-        "--role",
-        "overlord",
     ]
 }
 
@@ -109,7 +107,7 @@ fn check(report: &Value, status: &str, stopped: Option<&str>) {
 }
 
 #[test]
-fn readiness_rejects_missing_assertions_and_agent_roles_before_selection() {
+fn readiness_rejects_missing_assertions_and_agent_calls_before_selection() {
     let fixture = Fixture::new();
     let root = fixture.dir("private-root-canary");
     let mut values = vec![
@@ -125,8 +123,6 @@ fn readiness_rejects_missing_assertions_and_agent_roles_before_selection() {
         AREA,
         "--actor",
         ACTOR,
-        "--role",
-        "drone",
         "--issue",
         ISSUE,
         "--policy-root",
@@ -163,14 +159,12 @@ fn readiness_rejects_missing_assertions_and_agent_roles_before_selection() {
     let missing = response(output, 4);
     check(&missing["context"], "blocked", Some("selection"));
     assert!(!missing.to_string().contains("canary"));
-    for role in [
-        &["--agent"][..],
-        &["--agent", "--agent-role", "queen"],
-        &["--agent", "--agent-role", "overlord"],
-    ] {
-        verify(role, &values, 6, "UNAUTHORIZED");
-    }
+    verify(&["--agent"], &values, 6, "UNAUTHORIZED");
+    let mut missing_actor = values.clone();
+    missing_actor.retain(|arg| *arg != "--actor" && *arg != ACTOR);
+    verify(&[], &missing_actor, 2, "INVALID_ARGUMENT");
     for extra in [
+        &["--role", "drone"],
         &["--invocation-id", REQUEST],
         &["--include-artifact", ISSUE],
         &["--report", "old.json"],
@@ -329,6 +323,12 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
         }
         observe(
             &replace(&args, "--issue", ABSENT),
+            3,
+            "fail",
+            Some("context"),
+        );
+        observe(
+            &[&args[..], &["--bot", ABSENT]].concat(),
             3,
             "fail",
             Some("context"),

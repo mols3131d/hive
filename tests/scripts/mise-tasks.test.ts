@@ -94,7 +94,7 @@ test("dogfood checks Dolt before Cargo and stops on the first failure", (t) => {
   const cargo = write(
     "cargo",
     `#!/usr/bin/env node
-if (process.env.HIVE_DOLT_PASSWORD || process.env.HIVE_AGENT_ROLE ||
+if (process.env.HIVE_DOLT_PASSWORD ||
     process.env.HIVE_RUNTIME_TEST_BIN || process.env.HIVE_DEV_STOP_NONCE ||
     process.env.CARGO_TARGET_DIR !== process.cwd() + "/target/mise-dogfood") process.exit(2);
 console.error("scenario failed");
@@ -111,7 +111,6 @@ process.exit(42);
         PATH: `${cwd}:${env.PATH}`,
         HIVE_DOLT_BIN: dolt,
         HIVE_DOLT_PASSWORD: "fixture",
-        HIVE_AGENT_ROLE: "fixture",
         HIVE_RUNTIME_TEST_BIN: "fixture",
         HIVE_DEV_STOP_NONCE: "fixture",
       },
@@ -135,6 +134,40 @@ process.exit(42);
   const failure = rehearse(file);
   assert.equal(failure.status, 42);
   assert.equal(failure.stderr.trim(), "scenario failed");
+});
+
+test("dogfood selects all five CLI scenarios and rejects empty filters", (t) => {
+  const { cwd, env, write } = checkout(t);
+  const cargo = write(
+    "cargo",
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[args.indexOf("--no-tests") + 1] !== "fail") process.exit(2);
+console.error(args[args.indexOf("-E") + 1]);
+`,
+  );
+  chmodSync(cargo, 0o700);
+  const result = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "../../mise-tasks/dogfood.ts")],
+    {
+      cwd,
+      env: {
+        ...env,
+        PATH: `${cwd}:${env.PATH}`,
+        HIVE_DOLT_BIN: process.execPath,
+      },
+      encoding: "utf8",
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stderr.trim().split("\n"), [
+    "test(first_ready_issue_survives_interruption_and_restart)",
+    "test(routine_agent_plans_twenty_one_writes_without_decisions)",
+    "test(routine_coordination_handoff_and_independent_review)",
+    "test(installed_agent_preserves_ordinary_workflow)",
+    "test(record_handoff_from_work_root_and_issue)",
+  ]);
 });
 
 test("clean only removes ignored build outputs inside the checkout", (t) => {

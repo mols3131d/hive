@@ -110,17 +110,10 @@ fn upgrade_requires_operator_consent_before_install_discovery() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("--use-standard-build"));
     assert!(output.stderr.is_empty());
 
-    for role_args in [
-        &["--agent"][..],
-        &["--agent", "--agent-role", "overlord"],
-        &["--agent", "--agent-role", "queen"],
-    ] {
-        let mut args = role_args.to_vec();
-        args.extend(["upgrade", "--json", "--use-standard-build"]);
-        let output = sandbox.run(&args);
-        assert_json_failure(&output, &args, "upgrade", "UNAUTHORIZED", 6);
-        assert!(output.stderr.is_empty());
-    }
+    let args = ["--agent", "upgrade", "--json", "--use-standard-build"];
+    let output = sandbox.run(&args);
+    assert_json_failure(&output, &args, "upgrade", "UNAUTHORIZED", 6);
+    assert!(output.stderr.is_empty());
     sandbox.assert_empty();
 }
 
@@ -4148,16 +4141,34 @@ fn malformed_commands_recover_only_actual_output_flags() {
 }
 
 #[test]
-fn agent_role_arguments_survive_dedicated_parsers_and_error_recovery() {
+fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
     let sandbox = Sandbox::new();
     for (tail, command) in [
         (&["project", "list", "--json"][..], "project list"),
         (&["artifact", "list", "--json"][..], "artifact list"),
         (&["conversation", "list", "--json"][..], "conversation list"),
         (&["issue", "list", "--all", "--json"][..], "issue list"),
+        (
+            &[
+                "issue",
+                "create",
+                "--type",
+                "task",
+                "--title",
+                "T",
+                "--actor",
+                "A",
+                "--request-id",
+                "r",
+                "--json",
+            ][..],
+            "issue create",
+        ),
     ] {
         for prefix in [
             &["--agent-role", "queen"][..],
+            &["--agent", "--agent-role", "overlord"][..],
+            &["--agent-role=queen", "--agent"][..],
             &["--agent", "--agent-role="][..],
             &["--agent", "--agent-role", "drone"][..],
             &["--agent", "--agent", "--agent"][..],
@@ -4174,6 +4185,23 @@ fn agent_role_arguments_survive_dedicated_parsers_and_error_recovery() {
             assert_json_failure(&sandbox.run(&args), &args, command, "INVALID_ARGUMENT", 2);
         }
     }
+
+    for (domain, action) in [("workspace", "readiness"), ("context", "resolve")] {
+        for obsolete in [&["--role", "drone"][..], &["--role=queen"][..]] {
+            let args = [&[domain, action][..], obsolete, &["--json"]].concat();
+            assert_json_failure(
+                &sandbox.run(&args),
+                &args,
+                &format!("{domain} {action}"),
+                "INVALID_ARGUMENT",
+                2,
+            );
+        }
+    }
+    assert_eq!(
+        sandbox.run(&["--agent", "--agent", "--help"]).status.code(),
+        Some(2)
+    );
 
     let args = ["--agent", "conversation", "list", "--json"];
     assert_json_failure(
@@ -4213,7 +4241,7 @@ fn agent_role_arguments_survive_dedicated_parsers_and_error_recovery() {
 }
 
 #[test]
-fn direct_project_writes_keep_role_and_review_boundaries() {
+fn direct_project_writes_keep_operator_review_boundaries() {
     let sandbox = Sandbox::new();
     let request = ["--actor", "fixture", "--request-id", "request", "--json"];
     for action in [
@@ -4232,13 +4260,8 @@ fn direct_project_writes_keep_role_and_review_boundaries() {
     ] {
         let name = format!("project {}", action[0]);
         let command = [&["project"][..], action, &request].concat();
-        for role in [&["--agent"][..], &["--agent", "--agent-role", "overlord"]] {
-            let args = [role, &command].concat();
-            assert_json_failure(&sandbox.run(&args), &args, &name, "UNAUTHORIZED", 6);
-        }
-        let queen = ["--agent", "--agent-role", "queen"];
         let args = [
-            &queen[..],
+            &["--agent"][..],
             &command,
             &["--decision", "allow", "--review-id", "id"],
         ]
@@ -4291,14 +4314,17 @@ fn agent_operation_denials_precede_target_or_data_access() {
             &[
                 "context",
                 "resolve",
-                "--role",
-                "queen",
+                "--bot",
+                "unavailable",
                 "--policy-root",
                 "unavailable",
             ][..],
             "context resolve",
         ),
-        (&["operation", "show"][..], "operation show"),
+        (&["bot", "list"][..], "bot list"),
+        (&["resource", "list", "--all"][..], "resource list"),
+        (&["label", "list", "--all"][..], "label list"),
+        (&["conversation", "list"][..], "conversation list"),
     ] {
         let args: Vec<_> = ["--json", "--agent"]
             .into_iter()
@@ -4334,19 +4360,6 @@ fn agent_operation_denials_precede_target_or_data_access() {
                 "unavailable",
             ][..],
         ),
-        (
-            "recover",
-            &[
-                "--holder",
-                "fixture",
-                "--claim",
-                "claim",
-                "--stop-evidence",
-                "stop",
-                "--reason",
-                "fixture",
-            ][..],
-        ),
     ] {
         let args = [
             "--json",
@@ -4360,7 +4373,9 @@ fn agent_operation_denials_precede_target_or_data_access() {
             "issue=rev",
             "--request-id",
             "request",
-            "--evidence-file",
+            "--decision",
+            "allow",
+            "--review-id",
             "unavailable",
         ]
         .into_iter()
@@ -4379,7 +4394,7 @@ fn agent_operation_denials_precede_target_or_data_access() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn sync_subcommands_parse_and_deny_every_agent_role_before_access() {
+fn sync_subcommands_parse_and_deny_agents_before_access() {
     let sandbox = Sandbox::new();
     for leaf in [
         "enroll", "status", "catch-up", "preview", "offer", "receive", "activate", "cancel", "view",
@@ -4387,25 +4402,16 @@ fn sync_subcommands_parse_and_deny_every_agent_role_before_access() {
         let output = sandbox.run(&["--json", "sync", leaf, "--help"]);
         assert!(output.status.success(), "{leaf}: {output:?}");
     }
-    for role in [
-        &[][..],
-        &["--agent-role", "queen"],
-        &["--agent-role", "overlord"],
-    ] {
-        let args = [
-            &["--json", "--agent"][..],
-            role,
-            &[
-                "sync",
-                "status",
-                "--workspace-id",
-                "unavailable",
-                "--remote",
-            ],
-        ]
-        .concat();
-        assert_json_failure(&sandbox.run(&args), &args, "sync status", "UNAUTHORIZED", 6);
-    }
+    let args = [
+        "--json",
+        "--agent",
+        "sync",
+        "status",
+        "--workspace-id",
+        "unavailable",
+        "--remote",
+    ];
+    assert_json_failure(&sandbox.run(&args), &args, "sync status", "UNAUTHORIZED", 6);
     sandbox.assert_empty();
 }
 
@@ -4445,187 +4451,146 @@ fn sync_rejects_work_root_overrides() {
 }
 
 #[test]
-fn assigned_roles_discover_only_their_commands_and_review_inputs() {
+fn agents_discover_only_their_commands_and_review_inputs() {
     let sandbox = Sandbox::new();
-    for (role, issue_writer, queen) in [
-        (&["--agent"][..], false, false),
-        (&["--agent", "--agent-role", "overlord"], true, false),
-        (&["--agent-role=queen", "--agent"], true, true),
-    ] {
-        let help = |path: &[&str]| {
-            let output = sandbox.run(&[role, path, &["--help"]].concat());
-            assert!(output.status.success(), "{role:?} {path:?} {output:?}");
-            String::from_utf8(output.stdout).unwrap()
-        };
-        let listed = |text: &str, name: &str| {
-            text.lines()
-                .any(|line| line.split_whitespace().next() == Some(name))
-        };
-        let root = help(&[]);
-        for name in [
-            "area",
-            "artifact",
-            "context",
-            "directive",
-            "issue",
-            "label",
-            "project",
-            "resource",
-            "draft",
-        ] {
-            assert!(listed(&root, name), "{root}");
-        }
-        for name in ["operation", "validate", "workspace"] {
-            assert_eq!(listed(&root, name), queen, "{root}");
-        }
-        for name in [
-            "backup",
-            "bot",
-            "config",
-            "conversation",
-            "dev",
-            "sync",
-            "upgrade",
-        ] {
-            assert!(!listed(&root, name), "{root}");
-        }
-        let issue = help(&["issue"]);
-        for name in ["list", "ready", "show", "blocked"] {
-            assert!(listed(&issue, name), "{issue}");
-        }
-        for name in [
-            "create",
-            "claim",
-            "submit",
-            "accept",
-            "request-changes",
-            "add-dependency",
-        ] {
-            assert_eq!(listed(&issue, name), issue_writer, "{issue}");
-        }
-        for domain in ["area", "project"] {
-            let page = help(&[domain]);
-            assert_eq!(listed(&page, "create"), queen, "{page}");
-        }
-        assert!(help(&["draft", "apply"]).contains("--item <REQUEST_UUID[=EVIDENCE_FILE]>"));
-        let edit = help(&["artifact", "update"]);
-        assert!(
-            !edit.contains("--decision") && !edit.contains("--review-id"),
-            "{edit}"
-        );
-        assert!(
-            edit.contains("--preview") && edit.contains("--evidence-file"),
-            "{edit}"
-        );
-        if issue_writer {
-            for action in ["request-changes", "accept"] {
-                let page = help(&["issue", action]);
-                assert!(
-                    page.contains("--reviewer-ref") && page.contains("--reviewed-at"),
-                    "{page}"
-                );
-                assert!(!page.contains("--decision"), "{page}");
-            }
-        }
-        if !issue_writer {
-            assert!(help(&["issue", "create"]).contains("unavailable"));
-        }
-        if queen {
-            let page = help(&["workspace"]);
-            assert!(listed(&page, "doctor") && listed(&page, "status"), "{page}");
-            for action in [
-                "init",
-                "stop",
-                "start",
-                "recover",
-                "readiness",
-                "migrate-project-slugs",
-                "migrate-task-schemas",
-            ] {
-                assert!(!listed(&page, action), "{page}");
-            }
-        } else {
-            assert!(help(&["workspace"]).contains("unavailable"));
-            assert!(help(&["project", "create"]).contains("unavailable"));
-            let context = help(&["context", "resolve"]);
-            assert!(
-                !context.contains("--bot") && !context.contains("queen"),
-                "{context}"
-            );
-        }
+    let help = |path: &[&str]| {
+        let output = sandbox.run(&[&["--agent"][..], path, &["--help"]].concat());
+        assert!(output.status.success(), "{path:?} {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let listed = |text: &str, name: &str| {
+        text.lines()
+            .any(|line| line.split_whitespace().next() == Some(name))
+    };
+    let root = help(&[]);
+    for retired in ["--agent-role", "Queen", "Overlord", "Drone"] {
+        assert!(!root.contains(retired), "{root}");
     }
+    for name in [
+        "area",
+        "artifact",
+        "context",
+        "directive",
+        "issue",
+        "label",
+        "project",
+        "resource",
+        "draft",
+    ] {
+        assert!(listed(&root, name), "{root}");
+    }
+    for name in ["operation", "validate", "workspace"] {
+        assert!(listed(&root, name), "{root}");
+    }
+    for name in [
+        "backup",
+        "bot",
+        "config",
+        "conversation",
+        "dev",
+        "sync",
+        "upgrade",
+    ] {
+        assert!(!listed(&root, name), "{root}");
+    }
+    let issue = help(&["issue"]);
+    for name in ["list", "ready", "show", "blocked"] {
+        assert!(listed(&issue, name), "{issue}");
+    }
+    for name in [
+        "create",
+        "claim",
+        "submit",
+        "accept",
+        "request-changes",
+        "add-dependency",
+    ] {
+        assert!(listed(&issue, name), "{issue}");
+    }
+    for domain in ["area", "project"] {
+        let page = help(&[domain]);
+        assert!(listed(&page, "create"), "{page}");
+    }
+    assert!(help(&["draft", "apply"]).contains("--item <REQUEST_UUID[=EVIDENCE_FILE]>"));
+    let edit = help(&["artifact", "update"]);
+    assert!(
+        !edit.contains("--decision") && !edit.contains("--review-id"),
+        "{edit}"
+    );
+    assert!(
+        edit.contains("--preview") && edit.contains("--evidence-file"),
+        "{edit}"
+    );
+    for action in ["request-changes", "accept"] {
+        let page = help(&["issue", action]);
+        assert!(
+            page.contains("--reviewer-ref") && page.contains("--reviewed-at"),
+            "{page}"
+        );
+        assert!(!page.contains("--decision"), "{page}");
+    }
+    let page = help(&["workspace"]);
+    assert!(listed(&page, "doctor") && listed(&page, "status"), "{page}");
+    for action in [
+        "init",
+        "stop",
+        "start",
+        "recover",
+        "readiness",
+        "migrate-project-slugs",
+        "migrate-task-schemas",
+    ] {
+        assert!(!listed(&page, action), "{page}");
+    }
+    let context = help(&["context", "resolve"]);
+    assert!(
+        !context.contains("--bot") && !context.contains("--role"),
+        "{context}"
+    );
+    assert!(help(&["workspace", "stop"]).contains("unavailable"));
+    assert!(!help(&["resource", "list"]).contains("--all"));
+    assert!(!help(&["label", "list"]).contains("--all"));
     sandbox.assert_empty();
 }
 
 #[test]
-fn routine_calls_keep_role_boundaries_before_data_access() {
+fn agents_cannot_self_authorize_or_skip_reviewed_recovery() {
     let sandbox = Sandbox::new();
-    let drone = &["--agent"][..];
-    let overlord = &["--agent", "--agent-role", "overlord"][..];
-    let queen = &["--agent", "--agent-role", "queen"][..];
-    for (role, command) in [
+    for (command, code, exit) in [
         (
-            drone,
-            "issue create --type task --title test --actor a --request-id r",
-        ),
-        (
-            drone,
-            "issue accept i --submission s --approval a --file f --if-match i=r --actor a --request-id r",
-        ),
-        (
-            drone,
-            "area create --name test --slug test --actor a --request-id r",
-        ),
-        (
-            overlord,
-            "area create --name test --slug test --actor a --request-id r --direct",
-        ),
-        (
-            overlord,
-            "context resolve --role overlord --bot queen --policy-root unavailable",
-        ),
-        (
-            queen,
-            "context resolve --role drone --policy-root unavailable",
-        ),
-        (
-            queen,
-            "area create --name test --slug test --actor a --request-id r --decision allow --review-id id",
-        ),
-        (queen, "workspace stop --workspace unavailable"),
-        (
-            queen,
             "workspace migrate-task-schemas --workspace unavailable",
-        ),
-        (queen, "conversation list"),
-        (drone, "resource list --all"),
-        (overlord, "label list --all"),
-    ] {
-        let tail = command.split_whitespace().collect::<Vec<_>>();
-        let args = [&["--json"][..], role, &tail].concat();
-        assert_json_failure(
-            &sandbox.run(&args),
-            &args,
-            &tail[..2].join(" "),
             "UNAUTHORIZED",
             6,
-        );
-    }
-    let recover = "issue recover i --holder h --claim c --stop-evidence e --reason r --if-match i=v --actor a --request-id r";
-    for role in [queen, overlord] {
-        let args = [
-            &["--json"][..],
-            role,
-            &recover.split_whitespace().collect::<Vec<_>>(),
-        ]
-        .concat();
-        assert_json_failure(
-            &sandbox.run(&args),
-            &args,
-            "issue recover",
+        ),
+        (
+            "area create --name test --slug test --actor a --request-id r --decision allow --review-id id",
+            "UNAUTHORIZED",
+            6,
+        ),
+        (
+            "issue accept i --submission s --approval a --file f --if-match i=r --actor a --request-id r --decision allow --review-id id",
+            "UNAUTHORIZED",
+            6,
+        ),
+        (
+            "issue recover i --holder h --claim c --stop-evidence e --reason r --if-match i=v --actor a --request-id r",
             "INVALID_ARGUMENT",
             2,
-        );
+        ),
+        (
+            "project set-slug i --slug slug --if-match rev --actor a --request-id r",
+            "INVALID_ARGUMENT",
+            2,
+        ),
+        (
+            "context resolve --role drone --policy-root unavailable",
+            "INVALID_ARGUMENT",
+            2,
+        ),
+    ] {
+        let tail = command.split_whitespace().collect::<Vec<_>>();
+        let args = [&["--agent"][..], &tail, &["--json"]].concat();
+        assert_json_failure(&sandbox.run(&args), &args, &tail[..2].join(" "), code, exit);
     }
     sandbox.assert_empty();
 }

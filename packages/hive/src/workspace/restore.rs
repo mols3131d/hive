@@ -210,7 +210,7 @@ mod linux {
         .into_iter()
         .map(|link| Path::new("assets").join(link))
         .collect();
-        let queens = validate_restored_records(
+        let bots = validate_restored_records(
             &installed,
             &db,
             &manifest.dolt_commit,
@@ -219,7 +219,7 @@ mod linux {
             |path| installed.read_committed_soul(&assets, &manifest.asset_git_commit, path),
         )?;
         if let Some(conversations) = &conversations {
-            conversations.restore(&source, &conversation_dir, &manifest.workspace_id, &queens)?;
+            conversations.restore(&source, &conversation_dir, &manifest.workspace_id, &bots)?;
         }
         verify_bootstrap_layout(&payload_dir)?;
         let mut descriptor = private_file(&payload.join(MARKER))?;

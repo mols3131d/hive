@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{CommonOptions, ProjectCaller, ProjectWrite, WriteReview};
+use crate::cli::{CommonOptions, ProjectWrite, WriteReview};
 use crate::dolt::{
     DoltSuccess, DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, Snapshot, is_uuid, is_uuid_v7,
     read_error, valid_project_slug, workflow,
@@ -105,7 +105,8 @@ enum Proof<M> {
 #[serde(deny_unknown_fields)]
 struct Routine<M> {
     version: u8,
-    role: ProjectCaller,
+    #[serde(flatten)]
+    attribution: writes::Attribution,
     workspace_id: String,
     operation: String,
     actor_ref: String,
@@ -129,10 +130,7 @@ impl<M> Proof<M> {
     fn authorization_ref(&self) -> &str {
         match self {
             Self::Reviewed(evidence) => &evidence.authorization_ref,
-            Self::Routine(routine) => match routine.role {
-                ProjectCaller::Operator => "routine:operator",
-                ProjectCaller::Queen => "routine:queen",
-            },
+            Self::Routine(routine) => routine.attribution.authorization_ref(),
         }
     }
 
@@ -152,7 +150,15 @@ impl<M> Proof<M> {
             }
             Self::Routine(routine) => {
                 matches!(kind, Kind::ProjectCreate | Kind::ProjectAddIssue)
-                    && routine.version == 2
+                    && matches!(
+                        (routine.version, routine.attribution),
+                        (
+                            2,
+                            writes::Attribution::Role(
+                                writes::LegacyRole::Queen | writes::LegacyRole::Operator
+                            )
+                        ) | (3, writes::Attribution::Caller(_))
+                    )
                     && routine.workspace_id == workspace
                     && routine.operation == kind.name()
                     && routine.actor_ref == actor
@@ -180,21 +186,19 @@ impl<M> Proof<M> {
 fn plan<M: serde::de::DeserializeOwned>(
     workspace: &crate::workspace::config::Candidate,
     target: crate::workspace::runtime::RuntimeTarget<'_>,
-    caller: Option<ProjectCaller>,
     review: &WriteReview,
     request: writes::review::Request<'_>,
     membership: M,
     execute: impl FnOnce(String, Proof<M>) -> Result<DoltSuccess, HiveError>,
 ) -> Result<DoltSuccess, HiveError> {
-    let role = caller.ok_or_else(workflow::unverified)?;
     if review.preview || review.evidence_file.is_some() || review.inline.decision.is_some() {
         return request.run(workspace, target, review, |fingerprint, decision| {
             execute(fingerprint, Proof::reviewed(decision)?)
         });
     }
     let routine = Routine {
-        version: 2,
-        role,
+        version: 3,
+        attribution: writes::Attribution::Caller(review.caller),
         workspace_id: workspace.workspace_id().to_owned(),
         operation: request.kind.name().to_owned(),
         actor_ref: request.actor.to_owned(),
@@ -332,7 +336,6 @@ pub(in crate::dolt) fn write_resolved(
             plan(
                 workspace,
                 target,
-                args.caller,
                 &create.review,
                 request,
                 None,

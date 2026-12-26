@@ -94,12 +94,20 @@ pub(super) fn replay(
     let result = scoped
         .verify(snapshot, &introduced, receipt)
         .map_err(|_| uncertain())?;
-    // A fresh role assignment cannot replay a revoked delegation or
-    // change the original role. Legacy decisions keep their own checks.
+    // An agent can retry its own verified v2 routine request. A routine
+    // retry must never stand in for a reviewed decision or delegation.
     let stored: Value =
         serde_json::from_str(&receipt.workflow_evidence).map_err(|_| uncertain())?;
-    if stored.get("routine") != mutation.routine().map(|binding| json!(binding)).as_ref() {
-        return Err(workflow::unverified());
+    match (stored.get("routine"), mutation.routine()) {
+        (None, None) => {}
+        (Some(original), Some(current)) => {
+            let original: super::Routine =
+                serde_json::from_value(original.clone()).map_err(|_| uncertain())?;
+            if !original.matches_request(current) {
+                return Err(workflow::unverified());
+            }
+        }
+        _ => return Err(workflow::unverified()),
     }
     mutation.verify_replay_decision(snapshot, &receipt.base_commit)?;
     Ok((introduced, result))

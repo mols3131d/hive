@@ -17,7 +17,6 @@ type ManualFixture = Pick<
 
 export async function manualHive(
   sandbox: ManualFixture,
-  role: "overlord" | "queen" | undefined,
   argv: string[],
   diagnostics = false,
 ): Promise<CommandResult> {
@@ -80,7 +79,6 @@ export async function manualHive(
       sandbox.hive,
       "--json",
       "--agent",
-      ...(role ? ["--agent-role", role] : []),
       "--work-root",
       sandbox.work,
       "--workspace",

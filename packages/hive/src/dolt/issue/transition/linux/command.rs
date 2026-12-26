@@ -292,7 +292,7 @@ pub(in crate::dolt::issue::transition) fn dispatch(
         };
         writes::execute(workspace, target, &transition)
     };
-    if let Some(role) = args.review.routine_role() {
+    if args.review.routine_agent() {
         let review = review_args
             .map(|args| request.review_decision(args))
             .transpose()?;
@@ -304,7 +304,6 @@ pub(in crate::dolt::issue::transition) fn dispatch(
         );
         let proof = Proof::Routine(Box::new(RoutineTransition {
             routine: writes::Routine::new(
-                role,
                 Kind::Transition(operation),
                 request.workspace,
                 request.actor,

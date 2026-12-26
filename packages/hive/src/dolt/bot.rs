@@ -22,7 +22,6 @@ pub(super) struct BotMetadata {
     pub(super) slug: String,
     display_name: String,
     pub(super) revision: String,
-    role: &'static str,
     status: &'static str,
     retired_at: Option<String>,
 }
@@ -42,7 +41,6 @@ impl TryFrom<BotRow> for BotMetadata {
             slug,
             display_name,
             revision,
-            role: "queen",
             status: if retired_at.is_some() {
                 "retired"
             } else {
@@ -240,14 +238,14 @@ pub(super) fn validate_snapshot_souls(
     workspace_id: &str,
     mut read_soul_blob: impl FnMut(&str) -> Result<Vec<u8>, HiveError>,
 ) -> Result<std::collections::BTreeMap<String, String>, HiveError> {
-    let mut queens = std::collections::BTreeMap::new();
+    let mut bots = std::collections::BTreeMap::new();
     for row in reader.records::<BotRow>("bots", COLUMNS, "id")? {
         let bot = BotMetadata::try_from(row)?;
         let blob = read_soul_blob(&format!("bots/{}/SOUL.md", bot.slug))?;
         soul_body(&blob, workspace_id, &bot)?;
-        queens.insert(bot.id, bot.slug);
+        bots.insert(bot.id, bot.slug);
     }
-    Ok(queens)
+    Ok(bots)
 }
 
 #[cfg(target_os = "linux")]
@@ -270,7 +268,7 @@ pub(super) fn read_soul(
         .ok_or_else(|| {
             HiveError::new(
                 ErrorCode::NotFound,
-                "The selected Queen's Soul is missing from the asset commit.",
+                "The selected Bot's Soul is missing from the asset commit.",
             )
         })?;
     let body = soul_body(&bytes, &snapshot.workspace_id, &bot)?.to_owned();
@@ -390,7 +388,8 @@ fn soul_body<'a>(
                     ("slug", bot.slug.as_str()),
                     ("bot_slug", bot.slug.as_str()),
                     ("display_name", bot.display_name.as_str()),
-                    ("role", bot.role),
+                    // Older Souls may carry this fixed marker. It never grants access.
+                    ("role", "queen"),
                 ] {
                     if fields
                         .get(field)
@@ -447,28 +446,28 @@ mod tests {
         let workspace = "01900000-0000-7000-8000-000000000001";
         let bot = BotMetadata::try_from((
             id.into(),
-            "queen-alpha".into(),
-            "Synthetic Queen".into(),
+            "bot-alpha".into(),
+            "Synthetic Bot".into(),
             "revision".into(),
             None,
         ))
         .unwrap();
-        let body = "# Synthetic Queen 기록\r\nKeep exact bytes.";
+        let body = "# Synthetic Bot 기록\r\nKeep exact bytes.";
         let valid = format!(
-            "---\r\nworkspace_id: {workspace}\r\nbot_id: {id}\r\nslug: queen-alpha\r\nrole: queen\r\n---\r\n{body}"
+            "---\r\nworkspace_id: {workspace}\r\nbot_id: {id}\r\nslug: bot-alpha\r\nrole: queen\r\n---\r\n{body}"
         );
         assert_eq!(soul_body(valid.as_bytes(), workspace, &bot).unwrap(), body);
         assert_eq!(soul_body(body.as_bytes(), workspace, &bot).unwrap(), body);
         for header in [
             "workspace_id: another-workspace",
-            "bot_id: another-queen",
-            "id: another-queen",
-            "slug: another-queen",
-            "bot_slug: another-queen",
-            "display_name: another-queen",
+            "bot_id: another-bot",
+            "id: another-bot",
+            "slug: another-bot",
+            "bot_slug: another-bot",
+            "display_name: another-bot",
             "role: overlord",
             "slug: null",
-            "slug: queen-alpha\nslug: queen-alpha",
+            "slug: bot-alpha\nslug: bot-alpha",
         ] {
             let input = format!("---\n{header}\n---\n{body}");
             assert!(matches!(
@@ -479,6 +478,6 @@ mod tests {
             ));
         }
         assert!(soul_body(&[0xff], workspace, &bot).is_err());
-        assert!(soul_body(b"---\nslug: queen-alpha\n", workspace, &bot).is_err());
+        assert!(soul_body(b"---\nslug: bot-alpha\n", workspace, &bot).is_err());
     }
 }

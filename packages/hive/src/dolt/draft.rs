@@ -18,7 +18,7 @@ use super::{
     writes::invalid,
 };
 use crate::cli::{
-    AgentRole, CommonOptions, Format,
+    Caller, CommonOptions, Format,
     draft::{DraftCommand, Record},
 };
 use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
@@ -31,13 +31,13 @@ struct Context<'a> {
     workspace: &'a Candidate,
     area: &'a str,
     target: RuntimeTarget<'a>,
-    role: Option<AgentRole>,
+    caller: Caller,
 }
 
 pub(crate) fn run(
     command: &DraftCommand,
     common: &CommonOptions,
-    role: Option<AgentRole>,
+    caller: Caller,
     format: &mut Format,
 ) -> Result<DoltSuccess, Box<DoltFailure>> {
     let selection = match command {
@@ -56,7 +56,7 @@ pub(crate) fn run(
         workspace,
         area,
         target,
-        role,
+        caller,
     };
     let check_scope = |snapshot: &mut Snapshot| {
         verify_scope_at(snapshot, None, selected.area_ref(), selected.project_ref())?;
@@ -70,7 +70,7 @@ pub(crate) fn run(
         }
         let entries = files::scan(&root).map_err(fail)?;
         if let DraftCommand::Apply { item, .. } = command {
-            let selected = select(item, role).map_err(fail)?;
+            let selected = select(item, caller).map_err(fail)?;
             // The read must not clear or block a pending marker. Only the
             // approved writer can reconcile it, under the exclusive lock.
             let (context, requests) = with_operation_snapshot(workspace, target, |snapshot, _| {
@@ -80,7 +80,6 @@ pub(crate) fn run(
                     .map(|(id, evidence)| {
                         let entry = unique(&entries, id).and_then(|draft| {
                             draft.validate(workspace.workspace_id(), area)?;
-                            draft.authorize(role)?;
                             check_apply_base(&ctx, snapshot, draft)?;
                             Ok(draft)
                         });
@@ -331,9 +330,6 @@ fn inspect(
     unique(entries, &h.request_id)?;
     draft.validate(ctx.workspace.workspace_id(), ctx.area)?;
     let changed = !draft.changes().is_empty();
-    if changed {
-        draft.authorize(ctx.role)?;
-    }
     let head = snapshot.commit.clone();
     let recorded = receipt_at(snapshot, &h.request_id, &head, None)?;
     if recorded.is_none() {
@@ -429,16 +425,13 @@ struct Selected<'a> {
     entry: Result<&'a Draft, HiveError>,
 }
 
-fn select(
-    items: &[String],
-    role: Option<AgentRole>,
-) -> Result<Vec<(&str, Option<&Path>)>, HiveError> {
+fn select(items: &[String], caller: Caller) -> Result<Vec<(&str, Option<&Path>)>, HiveError> {
     let mut seen = HashSet::new();
     let mut selected = vec![];
     for item in items {
         let (id, path) = match item.split_once('=') {
             Some((id, path)) if !path.is_empty() => (id, Some(Path::new(path))),
-            None if role.is_some() => (item.as_str(), None),
+            None if caller == Caller::Agent => (item.as_str(), None),
             _ => return Err(invalid("Supply --item REQUEST_UUID=EVIDENCE_FILE.")),
         };
         if !is_uuid(id) || !seen.insert(id) || seen.len() > files::MAX_FILES {

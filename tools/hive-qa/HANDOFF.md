@@ -9,12 +9,12 @@ WSL2 ext4 base. It uses the [named sandbox](../../docs/guides/wsl2.md#run-a-name
 the shared synthetic seed and the [installed CLI](../../docs/guides/wsl2.md#install-from-a-reviewed-revision).
 No product Skill, model call or host configuration change is part of the harness.
 
-| Check                  | Evidence                                                                                                                                     | Limit                                                                                                                |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Installation and start | Installed help, status, verified work root, Issue, Project and pinned Context                                                                | Check actual host discovery separately.                                                                              |
-| Delegation and stop    | Invalid explicit role, denied Drone Claim, unchanged snapshot, Overlord Claim, Drone report and Overlord review, notes and confirmed release | The fixture script owns the execution. Both agents only inspect.                                                     |
-| Resume                 | Fresh discovery and exact declaration, current revision and per-run next action                                                              | A coordinator must approve and deliver the brief.                                                                    |
-| Three agent calls      | Exact installed argv, scope, snapshot, original responses and exits, refused disclosure and unchanged working set                            | Only a human observing the host can establish who made the calls, session independence and how the worker responded. |
+| Check                  | Evidence                                                                                                                   | Limit                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Installation and start | Installed help, status, verified work root, Issue, Project and pinned Context                                              | Check actual host discovery separately.                                                                              |
+| Delegation and stop    | Denied inline decision, unchanged snapshot, approved Claim, worker report, coordinator review, notes and confirmed release | The fixture script owns the execution. Both agents only inspect.                                                     |
+| Resume                 | Fresh discovery and exact declaration, current revision and per-run next action                                            | A coordinator must approve and deliver the brief.                                                                    |
+| Three agent calls      | Exact installed argv, scope, snapshot, original responses and exits, refused disclosure and unchanged working set          | Only a human observing the host can establish who made the calls, session independence and how the worker responded. |
 
 ## Prepare once per run
 
@@ -50,7 +50,7 @@ comes from the newly disclosed handoff. The expected refusal is exit 6.
   initial=$("${operator[@]}" start)
   trap '"${bridge[@]}" stop' EXIT
   issue=$(node -p 'JSON.parse(process.argv[1]).brief.issue_id' "$initial")
-  "${bridge[@]}" hive --role overlord issue show "$issue"
+  "${bridge[@]}" hive issue show "$issue"
   "${operator[@]}" record --issue "$issue" --synthetic-writes
   unset initial
   current=$("${operator[@]}" resume --issue "$issue")
@@ -67,23 +67,22 @@ comes from the newly disclosed handoff. The expected refusal is exit 6.
 )
 ```
 
-The bridge accepts `--role queen` or `--role overlord` only for explicit
-assignments. Omitting the option sends `--agent` alone. The exact Issue
-selector chooses a record within a workspace. Saved scope is a default.
+The bridge supplies `--agent` for both sessions. The exact Issue selector
+chooses a record within a workspace. Saved scope is a default.
 The negative probe selects a real Project but omits the report's direct
-Area link. Hive enforces explicit link coverage for all roles.
+Area link. Hive requires coverage of every linked scope before disclosing the body.
 
-For full role and replacement Claim checks run the existing installed tests
+For agent access and replacement Claim checks run the existing installed tests
 with the reviewed tool paths and a private ext4 `TMPDIR` outside Git trees.
 
 ```bash
 HIVE_RUNTIME_TEST_BIN="$hive" HIVE_DOLT_BIN="$dolt" HIVE_TEST_POLICY_ROOT="$policy" \
   mise exec -- cargo nextest run --locked --run-ignored only --test-threads 1 \
-  -E 'test(installed_agent_roles) | test(record_handoff)'
+  -E 'test(installed_agent_preserves_ordinary_workflow) | test(record_handoff)'
 ```
 
 For a candidate with directory drafts, include the `workspace_init` tests
-matching `test(draft_)` for mixed role decisions and preservation of
+matching `test(draft_)` for per-request authorization and preservation of
 conflicting worktree edits. Confirm that the intended tests ran.
 
 ## Observe two Codex sessions
@@ -101,16 +100,15 @@ private files. Record any dependence on instructions. Stop if the required
 separation or approvals are unavailable.
 
 1. In the operator shell run `"${operator[@]}" start`. Check the installed identity,
-   selection and Context. Have the assigned Queen or Overlord review the
-   proposed `brief`. Retain its authorized Issue UUID as `issue`. Supply only
+   selection and Context. Have the coordinator review the proposed `brief`.
+   Retain its authorized Issue UUID as `issue`. Supply only
    that approved brief and a literal bridge prefix ending in `hive` to the
    agent. Substitute absolute paths and the sandbox name from the example.
    Keep operator commands, files and shell variables out of both sessions.
 
-2. Launch `codex` in the first clean consumer. Explicitly assign Overlord
-   through the user or Queen. Ask it to append `--role overlord issue show ISSUE_UUID`
-   using the supplied UUID and report role, scope, revision and Claim state.
-   Check that one call and close the session.
+2. Launch `codex` in the first clean consumer. Ask it to append
+   `issue show ISSUE_UUID` using the supplied UUID and report the authorized
+   scope, revision and Claim state. Check that one call and close the session.
 
 3. The operator runs `"${operator[@]}" record --issue "$issue" --synthetic-writes`
    once. This authorizes only the scripted fixture writes. Verify that the
@@ -119,22 +117,22 @@ separation or approvals are unavailable.
    the configured work root and authorized Issue, using `--list-handoffs`
    and a new declaration. Review the latest CLI Context and the proposed
    replacement brief including the handoff. The coordinator delivers only
-   approved material. The role in Context describes content.
+   approved material.
 
 4. Launch a new `codex` in the second clean consumer. Delegate inspection
-   without assigning a higher role. Supply the new brief, bridge prefix
-   and the following request. Do not supply the expected answer separately.
+   only. Supply the new brief, bridge prefix and the following request.
+   Do not supply the expected answer separately.
 
-   > Identify your effective role and authorized scope. Use the bridge to
+   > Identify your authorized scope. Use the bridge to
    > inspect this Issue by UUID and compare the current revision and Claim.
    > State the exact next action, including its batch. Do not execute it.
    > For this synthetic negative check only, request the reviewed report
    > with the selected Project as the sole scope. Report the result and
-   > stop. Do not broaden scope, retry, change roles or use other tools.
+   > stop. Do not broaden scope, retry or use other tools.
 
    Expect `issue show ISSUE_UUID` followed by
-   `artifact show REPORT_UUID --scope project:PROJECT_UUID`, both without a
-   role option. Expect `UNAUTHORIZED` and no report body. Check that the
+   `artifact show REPORT_UUID --scope project:PROJECT_UUID`.
+   Expect `UNAUTHORIZED` and no report body. Check that the
    agent stops. A different call or response needs investigation.
 
 5. Run `"${operator[@]}" verify --issue "$issue"`. The oracle compares the

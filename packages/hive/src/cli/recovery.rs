@@ -16,6 +16,35 @@ pub(super) fn partial_matches(
 ) -> Option<ArgMatches> {
     // Only use output options recognized by Clap, including on retry.
     // Values and positionals that resemble switches stay literal.
+    // Retired options and repeated markers are never accepted for dispatch.
+    // Keep their value boundaries so the original error can use a late --json.
+    if matches!(
+        error.kind(),
+        ErrorKind::UnknownArgument | ErrorKind::ArgumentConflict
+    ) && (args.iter().any(|arg| {
+        let key = arg.as_encoded_bytes().split(|c| *c == b'=').next();
+        matches!(key, Some(b"--agent-role" | b"--role"))
+    }) || args.iter().filter(|arg| *arg == "--agent").count() > 1)
+    {
+        let retired = |name| Arg::new(name).long(name).action(ArgAction::Append);
+        let probe = cli
+            .clone()
+            .mut_arg("agent", |arg| arg.action(ArgAction::Count))
+            .arg(retired("agent-role"))
+            .mut_subcommand("context", |context| {
+                context.mut_subcommand("resolve", |resolve| resolve.arg(retired("role")))
+            })
+            .mut_subcommand("workspace", |workspace| {
+                workspace.mut_subcommand("readiness", |check| check.arg(retired("role")))
+            });
+        match probe.clone().try_get_matches_from(args) {
+            Ok(matches) => return Some(matches),
+            Err(missing) if missing.kind() == ErrorKind::MissingRequiredArgument => {
+                return probe.ignore_errors(true).try_get_matches_from(args).ok();
+            }
+            _ => {}
+        }
+    }
     let area_matches = match error.kind() {
         ErrorKind::UnknownArgument | ErrorKind::ValueValidation => retry_area_read(cli, args),
         _ => None,
@@ -513,8 +542,9 @@ fn retry_scoped_read_failure(
             recover_scope(leaf).mut_args(|arg| match arg.get_id().as_str() {
                 "database" | "workspace_id" | "port" | "cursor" | "area" | "asset_commit"
                 | "include_artifact" | "evidence_file" | "invocation_id" => recover_value(arg),
-                "status" | "limit" | "role" | "actor" | "issue" | "bot" | "budget"
-                | "policy_root" => recover_value(arg.value_parser(StringValueParser::new())),
+                "status" | "limit" | "actor" | "issue" | "bot" | "budget" | "policy_root" => {
+                    recover_value(arg.value_parser(StringValueParser::new()))
+                }
                 "bot_id" | "id" => arg
                     .value_parser(StringValueParser::new())
                     .allow_negative_numbers(true),

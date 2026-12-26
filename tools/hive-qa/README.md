@@ -64,8 +64,10 @@ for the executable and digest checks before a run.
 
 Sandbox owns preparation phase changes and the checked port retry selected by
 the managed fixture. New managed runs hash the sandbox and fixture construction
-modules in that order for the adapter fingerprint. Use the original checkout,
-configuration, and installed tools to reproduce runs with an earlier fingerprint.
+modules in that order for the adapter fingerprint. Issue recovery requires the
+exact original agent invocation. Use the original checkout, configuration and
+installed tools to reproduce or reconcile runs with an earlier fingerprint or
+command format.
 
 The [boundary test](tests/hive-qa-boundaries.test.ts) defines allowed imports and
 checks value cycles. Run it or the report test directly with `node --test`,
@@ -98,19 +100,20 @@ defines the user-visible results and retention behavior.
 ## Inspect a named invocation
 
 To request Hive diagnostics for one manual call, put `--diagnostics` immediately
-after `hive`. For example, an assigned Overlord may run the following read
-with the [named sandbox](../../docs/guides/wsl2.md#run-a-named-qa-sandbox).
+after `hive`. The [named sandbox](../../docs/guides/wsl2.md#run-a-named-qa-sandbox)
+supplies `--agent` and the fixture connection for this read.
 
 ```sh
 node --experimental-ffi "$qa" --workspaces-root "$base" --sandbox first-brief \
-  hive --diagnostics --role overlord project show
+  hive --diagnostics project show
 ```
 
 Only that agent process receives `HIVE_DIAGNOSTICS=1`. Its private evidence
 directory keeps the original stdout, stderr and exit status. Inspect
 `diagnostics.json` for the single recognized v1 event and its one-based
-stderr line number. Multiple matches are marked ambiguous. The summary
-omits free text, unknown categories, incomplete lines and lines over 4096
+stderr line number. After parsing, `caller` is `agent` for bridge calls and
+`operator` for direct operator calls. Multiple matches are marked ambiguous.
+The summary omits free text, unknown categories, incomplete lines and lines over 4096
 bytes including the newline. An older binary or an interrupted process can
 leave no recognized events. Always check the original exit and response. A response
 write failure can mask the command outcome. Reconcile uncertain writes
@@ -118,5 +121,7 @@ before retrying. The managed runner and other named commands are unchanged.
 
 Add `--expect-diagnostics` to the [named acceptance test](tests/hive-wsl-qa.ts)
 when verifying a diagnostic-capable installation. It compares a successful
-read and a denied call in both modes and requires recognized events in the
-enabled runs. Omit the flag for compatibility testing with older binaries.
+read and a missing Area lookup in both modes and requires recognized events
+in the enabled runs. Omit the flag for compatibility testing with older binaries.
+The managed `cli.write.denied` case separately checks that agents cannot
+list Bots or override a denied Issue approval.

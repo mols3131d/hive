@@ -80,7 +80,7 @@ impl Check {
             Context => (
                 "context",
                 "Exact Issue, owning Area, Project membership and approved reference access",
-                "Pinned Role and assets, Context discovery and applicable Directive receipts",
+                "Pinned policy and assets, Context discovery and applicable Directive receipts",
                 "Confirm the pins, membership, actor and applicable receipts with the owner.",
             ),
             Ready => (

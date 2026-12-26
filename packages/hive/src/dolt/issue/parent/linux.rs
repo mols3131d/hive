@@ -268,10 +268,11 @@ fn write_with_target<'a, W: Borrow<config::Candidate>>(
     let decision = if let Some(path) = &args.evidence_file {
         Proof::reviewed(writes::read_decision(path)?)?
     } else {
-        let role = args.role.ok_or_else(workflow::unverified)?;
+        if args.caller != crate::cli::Caller::Agent {
+            return Err(workflow::unverified());
+        }
         Proof::Routine {
             routine: writes::Routine::new(
-                role,
                 KIND,
                 request.workspace,
                 request.actor,

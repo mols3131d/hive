@@ -1353,7 +1353,7 @@ fn creates_and_restores_exact_local_backup_and_refuses_unverified_inputs() {
     let asset_root = root.join("assets");
     let source_soul = b"---
 bot_slug: synthetic
-display_name: Synthetic Queen
+display_name: Synthetic Bot
 role: queen
 ---
 # Synthetic Soul
@@ -1390,7 +1390,7 @@ Two lines.
            '01900000-0000-7000-8000-000000000007', 'Synthetic Issue', 'task', 'todo',
            '01900000-0000-7000-8000-00000000000a', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
          INSERT INTO bots VALUES ('01900000-0000-7000-8000-000000000001', 'synthetic',
-           'Synthetic Queen', '01900000-0000-7000-8000-000000000002', NULL);
+           'Synthetic Bot', '01900000-0000-7000-8000-000000000002', NULL);
          INSERT INTO resources VALUES ('01900000-0000-7000-8000-000000000003', 'reference',
            'Synthetic reference', NULL, '01900000-0000-7000-8000-000000000004');
          INSERT INTO operation_receipts VALUES ('01900000-0000-7000-8000-000000000005',

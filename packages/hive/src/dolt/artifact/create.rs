@@ -755,7 +755,6 @@ mod tests {
         let fingerprint = selected.fingerprint("report", "Fixture", &digest(b"body"));
         let proof = CreateProof::Routine {
             routine: writes::Routine::new(
-                crate::cli::AgentRole::Queen,
                 Kind::ArtifactCreate,
                 selected.workspace,
                 selected.actor,

@@ -1552,13 +1552,13 @@ fn workspace_status_checks_process_start_and_endpoint_independently() {
 }
 
 #[test]
-fn context_resolve_binds_the_committed_role_policy_to_the_descriptor() {
+fn context_resolve_binds_the_committed_policy_contract_to_the_descriptor() {
     let fixture = Sandbox::new();
     let policy = fixture.init_repo("policy");
-    let role_path = policy.join("docs/architecture/dolt-mvp-contract.md");
+    let contract = policy.join("docs/architecture/dolt-mvp-contract.md");
     write(
-        &role_path,
-        "# Synthetic contract\n\n### Bot and curated memory\n\n| Drone | Synthetic role |\n\n#### Continuity boundaries and proposed MVP scope\n",
+        &contract,
+        "# Synthetic contract\n\nsynthetic-private policy guidance\n",
     );
     fixture.commit(&policy);
     let pin = fixture.git(&policy, &["rev-parse", "HEAD"]);
@@ -1585,8 +1585,6 @@ fn context_resolve_binds_the_committed_role_policy_to_the_descriptor() {
         policy.to_str().unwrap(),
         "--actor",
         actor,
-        "--role",
-        "drone",
         "--issue",
         "#1",
         "--json",
@@ -1608,13 +1606,14 @@ fn context_resolve_binds_the_committed_role_policy_to_the_descriptor() {
         report
     };
 
-    expect(
-        &["context", "resolve", "--role", "invalid-role", "--json"],
-        2,
-        "INVALID_ARGUMENT",
-    );
+    for extra in [&["--role", "drone"][..], &["--role=queen"]] {
+        expect(&[common.as_slice(), extra].concat(), 2, "INVALID_ARGUMENT");
+    }
+    let mut missing_actor = common.to_vec();
+    missing_actor.retain(|arg| *arg != "--actor" && *arg != actor);
+    expect(&missing_actor, 2, "INVALID_ARGUMENT");
     // The committed document remains the selected policy even with a dirty replacement.
-    write(&role_path, "synthetic-private working replacement");
+    write(&contract, "");
     let report = expect(&common, 7, "AUTHORITY_UNVERIFIED");
     assert_eq!(report["context"]["policy_revision"], pin);
     assert!(!report.to_string().contains("synthetic-private"));
@@ -1653,17 +1652,19 @@ fn context_resolve_binds_the_committed_role_policy_to_the_descriptor() {
             .contains("Dolt port")
     );
     assert_eq!(snapshot(&fixture.0), before);
-    let limited = expect(
+    // The policy is verified, but no policy text is charged to this budget.
+    expect(
         &[common.as_slice(), &["--budget", "1"]].concat(),
-        2,
-        "CONTEXT_LIMIT",
-    );
-    assert_eq!(
-        limited["error"]["details"],
-        serde_json::json!({"kind": "role", "id": "Drone"})
+        7,
+        "AUTHORITY_UNVERIFIED",
     );
     expect(
         &[common.as_slice(), &["--bot", id]].concat(),
+        7,
+        "AUTHORITY_UNVERIFIED",
+    );
+    expect(
+        &[common.as_slice(), &["--bot", "not-an-id"]].concat(),
         2,
         "INVALID_ARGUMENT",
     );
@@ -1672,9 +1673,22 @@ fn context_resolve_binds_the_committed_role_policy_to_the_descriptor() {
     fixture.commit(&policy);
     let report = expect(&common, 4, "INCOMPATIBLE_POLICY");
     assert!(report.get("context").is_none());
-    let missing_role = fixture.git(&policy, &["rev-parse", "HEAD"]);
-    write(&descriptor, descriptor_at(&missing_role));
-    expect(&common, 7, "POLICY_UNAVAILABLE");
+    let check_unavailable = || {
+        let revision = fixture.git(&policy, &["rev-parse", "HEAD"]);
+        write(&descriptor, descriptor_at(&revision));
+        write(&contract, "synthetic-private working replacement");
+        let report = expect(&common, 7, "POLICY_UNAVAILABLE");
+        assert!(!report.to_string().contains("synthetic-private"));
+    };
+    check_unavailable();
+    for invalid in [&b" \n"[..], b"synthetic-private\0", &[0xff]] {
+        write(&contract, invalid);
+        fixture.commit(&policy);
+        check_unavailable();
+    }
+    fs::remove_file(&contract).unwrap();
+    fixture.commit(&policy);
+    check_unavailable();
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1684,7 +1698,7 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
     let policy = fixture.init_repo("policy");
     write(
         &policy.join("docs/architecture/dolt-mvp-contract.md"),
-        "# Fixture\n\n### Bot and curated memory\n\n| Drone | Fixture role |\n\n#### Continuity boundaries and proposed MVP scope\n",
+        "# Fixture policy\n",
     );
     fixture.commit(&policy);
     let pin = fixture.git(&policy, &["rev-parse", "HEAD"]);
@@ -1717,8 +1731,6 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
         policy.to_str().unwrap(),
         "--actor",
         "fixture-actor",
-        "--role",
-        "drone",
         "--issue",
         issue,
         "--area",

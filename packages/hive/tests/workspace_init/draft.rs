@@ -4,9 +4,7 @@ use super::*;
 use project_slug::{init, with_running};
 
 const ACTOR: &str = "synthetic-author";
-const DRONE: &[&str] = &["--agent"];
-const OVERLORD: &[&str] = &["--agent", "--agent-role", "overlord"];
-const QUEEN: &[&str] = &["--agent", "--agent-role", "queen"];
+const AGENT: &[&str] = &["--agent"];
 
 fn seed(device: &Device, root: &Path) -> String {
     let id = init(device, root);
@@ -120,16 +118,16 @@ impl File {
     }
 }
 
-fn status(d: &Device, cwd: &Path, role: &[&str]) -> Value {
+fn status(d: &Device, cwd: &Path, caller: &[&str]) -> Value {
     d.hive(
         cwd,
-        &[role, &["draft", "status", "--actor", ACTOR]].concat(),
+        &[caller, &["draft", "status", "--actor", ACTOR]].concat(),
         0,
     )
 }
 
-fn apply(d: &Device, cwd: &Path, role: &[&str], items: &[&str], exit: i32) -> Value {
-    let mut args = [role, &["draft", "apply", "--actor", ACTOR]].concat();
+fn apply(d: &Device, cwd: &Path, caller: &[&str], items: &[&str], exit: i32) -> Value {
+    let mut args = [caller, &["draft", "apply", "--actor", ACTOR]].concat();
     for item in items {
         args.extend(["--item", item]);
     }
@@ -196,7 +194,7 @@ fn place_marker(state: &Path, intent: &Value) {
 
 #[test]
 #[ignore = "requires pinned Dolt, Git, local TCP and Linux pidfds"]
-fn draft_mixed_roles_retry_and_two_worktrees() {
+fn draft_mixed_decisions_retry_and_two_worktrees() {
     let d = Device::new("first");
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
@@ -207,11 +205,11 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
             connect(&d, cwd, &root, &workspace, port);
         }
         let first = File::open(&d, a, &["edit", "issue", ISSUE]);
-        assert_eq!(first.item(&status(&d, a, DRONE))["state"], "unchanged");
-        assert_eq!(status(&d, b, DRONE)["data"]["items"], json!([]));
+        assert_eq!(first.item(&status(&d, a, AGENT))["state"], "unchanged");
+        assert_eq!(status(&d, b, AGENT)["data"]["items"], json!([]));
         let second = File::open(&d, b, &["edit", "issue", ISSUE]);
         second.edit(|_| {}, "preserve this conflicting edit");
-        let conflict = second.decision(&d, &status(&d, b, OVERLORD), "issue.update", "allow");
+        let conflict = second.decision(&d, &status(&d, b, AGENT), "issue.update", "allow");
         let preserved = fs::read(&second.path).unwrap();
         let renamed = first.path.with_file_name("renamed.md");
         first.edit(
@@ -224,26 +222,20 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
         fs::rename(&first.path, &renamed).unwrap();
         let new = File::open(&d, a, &["new", "artifact", "--title", "Report"]);
         new.edit(|_| {}, "# Report\n");
-        let report = status(&d, a, OVERLORD);
+        let report = status(&d, a, AGENT);
         assert_eq!(
             first.item(&report)["changes"],
             json!(["title", "body", "acceptance_criteria"])
         );
         let edit = first.decision(&d, &report, "issue.update", "allow");
         let report_item = new.decision(&d, &report, "artifact.create", "allow");
-        let blocked = status(&d, a, DRONE);
-        assert_eq!(first.item(&blocked)["error"]["code"], "UNAUTHORIZED");
-        assert!(first.item(&blocked)["request"].is_null());
-        let partial = apply(&d, a, DRONE, &[&edit, &report_item], 6);
-        assert_eq!(partial[0]["error"]["code"], "UNAUTHORIZED");
+        let denied = first.decision(&d, &report, "issue.update", "deny");
+        let partial = apply(&d, a, AGENT, &[&denied, &report_item], 7);
+        assert_eq!(partial[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
         assert_eq!(partial[1]["outcome"], "confirmed");
         assert!(partial[1]["result"]["area_id"].is_null());
         assert_eq!(issue(&d, a, ISSUE)["revision"], REV);
-        let denied = first.decision(&d, &report, "issue.update", "deny");
-        let rejected = apply(&d, a, OVERLORD, &[&denied], 7);
-        assert_eq!(rejected[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
-        assert_eq!(issue(&d, a, ISSUE)["revision"], REV);
-        let retry = apply(&d, a, OVERLORD, &[&edit, &report_item], 0);
+        let retry = apply(&d, a, AGENT, &[&edit, &report_item], 0);
         assert_eq!(retry[0]["outcome"], "confirmed");
         assert_eq!(retry[1]["outcome"], "replayed");
         assert_eq!(retry[1]["confirmed_commit"], partial[1]["confirmed_commit"]);
@@ -252,10 +244,10 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
         assert_eq!(saved["body"], "# Changed\n");
         assert_eq!(saved["acceptance_criteria"], "Compare both totals");
         assert_eq!(saved["status"], "todo");
-        assert_eq!(first.item(&status(&d, a, QUEEN))["state"], "recorded");
-        assert_eq!(second.item(&status(&d, b, OVERLORD))["state"], "conflict");
+        assert_eq!(first.item(&status(&d, a, AGENT))["state"], "recorded");
+        assert_eq!(second.item(&status(&d, b, AGENT))["state"], "conflict");
         assert_eq!(
-            apply(&d, b, QUEEN, &[&conflict], 5)[0]["error"]["code"],
+            apply(&d, b, AGENT, &[&conflict], 5)[0]["error"]["code"],
             "STALE_REVISION"
         );
         assert_eq!(fs::read(&second.path).unwrap(), preserved);
@@ -266,7 +258,7 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
             |h| h["acceptance_criteria"] = json!("Verify it"),
             "One more",
         );
-        let pending = status(&d, b, QUEEN);
+        let pending = status(&d, b, AGENT);
         let digest = |data: &str| format!("{:x}", Sha256::digest(data));
         let expected = json!([
             2,
@@ -287,11 +279,11 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
         let reviewed = fs::read(&next.path).unwrap();
         next.edit(|h| h["acceptance_criteria"] = json!("Changed"), "One more");
         assert_eq!(
-            apply(&d, b, QUEEN, &[&create], 7)[0]["error"]["code"],
+            apply(&d, b, AGENT, &[&create], 7)[0]["error"]["code"],
             "AUTHORITY_UNVERIFIED"
         );
         fs::write(&next.path, reviewed).unwrap();
-        let created = apply(&d, b, QUEEN, &[&create], 0);
+        let created = apply(&d, b, AGENT, &[&create], 0);
         let id = text(&created[0]["result"]["issue_id"]);
         assert_eq!(issue(&d, b, id)["acceptance_criteria"], "Verify it");
         let replay = apply(&d, b, &[], &[&create], 0);
@@ -304,7 +296,7 @@ fn draft_mixed_roles_retry_and_two_worktrees() {
     let intent = lost_ack(&d, &root, text(&created["request_id"]));
     with_running(&d, &root, |_| {
         place_marker(&state, &intent);
-        let replay = apply(&d, b, OVERLORD, &[&item], 0);
+        let replay = apply(&d, b, AGENT, &[&item], 0);
         assert_eq!(replay[0]["outcome"], "replayed");
         assert_eq!(replay[0]["confirmed_commit"], created["confirmed_commit"]);
         assert!(!state.join("pending-request.json").exists());
@@ -336,12 +328,10 @@ fn draft_links_guard_both_ends_and_recover() {
         file.edit(|_| {}, "# Evidence\n");
         let request = file.decision(
             d,
-            &status(d, &cwd, QUEEN),
+            &status(d, &cwd, AGENT),
             "artifact.create-for-issue",
             "allow",
         );
-        let blocked = apply(d, &cwd, DRONE, &[&request], 6);
-        assert_eq!(blocked[0]["error"]["code"], "UNAUTHORIZED");
         assert_eq!(issue(d, &cwd, ISSUE)["revision"], REV);
         (file, request)
     };
@@ -406,8 +396,14 @@ fn draft_links_guard_both_ends_and_recover() {
     });
     let (request, receipt, prior_item, denied) = with_running(&d, &root, |port| {
         let (file, request) = prior.unwrap_or_else(|| prepare(&d, port));
-        let blocked = apply(&d, &cwd, DRONE, &[&request], 6);
-        assert_eq!(blocked[0]["error"]["code"], "UNAUTHORIZED");
+        let deny = file.decision(
+            &d,
+            &status(&d, &cwd, AGENT),
+            "artifact.create-for-issue",
+            "deny",
+        );
+        let blocked = apply(&d, &cwd, AGENT, &[&deny], 7);
+        assert_eq!(blocked[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
         assert_eq!(issue(&d, &cwd, ISSUE)["revision"], REV);
         let stale = File::open(
             &d,
@@ -416,11 +412,11 @@ fn draft_links_guard_both_ends_and_recover() {
         );
         let stale_request = stale.decision(
             &d,
-            &status(&d, &cwd, QUEEN),
+            &status(&d, &cwd, AGENT),
             "artifact.create-for-issue",
             "allow",
         );
-        let created = apply(&d, &cwd, OVERLORD, &[&request], 0);
+        let created = apply(&d, &cwd, AGENT, &[&request], 0);
         let result = &created[0]["result"];
         let id = text(&result["artifact_id"]);
         let new_revision = &issue(&d, &cwd, ISSUE)["revision"];
@@ -428,11 +424,11 @@ fn draft_links_guard_both_ends_and_recover() {
         assert_eq!(result["target_revision"], *new_revision);
         assert_eq!(result["issue_id"], ISSUE);
         assert_eq!(
-            apply(&d, &cwd, QUEEN, &[&stale_request], 5)[0]["error"]["code"],
+            apply(&d, &cwd, AGENT, &[&stale_request], 5)[0]["error"]["code"],
             "STALE_REVISION"
         );
         assert_eq!(
-            apply(&d, &cwd, QUEEN, &[&request], 0)[0]["outcome"],
+            apply(&d, &cwd, AGENT, &[&request], 0)[0]["outcome"],
             "replayed"
         );
         d.error(
@@ -450,12 +446,12 @@ fn draft_links_guard_both_ends_and_recover() {
         update.edit(|_| {}, "# Revision\n");
         let save = update.decision(
             &d,
-            &status(&d, &cwd, DRONE),
+            &status(&d, &cwd, AGENT),
             "artifact.update-for-issue",
             "allow",
         );
         assert_eq!(
-            apply(&d, &cwd, DRONE, &[&save], 0)[0]["outcome"],
+            apply(&d, &cwd, AGENT, &[&save], 0)[0]["outcome"],
             "confirmed"
         );
         assert_eq!(issue(&d, &cwd, ISSUE)["revision"], *new_revision);
@@ -464,7 +460,7 @@ fn draft_links_guard_both_ends_and_recover() {
         let change = File::open(&d, &cwd, &["edit", "artifact", id, "--scope", &scope]);
         change.edit(|h| h["link"] = Value::Null, "");
         assert_eq!(
-            change.item(&status(&d, &cwd, QUEEN))["error"]["code"],
+            change.item(&status(&d, &cwd, AGENT))["error"]["code"],
             "INVALID_ARGUMENT"
         );
         let direct = File::open(
@@ -473,11 +469,11 @@ fn draft_links_guard_both_ends_and_recover() {
             &["new", "artifact", "--title", "Area", "--scope", &area_scope],
         );
         let standalone = File::open(&d, &cwd, &["new", "artifact", "--title", "Alone"]);
-        let pending = status(&d, &cwd, DRONE);
+        let pending = status(&d, &cwd, AGENT);
         let area_request = direct.decision(&d, &pending, "artifact.create", "allow");
         let denied = direct.decision(&d, &pending, "artifact.create", "deny");
         let bare_request = standalone.decision(&d, &pending, "artifact.create", "allow");
-        let saved = apply(&d, &cwd, DRONE, &[&area_request, &bare_request], 0);
+        let saved = apply(&d, &cwd, AGENT, &[&area_request, &bare_request], 0);
         assert_eq!(saved[0]["result"]["area_id"], AREA);
         let bare = text(&saved[1]["result"]["artifact_id"]);
         let attach = File::open(&d, &cwd, &["edit", "artifact", bare]);
@@ -485,18 +481,19 @@ fn draft_links_guard_both_ends_and_recover() {
             |h| h["link"] = json!({"type":"issue","id":ISSUE,"revision":new_revision}),
             "",
         );
-        let pending = status(&d, &cwd, QUEEN);
+        let pending = status(&d, &cwd, AGENT);
         assert_eq!(attach.item(&pending)["changes"], json!(["link"]));
         let add = attach.decision(&d, &pending, "artifact.link-issue", "allow");
+        let deny = attach.decision(&d, &pending, "artifact.link-issue", "withdrawn");
         assert_eq!(
-            apply(&d, &cwd, DRONE, &[&add], 6)[0]["error"]["code"],
-            "UNAUTHORIZED"
+            apply(&d, &cwd, AGENT, &[&deny], 7)[0]["error"]["code"],
+            "AUTHORITY_UNVERIFIED"
         );
         assert_eq!(issue(&d, &cwd, ISSUE)["revision"], *new_revision);
-        let linked = apply(&d, &cwd, QUEEN, &[&add], 0);
+        let linked = apply(&d, &cwd, AGENT, &[&add], 0);
         assert_ne!(linked[0]["result"]["target_revision"], *new_revision);
         assert_eq!(linked[0]["result"]["artifact_id"], bare);
-        assert_eq!(file.item(&status(&d, &cwd, QUEEN))["state"], "recorded");
+        assert_eq!(file.item(&status(&d, &cwd, AGENT))["state"], "recorded");
         (add, linked[0].clone(), save, denied)
     });
     assert_eq!(
@@ -508,7 +505,7 @@ fn draft_links_guard_both_ends_and_recover() {
     let pending = || place_marker(&state, &intent);
     with_running(&d, &root, |_| {
         pending();
-        let replay = apply(&d, &cwd, QUEEN, &[&request], 0);
+        let replay = apply(&d, &cwd, AGENT, &[&request], 0);
         assert_eq!(replay[0]["outcome"], "replayed");
         assert_eq!(replay[0]["confirmed_commit"], receipt["confirmed_commit"]);
         assert!(!marker.exists());
@@ -531,7 +528,7 @@ fn draft_links_guard_both_ends_and_recover() {
             "--item",
             &prior_item,
         ];
-        let report = d.hive(&cwd, &[QUEEN, &args].concat(), 8);
+        let report = d.hive(&cwd, &[AGENT, &args].concat(), 8);
         assert_eq!(report["error"]["code"], "COMMIT_UNCERTAIN");
         let items = &report["context"]["items"];
         assert_eq!(items.as_array().unwrap().len(), 3);
@@ -611,7 +608,7 @@ fn draft_scope_base_and_body_must_match_review() {
             ],
             0,
         );
-        let blocked = status(&d, cwd, QUEEN);
+        let blocked = status(&d, cwd, AGENT);
         assert_eq!(
             blocked["data"]["items"][0]["error"]["code"],
             "AUTHORITY_UNVERIFIED"
@@ -620,8 +617,6 @@ fn draft_scope_base_and_body_must_match_review() {
             cwd,
             &[
                 "--agent",
-                "--agent-role",
-                "queen",
                 "draft",
                 "status",
                 "--actor",
@@ -643,20 +638,20 @@ fn draft_scope_base_and_body_must_match_review() {
         );
         let file = File::open(&d, cwd, &["new", "artifact", "--title", "A"]);
         file.edit(|_| {}, "Initial");
-        let create = file.decision(&d, &status(&d, cwd, DRONE), "artifact.create", "allow");
+        let create = file.decision(&d, &status(&d, cwd, AGENT), "artifact.create", "allow");
         file.edit(|_| {}, "Unexpected");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&create], 7)[0]["error"]["code"],
+            apply(&d, cwd, AGENT, &[&create], 7)[0]["error"]["code"],
             "AUTHORITY_UNVERIFIED"
         );
         file.edit(|_| {}, "Initial");
-        let result = apply(&d, cwd, DRONE, &[&create], 0);
+        let result = apply(&d, cwd, AGENT, &[&create], 0);
         let id = text(&result[0]["result"]["artifact_id"]);
         let update = File::open(&d, cwd, &["edit", "artifact", id]);
         update.edit(|_| {}, "Second");
-        let save = update.decision(&d, &status(&d, cwd, DRONE), "artifact.update", "allow");
+        let save = update.decision(&d, &status(&d, cwd, AGENT), "artifact.update", "allow");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&save], 0)[0]["outcome"],
+            apply(&d, cwd, AGENT, &[&save], 0)[0]["outcome"],
             "confirmed"
         );
         let link = File::open(&d, cwd, &["edit", "artifact", id]);
@@ -665,30 +660,30 @@ fn draft_scope_base_and_body_must_match_review() {
             "Second",
         );
         let reviewed = fs::read(&link.path).unwrap();
-        let add = link.decision(&d, &status(&d, cwd, DRONE), "artifact.link-area", "allow");
+        let add = link.decision(&d, &status(&d, cwd, AGENT), "artifact.link-area", "allow");
         link.edit(
             |h| h["base"]["body_sha256"] = json!("0".repeat(64)),
             "Second",
         );
-        let report = status(&d, cwd, DRONE);
+        let report = status(&d, cwd, AGENT);
         assert!(link.item(&report)["request"].is_null());
         assert_eq!(link.item(&report)["state"], "blocked");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&add], 2)[0]["error"]["code"],
+            apply(&d, cwd, AGENT, &[&add], 2)[0]["error"]["code"],
             "INVALID_ARGUMENT"
         );
         let bare = d.hive(cwd, &["artifact", "show", id], 0);
         assert_eq!(bare["data"]["artifact"]["body"], "Second");
         fs::write(&link.path, reviewed).unwrap();
-        let linked = apply(&d, cwd, DRONE, &[&add], 0);
+        let linked = apply(&d, cwd, AGENT, &[&add], 0);
         assert_ne!(linked[0]["result"]["target_revision"], REV);
         assert_eq!(linked[0]["result"]["area_id"], AREA);
         let area = format!("area:{AREA}");
         let scoped = File::open(&d, cwd, &["edit", "artifact", id, "--scope", &area]);
         scoped.edit(|_| {}, "Third");
-        let save = scoped.decision(&d, &status(&d, cwd, DRONE), "artifact.update", "allow");
+        let save = scoped.decision(&d, &status(&d, cwd, AGENT), "artifact.update", "allow");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&save], 0)[0]["outcome"],
+            apply(&d, cwd, AGENT, &[&save], 0)[0]["outcome"],
             "confirmed"
         );
         let updated = d.hive(cwd, &["artifact", "show", id, "--scope", &area], 0);
@@ -700,7 +695,7 @@ fn draft_scope_base_and_body_must_match_review() {
             &"x".repeat(256 * 1024),
         );
         assert_eq!(
-            large.item(&status(&d, cwd, QUEEN))["error"]["code"],
+            large.item(&status(&d, cwd, AGENT))["error"]["code"],
             "CONTEXT_LIMIT"
         );
     });
@@ -721,11 +716,11 @@ fn draft_unreadable_receipt_stops_an_approved_retry() {
         connect(&d, cwd, &root, &workspace, port);
         let first = File::open(&d, cwd, &["new", "artifact", "--title", "First"]);
         let second = File::open(&d, cwd, &["new", "artifact", "--title", "Second"]);
-        let review = status(&d, cwd, DRONE);
+        let review = status(&d, cwd, AGENT);
         let retry = first.decision(&d, &review, "artifact.create", "allow");
         let next = second.decision(&d, &review, "artifact.create", "allow");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&retry], 0)[0]["outcome"],
+            apply(&d, cwd, AGENT, &[&retry], 0)[0]["outcome"],
             "confirmed"
         );
         (first, second, retry, next)
@@ -757,7 +752,7 @@ fn draft_unreadable_receipt_stops_an_approved_retry() {
     };
     let original = files();
     with_running(&d, &root, |_| {
-        let report = status(&d, cwd, DRONE);
+        let report = status(&d, cwd, AGENT);
         assert_eq!(first.item(&report)["state"], "blocked");
         assert_eq!(first.item(&report)["error"]["code"], "INVALID_RECORD");
         assert_eq!(second.item(&report)["state"], "add");
@@ -825,10 +820,10 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
         };
         let first = prepare();
         let second = prepare();
-        let review = status(&d, cwd, QUEEN);
+        let review = status(&d, cwd, AGENT);
         let valid = first.decision(&d, &review, "issue.create", "allow");
         let invalid = second.decision(&d, &review, "issue.create", "allow");
-        let original = apply(&d, cwd, QUEEN, &[&valid], 0);
+        let original = apply(&d, cwd, AGENT, &[&valid], 0);
         assert_eq!(original[0]["outcome"], "confirmed");
         assert_eq!(original[0]["result"]["number"], 2);
         (valid, original[0].clone(), invalid)
@@ -868,7 +863,7 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
             .unwrap()
     };
     let (retry, pending) = with_running(&d, &root, |_| {
-        let good = apply(&d, cwd, QUEEN, &[&valid], 0);
+        let good = apply(&d, cwd, AGENT, &[&valid], 0);
         assert_eq!(good[0]["outcome"], "replayed");
         assert_eq!(good[0]["confirmed_commit"], original["confirmed_commit"]);
         let retry = invoke(&["draft", "apply", "--actor", ACTOR, "--item", &invalid]);
@@ -903,7 +898,7 @@ mod receipts;
 
 #[test]
 #[ignore = "requires pinned Dolt, Git, local TCP and Linux pidfds"]
-fn routine_drafts_enforce_roles_and_recover_lost_acknowledgment() {
+fn routine_drafts_bind_caller_and_recover_lost_acknowledgment() {
     let d = Device::new("routine-drafts");
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
@@ -930,24 +925,38 @@ fn routine_drafts_enforce_roles_and_recover_lost_acknowledgment() {
         );
         report.edit(|_| {}, "Preliminary");
         let items = [&task.request[..], &report.request[..]];
-        assert_eq!(task.item(&status(&d, cwd, QUEEN))["state"], "add");
+        assert_eq!(task.item(&status(&d, cwd, AGENT))["state"], "add");
         d.error(
             cwd,
             &["draft", "apply", "--actor", ACTOR, "--item", &task.request],
             2,
             "INVALID_ARGUMENT",
         );
-        for failure in apply(&d, cwd, DRONE, &items, 6).as_array().unwrap() {
-            assert_eq!(failure["error"]["code"], "UNAUTHORIZED");
-        }
-        let applied = apply(&d, cwd, OVERLORD, &items, 0);
+        d.error(
+            cwd,
+            &[
+                "--agent",
+                "--agent-role",
+                "queen",
+                "draft",
+                "apply",
+                "--actor",
+                ACTOR,
+                "--item",
+                &task.request,
+            ],
+            2,
+            "INVALID_ARGUMENT",
+        );
+        assert_eq!(task.item(&status(&d, cwd, AGENT))["state"], "add");
+        let applied = apply(&d, cwd, AGENT, &items, 0);
         assert_eq!(applied[0]["result"]["number"], 2);
         assert_eq!(applied[1]["outcome"], "confirmed");
         let id = text(&applied[1]["result"]["artifact_id"]);
         let edit = File::open(&d, cwd, &["edit", "artifact", id, "--scope", &scope]);
         edit.edit(|_| {}, "Verified totals");
         assert_eq!(
-            apply(&d, cwd, DRONE, &[&edit.request], 0)[0]["outcome"],
+            apply(&d, cwd, AGENT, &[&edit.request], 0)[0]["outcome"],
             "confirmed"
         );
         let read = d.hive(
@@ -956,22 +965,38 @@ fn routine_drafts_enforce_roles_and_recover_lost_acknowledgment() {
             0,
         );
         assert_eq!(read["data"]["artifact"]["body"], "Verified totals");
+        let replay = apply(&d, cwd, AGENT, &[&task.request], 0);
+        assert_eq!(replay[0]["outcome"], "replayed");
         assert_eq!(
-            apply(&d, cwd, QUEEN, &[&task.request], 7)[0]["error"]["code"],
-            "AUTHORITY_UNVERIFIED"
+            replay[0]["confirmed_commit"],
+            applied[0]["confirmed_commit"]
+        );
+        d.error(
+            cwd,
+            &[
+                "--agent",
+                "draft",
+                "apply",
+                "--actor",
+                "other",
+                "--item",
+                &task.request,
+            ],
+            7,
+            "AUTHORITY_UNVERIFIED",
         );
         // The marker represents a lost response to the last commit. No
         // subsequent request can be published until it is reconciled.
         let final_task = File::open(&d, cwd, &["new", "issue", "--title", "Write report"]);
         final_task.edit(|_| {}, "Document verified totals.");
-        let final_result = apply(&d, cwd, OVERLORD, &[&final_task.request], 0);
+        let final_result = apply(&d, cwd, AGENT, &[&final_task.request], 0);
         (final_result[0].clone(), final_task.request)
     });
     let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let intent = lost_ack(&d, &root, &request);
     with_running(&d, &root, |_| {
         place_marker(&state, &intent);
-        let retry = apply(&d, cwd, OVERLORD, &[&request], 0);
+        let retry = apply(&d, cwd, AGENT, &[&request], 0);
         assert_eq!(retry[0]["outcome"], "replayed");
         assert_eq!(retry[0]["confirmed_commit"], created["confirmed_commit"]);
         assert!(!state.join("pending-request.json").exists());

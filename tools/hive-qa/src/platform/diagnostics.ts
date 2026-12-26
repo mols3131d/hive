@@ -52,7 +52,7 @@ const stages = new Set([
   "confirmation",
   "recovery",
 ]);
-const roles = new Set(["operator", "queen", "overlord", "drone"]);
+const callers = new Set(["operator", "agent"]);
 const uncertain = new Set(["COMMIT_UNCERTAIN", "UNKNOWN_WRITE_OUTCOME"]);
 
 function diagnostic(raw: Buffer, line: number) {
@@ -64,7 +64,7 @@ function diagnostic(raw: Buffer, line: number) {
   const {
     invocation_id,
     stage,
-    role,
+    caller,
     outcome,
     error_code,
     elapsed_us,
@@ -74,7 +74,7 @@ function diagnostic(raw: Buffer, line: number) {
     typeof invocation_id !== "string" ||
     !/^[a-f0-9]{16}$/.test(invocation_id) ||
     !stages.has(stage) ||
-    (stage === "parse" ? role !== undefined : !roles.has(role)) ||
+    (stage === "parse" ? caller !== undefined : !callers.has(caller)) ||
     !Number.isSafeInteger(elapsed_us) ||
     elapsed_us < 0 ||
     typeof response_written !== "boolean"
@@ -91,7 +91,7 @@ function diagnostic(raw: Buffer, line: number) {
     line,
     invocation_id,
     stage,
-    role,
+    caller,
     outcome,
     error_code,
     elapsed_us,

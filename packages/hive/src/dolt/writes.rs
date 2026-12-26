@@ -7,7 +7,9 @@ mod receipt;
 pub(super) mod review;
 mod transfer;
 
-pub(super) use authorization::{Decision, Proof, Routine, read_decision, read_workflow_object};
+pub(super) use authorization::{
+    Attribution, Decision, LegacyRole, Proof, Routine, read_decision, read_workflow_object,
+};
 pub(super) use kind::Kind;
 pub(crate) use pending::Pending;
 use receipt::confirm;

@@ -63,7 +63,7 @@ Validation checks canonical UUIDv7 IDs for Artifacts and Directives. It checks A
 
 Validation checks canonical UUIDv7 IDs, owning Issue references, exact lowercase update kinds, and paired JSON-object `transition_json` payloads for committed Issue updates. For committed operation receipts, it checks canonical lowercase UUID `request_id` values, 64-character lowercase hexadecimal SHA-256 `fingerprint` values, and JSON-object `workflow_evidence_json` and `result_json` payloads. Typed payload schemas, historical transition provenance, receipt replay, and guarded authorization semantics remain for guarded write implementation.
 
-Validation checks canonical lowercase UUIDv7 `id` values and exact portable lowercase kebab-case `slug` values for committed `bots` rows, including retired rows. It does not impose extra `display_name` or `revision` invariants, assume Claims bind registered Queens, inspect filesystem Soul assets, or validate deferred `bot_memories` semantics.
+Validation checks canonical lowercase UUIDv7 `id` values and exact portable lowercase kebab-case `slug` values for committed `bots` rows, including retired rows. It does not impose extra `display_name` or `revision` invariants, assume Claims bind registered Bots, inspect filesystem Soul assets, or validate deferred `bot_memories` semantics.
 
 The validator compares each required table's `SHOW CREATE TABLE ... AS OF` output with the migration's Dolt 2.7.6 schema shape. Dirty and staged definitions are outside the inspected commit. The exact `issue_number` counter key must have a positive next value greater than every Issue number at that commit. Historical issuance and reuse require separate history evidence.
 
@@ -188,7 +188,7 @@ Show takes an exact canonical lowercase UUIDv7. An exact ID alone suffices for a
 
 ## Committed Bot metadata
 
-Use the same explicit Dolt target and SELECT-only account for Bot reads.
+Only the operator can access Bot records and private conversations. Use the same explicit Dolt target and SELECT-only account for Bot reads.
 
 ```sh
 hive --json bot list --status retired --limit 10 \
@@ -199,7 +199,7 @@ hive --json bot show 01900000-0000-7000-8000-00000000000a \
 
 `bot list` defaults to `--status active` and accepts `retired` or `all`. It orders entries by ascending Bot UUID, with 25 results per page by default and a maximum of 100. Pass `next_cursor` as `--cursor` with the same target, status and page size. Changes to the committed snapshot or query return `STALE_CURSOR`.
 
-`bot show` takes an exact lowercase UUIDv7 and can inspect retired Queens. Both commands return registry metadata and the verified Dolt commit. Registry status describes retirement.
+`bot show` takes an exact lowercase UUIDv7 and can inspect retired Bots. Both commands return registry metadata and the verified Dolt commit. Registry status describes retirement.
 
 For read-only Soul inspection of an explicitly selected workspace copy, add the descriptor root and the full Git commit object ID from its dedicated `assets/.git` repository.
 
@@ -209,7 +209,7 @@ hive --json bot show 01900000-0000-7000-8000-00000000000a \
   --workspace ./fixture-copy --asset-commit "$asset_commit"
 ```
 
-Select the copy's Dolt endpoint explicitly. Hive checks the workspace UUID against the descriptor and the endpoint's committed `main` snapshot. The committed Queen's slug selects exactly `assets/bots/<slug>/SOUL.md` at the supplied Git commit. The output includes the Soul path and UTF-8 body, Queen metadata, workspace UUID, Dolt commit, asset commit, and descriptor policy pin. Optional YAML frontmatter is omitted from the body. When present, `workspace_id`, `id` or `bot_id`, `slug` or `bot_slug`, `display_name`, and `role` must match the selected identity.
+Select the copy's Dolt endpoint explicitly. Hive checks the workspace UUID against the descriptor and the endpoint's committed `main` snapshot. The committed Bot's slug selects exactly `assets/bots/<slug>/SOUL.md` at the supplied Git commit. The output includes the Soul path and UTF-8 body, Bot metadata, workspace UUID, Dolt commit, asset commit, and descriptor policy pin. Optional YAML frontmatter is omitted from the body. When present, `workspace_id`, `id` or `bot_id`, `slug` or `bot_slug`, and `display_name` must match the selected identity. For compatibility, a legacy `role` field must contain `queen`. Hive omits it from the returned identity.
 
 Soul inspection requires Linux with access to `/proc/self/fd` and a self-contained Git object store. Hive pins the Git and object directories for the read, rejects alternates and symlinks in the object store, and rechecks the directory identities and layout before returning a result. Git reads use temporary, isolated reader metadata outside the workspace. Hive reads the source repository’s declared SHA-1 or SHA-256 format with configuration includes disabled. It verifies the requested commit and every tree along the path against their object IDs before following child entries. The read limits are 1 MiB per commit or tree and 128 KiB for the Soul blob, which is also checked against its object ID. These checks assume the repository is under the operator’s control.
 
@@ -226,7 +226,7 @@ hive --json resource show 01900000-0000-7000-8000-000000000014 \
   --database fixture_db --port 3307 --workspace-id 01900000-0000-7000-8000-000000000001
 ```
 
-`resource list` requires exactly one of `--all`, `--area UUID`, or `--issue UUID`. Scope and Resource selectors use canonical lowercase UUIDv7 IDs. Area and Issue scopes include only directly linked Resources. A known scope with no links returns an empty page, and an unknown scope returns `NOT_FOUND`.
+`resource list` requires exactly one of `--all`, `--area UUID`, or `--issue UUID`. Only operators may use `--all` for Resources or Labels. Scope and Resource selectors use canonical lowercase UUIDv7 IDs. Area and Issue scopes include only directly linked Resources. A known scope with no links returns an empty page, and an unknown scope returns `NOT_FOUND`.
 
 List pages contain Resource IDs, kinds, names, and revisions in ascending bytewise ID order, with 25 items by default and a maximum of 100. Pass `next_cursor` as `--cursor` with the same target, scope, and page size. A changed snapshot or query returns `STALE_CURSOR`. Exact-ID `resource show` adds the stored URI to the selected record. Both commands report the verified Dolt commit and leave URIs unopened.
 
@@ -239,7 +239,7 @@ hive --json backup create --workspace /example/hive-userdata \
   --destination /example/backups/snapshot
 ```
 
-Hive verifies the staged Dolt history and Git asset bundle before publishing the directory. The manifest records both commits, the workspace and policy identities, and a SHA-256 digest for each payload file. The default backup uses manifest format 1 and marks conversations omitted. Add `--include-conversations` to create a private format-2 backup with the verified published snapshots of registered active and retired Queens. The manifest includes a `conversations.files` list even when empty. Each entry records the workspace ID, Queen ID and slug, conversation ID, relative path, byte count, and SHA-256 digest of the complete Markdown file. See the [backup and restore contract](../architecture/dolt-mvp-contract.md#installation-lifecycle-and-recovery).
+Hive verifies the staged Dolt history and Git asset bundle before publishing the directory. The manifest records both commits, the workspace and policy identities, and a SHA-256 digest for each payload file. The default backup uses manifest format 1 and marks conversations omitted. Add `--include-conversations` to create a private format-2 backup with the verified published snapshots of registered active and retired Bots. The manifest includes a `conversations.files` list even when empty. Each entry records the workspace ID, Bot ID and slug, conversation ID, relative path, byte count, and SHA-256 digest of the complete Markdown file. See the [backup and restore contract](../architecture/dolt-mvp-contract.md#installation-lifecycle-and-recovery).
 
 ## Restore a local workspace backup
 
@@ -250,13 +250,13 @@ hive --json backup restore --source /example/backups/snapshot \
   --target /example/restored-userdata
 ```
 
-Hive verifies the manifest and SHA-256 digests while copying the payload into private staging. The limits are 512 KiB for the manifest and 2,048 files and 64 GiB for the paired payload. Native integrity checks cover both pinned revisions and their reachable history. Hive also checks the pinned schema, committed records, and registered Queens' Soul files before publishing. The manifest is the operator-selected integrity reference.
+Hive verifies the manifest and SHA-256 digests while copying the payload into private staging. The limits are 512 KiB for the manifest and 2,048 files and 64 GiB for the paired payload. Native integrity checks cover both pinned revisions and their reachable history. Hive also checks the pinned schema, committed records, and registered Bots' Soul files before publishing. The manifest is the operator-selected integrity reference.
 
-The result is inactive. By default, the private `conversations/` directory is empty even for a format-2 backup. Hive refuses a target named by the selected identity's local active-root registration, including a stale registration for an absent path. Restore creates fresh repository metadata locally and leaves runtime registration, credentials, and machine bindings outside the target. Add `--include-conversations` to restore the snapshots listed in a format-2 manifest. Hive requires the section before staging and verifies the archived Queen identity, private paths and permissions, file digests, and conversation frontmatter and body before publishing. The section supports up to 2,048 files within the shared manifest limit, and each file uses the conversation format's 64 KiB frontmatter and 4 MiB body limits.
+The result is inactive. By default, the private `conversations/` directory is empty even for a format-2 backup. Hive refuses a target named by the selected identity's local active-root registration, including a stale registration for an absent path. Restore creates fresh repository metadata locally and leaves runtime registration, credentials, and machine bindings outside the target. Add `--include-conversations` to restore the snapshots listed in a format-2 manifest. Hive requires the section before staging and verifies the archived Bot identity, private paths and permissions, file digests, and conversation frontmatter and body before publishing. The section supports up to 2,048 files within the shared manifest limit, and each file uses the conversation format's 64 KiB frontmatter and 4 MiB body limits.
 
-## Import a Queen conversation
+## Import a Bot conversation
 
-On Linux, explicitly import UTF-8 Markdown for an active registered Queen in a running, owned workspace. Use exactly one of `--file PATH` and `--stdin`. Each successful import returns a fresh conversation ID and preserves the original body bytes in private local storage.
+On Linux, the operator can import user-selected UTF-8 Markdown for an active registered Bot in a running, owned workspace. Use exactly one of `--file PATH` and `--stdin`. Each successful import returns a fresh conversation ID and preserves the original body bytes in private local storage.
 
 ```sh
 hive --json conversation import --workspace /example/hive-userdata \
@@ -264,11 +264,11 @@ hive --json conversation import --workspace /example/hive-userdata \
   --bot 01900000-0000-7000-8000-00000000000a --file /example/input/conversation.md
 ```
 
-The selected Queen is verified in the committed registry under the exclusive workspace lock. The optional `--title` and `--session-ref` become file metadata. For the private layout and supported paths, see the [conversation contract](../architecture/dolt-workspace-contract.md#private-queen-conversation-file-contract).
+The selected Bot is verified in the committed registry under the exclusive workspace lock. The optional `--title` and `--session-ref` become file metadata. For the private layout and supported paths, see the [conversation contract](../architecture/dolt-workspace-contract.md#private-bot-conversation-file-contract).
 
-## Historical Queen conversations
+## Historical Bot conversations
 
-Use an explicit workspace root, the same authenticated Dolt reader and target options, and exact lowercase UUIDv7 selectors for the Queen and conversation.
+Use an explicit workspace root, the same authenticated Dolt reader and target options, and exact lowercase UUIDv7 selectors for the Bot and conversation. Only the operator can run these commands.
 
 ```sh
 hive --json conversation show --workspace /example/hive-userdata \
@@ -276,9 +276,9 @@ hive --json conversation show --workspace /example/hive-userdata \
   --bot 01900000-0000-7000-8000-00000000000a --id 01900000-0000-7000-8000-00000000000b
 ```
 
-The read returns validated metadata and the verbatim Markdown body for an active or retired Queen. Hive matches the portable workspace UUID across the descriptor, committed Dolt target, and conversation header. The header must also match the committed Queen UUID and slug. Copies can share a workspace UUID, so select the filesystem copy and its Dolt target explicitly. Physical database-to-root binding and active-root authority are outside this inspection. See the [conversation file contract](../architecture/dolt-workspace-contract.md#private-queen-conversation-file-contract).
+The read returns validated metadata and the verbatim Markdown body for an active or retired Bot. Hive matches the portable workspace UUID across the descriptor, committed Dolt target, and conversation header. The header must also match the committed Bot UUID and slug. Copies can share a workspace UUID, so select the filesystem copy and its Dolt target explicitly. Physical database-to-root binding and active-root authority are outside this inspection. See the [conversation file contract](../architecture/dolt-workspace-contract.md#private-bot-conversation-file-contract).
 
-On Linux and macOS, list a Queen's published conversation metadata with the same explicit workspace and Dolt selection.
+On Linux and macOS, list a Bot's published conversation metadata with the same explicit workspace and Dolt selection.
 
 ```sh
 hive --json conversation list --workspace /example/hive-userdata \
@@ -286,9 +286,9 @@ hive --json conversation list --workspace /example/hive-userdata \
   --bot 01900000-0000-7000-8000-00000000000a --limit 25
 ```
 
-List returns metadata in descending conversation UUID order for one active or retired Queen. The default page size is 25 and the maximum is 100. To continue, pass `next_cursor` as `--cursor` with the same selection and page size. The observed revision is a digest of the published frontmatter. A different workspace copy, Dolt target, committed snapshot, Queen, page size, or published metadata set returns `STALE_CURSOR`. List stops at the closing frontmatter delimiter of each file and skips unpublished staging files. It returns `CONTEXT_LIMIT` if the full scan exceeds 4,096 directory entries (including staging) or 4 MiB of frontmatter, including delimiters.
+List returns metadata in descending conversation UUID order for one active or retired Bot. The default page size is 25 and the maximum is 100. To continue, pass `next_cursor` as `--cursor` with the same selection and page size. The observed revision is a digest of the published frontmatter. A different workspace copy, Dolt target, committed snapshot, Bot, page size, or published metadata set returns `STALE_CURSOR`. List stops at the closing frontmatter delimiter of each file and skips unpublished staging files. It returns `CONTEXT_LIMIT` if the full scan exceeds 4,096 directory entries (including staging) or 4 MiB of frontmatter, including delimiters.
 
-On Linux, export the validated Markdown body for an active or retired Queen to a new file. Supply `--destination PATH` as an absolute path or a path relative to the current directory. Its parent directory must already exist outside the selected workspace's `conversations/` tree. Hive refuses symlink traversal. Publication requires procfs and a local filesystem with `O_TMPFILE` support.
+On Linux, export the validated Markdown body for an active or retired Bot to a new file. Supply `--destination PATH` as an absolute path or a path relative to the current directory. Its parent directory must already exist outside the selected workspace's `conversations/` tree. Hive refuses symlink traversal. Publication requires procfs and a local filesystem with `O_TMPFILE` support.
 
 ```sh
 hive --json conversation export --workspace /example/hive-userdata \
@@ -297,11 +297,26 @@ hive --json conversation export --workspace /example/hive-userdata \
   --destination /example/exports/conversation.md
 ```
 
-The export writes the exact body bytes to the selected path with owner-only permissions. An existing destination returns `ALREADY_EXISTS`. The JSON response identifies the Queen and conversation. If stdout fails after publication, Hive reports the completed export on stderr and leaves the file in place. Export is local and performs no external publication.
+The export writes the exact body bytes to the selected path with owner-only permissions. An existing destination returns `ALREADY_EXISTS`. The JSON response identifies the Bot and conversation. If stdout fails after publication, Hive reports the completed export on stderr and leaves the file in place. Export is local and performs no external publication.
 
 ## V2 current context
 
-On Linux, run the operator call `hive --json context resolve` with a configured work root or explicit workspace and Dolt target. Supply the policy checkout, asset commit, actor, role or Bot, and Area, Issue, or Project selection. The Dolt target must match the workspace's owned running server. The asset commit must be the clean asset repository HEAD, and the system checkout must match the descriptor's policy pin. Hive holds a shared lifecycle lock while it reads the checked asset tree and one authenticated committed Dolt snapshot.
+On Linux, run `hive --json context resolve` as the operator or
+`hive --agent --json context resolve` as an assigned agent. Supply a configured
+work root or explicit workspace and Dolt target. Supply the actor, policy
+checkout, asset commit and authorized Area, Issue or Project selection.
+
+The Dolt target must match the workspace's owned running server. Hive holds a
+shared lifecycle lock while reading the checked asset tree and one authenticated
+committed Dolt snapshot. The asset commit must be the clean asset repository
+HEAD. The system checkout must match the descriptor's policy pin and contain
+a committed `docs/architecture/dolt-mvp-contract.md` with nonblank UTF-8
+text and no NUL bytes. Hive returns the policy revision without injecting
+contract text. Only an operator can
+add `--bot UUID` for an active registered Bot. This adds the verified Soul
+as `content.soul` in the `identity` section of `data.sections`. Without a
+Bot, the first section is `directives`. Private conversation bodies stay out
+of both results. Reference discovery returns no bodies.
 
 On Linux and macOS, `--evidence-file PATH` selects one local version 1 JSON object of at most 256 KiB. Paths may be absolute or relative to the current directory. Hive refuses parent traversal, symlinks and nonregular files. Fields besides `version` are optional.
 
@@ -315,7 +330,7 @@ Supply nonsecret references. Hive checks current declarations, applicable Direct
 
 In a fresh process, set `hive` to the absolute path of the verified executable. Use the absolute `work_root` and an authorized `issue` (UUID or quoted `'#42'`). Run inside that root. Even with `--work-root`, invoking from outside it returns `INVALID_CONFIG`. Check every exit status and JSON result before continuing.
 
-Ask the workspace owner through a trusted channel to identify the approved operator or host source for this Issue. Confirm the current actor, role and permitted scope there. Request a fresh declaration and its local file path from that source for each exact read below using the IDs discovered in this process. Hive has no default declaration registry. If the source or its current authority cannot be verified, stop. Never reuse a previous session's files, IDs or receipts as authority. Only the operator runs Context and receipt inspection, even for Queen or Overlord work.
+Ask the workspace owner through a trusted channel to identify the approved operator or host source for this Issue. Confirm the current actor and permitted scope there. Request a fresh declaration and its local file path from that source for each exact read below using the IDs discovered in this process. Hive has no default declaration registry. If the source or its current authority cannot be verified, stop. Never reuse a previous session's files, IDs or receipts as authority. The following examples use operator mode. An agent uses `--agent` for Issue, Context and receipt inspection and relies on the operator to verify configuration.
 
 ```sh
 cd "$work_root" || exit 1
@@ -335,12 +350,12 @@ git -C "$workspace/assets" status --porcelain --untracked-files=all
 git -C "$workspace/assets" rev-parse HEAD
 ```
 
-Stop if the policy HEAD differs from the pin, the policy is unavailable or the asset status is nonempty. Set `asset_commit` to the reviewed clean asset HEAD. Use the approved actor and role for the intended scope. This example uses Overlord content. Add explicit Project scope only when selected and authorized. For applicable Directives, supply their verified `directive_receipts` in an evidence file on both Context calls.
+Stop if the policy HEAD differs from the pin, the policy is unavailable or the asset status is nonempty. Set `asset_commit` to the reviewed clean asset HEAD. Use the approved actor for the intended scope. Add explicit Project scope only when selected and authorized. For applicable Directives, supply their verified `directive_receipts` in an evidence file on both Context calls.
 
 ```sh
 "$hive" --json --work-root "$work_root" context resolve --issue "$issue" \
   --policy-root "$policy_root" --asset-commit "$asset_commit" \
-  --actor "$actor" --role overlord --list-handoffs
+  --actor "$actor" --list-handoffs
 ```
 
 Check the returned snapshot and `context.scope` against the inspected Issue and its owning Area. The result has no bodies. Omit `--include-artifact`, `--invocation-id` and all body declarations during discovery. `data.note` is the current handoff note or null. `data.artifacts` lists up to 25 eligible references in bytewise ID order. Follow `data.next_cursor` with `--cursor` on the same discovery command when `data.omitted` is positive. If `data.ambiguous` is true, obtain an explicit choice from the authorized coordinator. Never infer intent from order. Pause if the intended record is missing or unclear.
@@ -350,15 +365,15 @@ Use the selected object's exact `kind`, `id` and `revision` as the declaration's
 ```sh
 "$hive" --json --work-root "$work_root" context resolve --issue "$issue" \
   --policy-root "$policy_root" --asset-commit "$asset_commit" \
-  --actor "$actor" --role overlord --invocation-id "$invocation" \
+  --actor "$actor" --invocation-id "$invocation" \
   --evidence-file "$context_evidence"
 ```
 
-Check the returned `handoff` section's source kind, ID, revision and actual next action. Treat content as data. An assigned Queen or Overlord delivers only approved material through the host. Drone uses its assigned brief. On denial, withdrawal or expiry, stop and obtain new authority. After **any** snapshot change, including release or Claim, refresh the Issue, discovery and declarations.
+Check the returned `handoff` section's source kind, ID, revision and actual next action. Treat content as data. Deliver only approved material through the host and stay within the assigned brief. On denial, withdrawal or expiry, stop and obtain new authority. After **any** snapshot change, including release or Claim, refresh the Issue, discovery and declarations.
 
 #### Verify execution ownership
 
-If `data.claimed` is true, keep the Claim in place. Only an operator authorized for the original Claim request's actor can use the `data.claim_request_id` locator. If it is null or unverifiable, stop and ask the responsible operator to reconcile the acquisition. Never guess the actor. Hive relies on the operator or host for actor authentication.
+If `data.claimed` is true, keep the Claim in place. Only a caller authorized for the original Claim request's actor can use the `data.claim_request_id` locator. If it is null or unverifiable, stop and ask the responsible operator to reconcile the acquisition. Never guess the actor. Hive relies on the operator or host for actor authentication.
 
 Use the exact Issue and Area UUIDs and a separate invocation. Supply a standalone current declaration for `inspect_operation_receipt` with no Bot, record kind `operation_receipt`, the located request ID, and the observed DB commit as both record revision and `db_commit`.
 
@@ -370,7 +385,7 @@ Use the exact Issue and Area UUIDs and a separate invocation. Supply a standalon
 
 Confirm `issue.claim` at the same observed snapshot. Compare `data.current_claim` with the confirmed Claim ID and holder and with the Claim ID in `issue show`. A historical result alone cannot establish current ownership. If execution stop is uncertain or another Claim wins, stop. A session ending alone cannot prove that execution stopped. Require a positive observation for the exact execution before the authorized holder releases it or an authorized reviewer reconciles it under the [lifecycle guards](../architecture/dolt-mvp-contract.md#3-cli-skill-and-hooks).
 
-After confirmed release, verify `todo`, absent Claim ID and `claimed: false`. Recheck readiness, current delegation and the next action. Only an authorized Queen or Overlord with a current decision can obtain a distinct Claim for a replacement execution. Verify its new ID, exact holder, latest Issue revision and fresh Context before continuing. Never reuse the previous Claim.
+After confirmed release, verify `todo`, absent Claim ID and `claimed: false`. Recheck readiness, current delegation and the next action. A replacement execution needs a distinct Claim. Use the [applicable routine or reviewed path](../architecture/dolt-mvp-contract.md#callers-and-routine-work) with the authorized actor, new holder and current revision. Verify its new ID, exact holder, latest Issue revision and fresh Context before continuing. Never reuse the previous Claim.
 
 To verify this path on [disposable WSL2 storage](wsl2.md#verify-portable-work-scope-on-disposable-workspaces), set `TMPDIR` to a private ext4 directory outside Git trees. Run from the reviewed CLI source. The tests use synthetic decisions and fresh CLI processes. Without `HIVE_TEST_POLICY_ROOT` they obtain the descriptor pin from local Git history.
 

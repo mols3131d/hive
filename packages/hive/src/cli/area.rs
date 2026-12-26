@@ -30,7 +30,7 @@ pub(crate) struct AreaCreateArgs {
     pub(crate) actor: String,
     #[arg(long)]
     pub(crate) request_id: String,
-    /// Create directly (the default for an assigned Queen).
+    /// Create directly (the default for agents).
     #[arg(long, conflicts_with_all = ["evidence_file", "preview", "inline_decision"])]
     pub(crate) direct: bool,
     #[command(flatten)]

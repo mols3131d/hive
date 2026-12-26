@@ -94,8 +94,6 @@ impl<'a> Session<'a> {
                     "resolve",
                     "--actor",
                     actor,
-                    "--role",
-                    "overlord",
                     "--policy-root",
                     path(self.policy),
                     "--asset-commit",
@@ -158,8 +156,6 @@ impl<'a> Session<'a> {
                 &[
                     &[
                         "--agent",
-                        "--agent-role",
-                        "overlord",
                         "issue",
                         action,
                         &self.issue,
@@ -679,10 +675,14 @@ fn record_handoff_large_issue_keeps_discovery_separate_from_body_limits() {
                     2,
                 )
             });
-            let full = session.context(COORDINATOR, &["--budget", "65536"], 2);
-            for failure in [&full, &disclosure] {
+            // The Issue fits in 64 KiB on its own, but the handoff does not fit with it.
+            let full = session.context(COORDINATOR, &["--budget", "65500"], 2);
+            for (failure, kind, id) in [
+                (&full, "issue", session.issue.as_str()),
+                (&disclosure, "issue_update", text(&data["note"]["id"])),
+            ] {
                 assert_eq!(failure["error"]["code"], "CONTEXT_LIMIT");
-                assert_eq!(failure["error"]["details"]["kind"], "issue");
+                assert_eq!(failure["error"]["details"], json!({"kind":kind,"id":id}));
             }
             for reply in [&found, &full, &disclosure] {
                 for hidden in ["Big issue", "xxxxxxxx", "Validate", NEXT, ORIGINAL] {
@@ -744,28 +744,22 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         );
         let session = Session::open(device, policy, "#1");
         let listed = session.discover();
-        let assigned = session.run(
-            &[
-                "--agent",
-                "--agent-role",
-                "overlord",
-                "context",
-                "resolve",
-                "--role",
-                "overlord",
-                "--issue",
-                "#1",
-                "--policy-root",
-                path(policy),
-                "--asset-commit",
-                &session.assets,
-                "--actor",
-                COORDINATOR,
-                "--list-handoffs",
-            ],
-            0,
-        );
-        assert_eq!(assigned["data"], listed["data"]);
+        let query = [
+            "--agent",
+            "context",
+            "resolve",
+            "--issue",
+            "#1",
+            "--policy-root",
+            path(policy),
+            "--asset-commit",
+            &session.assets,
+            "--actor",
+            COORDINATOR,
+            "--list-handoffs",
+        ];
+        let agent = session.run(&query, 0);
+        assert_eq!(agent["data"], listed["data"]);
         for unrelated in [
             MIXED,
             NOTE,
@@ -806,32 +800,9 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         assert_eq!(refused["error"]["code"], "AMBIGUOUS_SCOPE");
         assert!(!refused.to_string().contains("Selected body"));
 
-        for role in [&["--agent"][..], &["--agent", "--agent-role", "queen"]] {
-            let denied = session.run(
-                &[
-                    role,
-                    &[
-                        "context",
-                        "resolve",
-                        "--role",
-                        "overlord",
-                        "--issue",
-                        "#1",
-                        "--policy-root",
-                        path(policy),
-                        "--asset-commit",
-                        &session.assets,
-                        "--actor",
-                        COORDINATOR,
-                        "--list-handoffs",
-                    ],
-                ]
-                .concat(),
-                6,
-            );
-            assert_eq!(denied["error"]["code"], "UNAUTHORIZED");
-            assert!(denied.get("data").is_none());
-        }
+        let denied = session.run(&[query.as_slice(), &["--bot", ABSENT]].concat(), 6);
+        assert_eq!(denied["error"]["code"], "UNAUTHORIZED");
+        assert!(denied.get("data").is_none());
         let third = &listed["data"]["artifacts"][2];
         assert_eq!(third["revision"], "rev-3");
         let proof = || session.declaration(&listed, third, "disclose_artifact_body");

@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use super::{Operation, Request};
-use crate::cli::AgentRole;
 use crate::dolt::{
     is_uuid_v7,
     receipt_history::{HistoricalReceipt, valid_sha256},
@@ -26,7 +25,8 @@ pub(super) enum EvidenceRefs {
         issuer_ref: String,
     },
     Routine {
-        role: AgentRole,
+        #[serde(flatten)]
+        attribution: writes::Attribution,
         #[serde(skip_serializing_if = "Option::is_none")]
         approval_ref: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,7 +173,7 @@ fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 // Only historical receipts support both formats. External decisions always
-// deserialize as v1 Evidence, even when the caller also declares an agent role.
+// deserialize as v1 Evidence, including on agent calls.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Proof {
@@ -195,7 +195,7 @@ impl Proof {
     pub(super) fn decode(version: u8, receipt: &HistoricalReceipt) -> Result<Self, HiveError> {
         match version {
             1 => receipt.decode_evidence().map(Self::Reviewed),
-            2 => receipt.decode_evidence().map(Self::Routine),
+            2 | 3 => receipt.decode_evidence().map(Self::Routine),
             _ => return Err(workflow::unverified()),
         }
         .map_err(|_| workflow::unverified())
@@ -204,7 +204,7 @@ impl Proof {
     pub(super) fn version(&self) -> u8 {
         match self {
             Self::Reviewed(_) => 1,
-            Self::Routine(_) => 2,
+            Self::Routine(evidence) => evidence.routine.version,
         }
     }
 
@@ -232,7 +232,7 @@ impl Proof {
                 issuer_ref: evidence.issuer_ref.clone(),
             },
             Self::Routine(evidence) => EvidenceRefs::Routine {
-                role: evidence.routine.role,
+                attribution: evidence.routine.attribution,
                 approval_ref: evidence.approval_ref.clone(),
                 reviewed_at: evidence
                     .review

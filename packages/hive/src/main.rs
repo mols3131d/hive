@@ -51,13 +51,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn dispatch(invocation: Invocation) -> ExitCode {
+fn dispatch(mut invocation: Invocation) -> ExitCode {
     let name = &invocation.command_name;
     let format = invocation.common.format.unwrap_or_default();
-    diagnostics::authorize(invocation.role);
-    if let Some(role) = invocation.role
-        && !role.permits(&invocation.command)
-    {
+    diagnostics::authorize(invocation.caller);
+    if !invocation.command.bind_caller(invocation.caller) {
         #[cfg(target_os = "linux")]
         let format = denied_format(&invocation, format);
         return output::failure(
@@ -66,7 +64,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
             None,
             HiveError::new(
                 ErrorCode::Unauthorized,
-                "This operation is unavailable to the selected agent role.",
+                "This operation is unavailable to agents.",
             ),
         );
     }
@@ -129,7 +127,7 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     #[cfg(target_os = "linux")]
     if let Command::Draft(command) = &invocation.command {
         let mut format = format;
-        let result = dolt::draft::run(command, &invocation.common, invocation.role, &mut format);
+        let result = dolt::draft::run(command, &invocation.common, invocation.caller, &mut format);
         return finish_dolt(format, name, result);
     }
     #[cfg(target_os = "linux")]
@@ -315,7 +313,7 @@ fn finish_dolt(
                     "conversation import" => {
                         let _ = writeln!(
                             stderr,
-                            "error: Conversation {} for Queen {} was published, but its success response could not be written.",
+                            "error: Conversation {} for Bot {} was published, but its success response could not be written.",
                             report.data["conversation_id"], report.data["bot_id"],
                         );
                     }

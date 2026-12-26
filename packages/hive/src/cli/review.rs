@@ -36,7 +36,7 @@ pub(crate) enum Decision {
 pub(crate) struct WriteReview {
     // Bound by the strict root parser or the draft caller, never by a file.
     #[arg(skip)]
-    pub(crate) role: Option<super::AgentRole>,
+    pub(crate) caller: super::Caller,
     /// Existing workflow evidence file.
     #[arg(long, required_unless_present_any = ["preview", "decision"], conflicts_with_all = ["preview", "inline_decision"])]
     pub(crate) evidence_file: Option<PathBuf>,
@@ -52,13 +52,19 @@ pub(crate) struct WriteReview {
 }
 
 impl WriteReview {
-    pub(crate) fn routine_role(&self) -> Option<super::AgentRole> {
+    pub(crate) fn routine_agent(&self) -> bool {
+        self.routine_agent_for(self.caller)
+    }
+
+    pub(super) fn routine_agent_for(&self, caller: super::Caller) -> bool {
         #[cfg(target_os = "linux")]
         if self.draft_preview {
-            return None;
+            return false;
         }
-        self.role
-            .filter(|_| !self.preview && self.evidence_file.is_none() && self.permits_agent())
+        caller == super::Caller::Agent
+            && !self.preview
+            && self.evidence_file.is_none()
+            && self.permits_agent()
     }
 
     pub(super) fn permits_agent(&self) -> bool {
