@@ -309,4 +309,32 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
         );
     });
     assert_eq!(schemas()["rows"], expected);
+
+    // The JSON shape passes SQL, but a saved definition must include a Skill.
+    let mut invalid = schema.clone();
+    invalid["skills"] = json!([]);
+    b.sql(&destination, &format!(
+        "UPDATE task_schemas SET schema_json = '{invalid}' WHERE issue_id = '{feature}';
+         CALL DOLT_COMMIT('-am', 'Invalid fixture selection', '--author', 'Fixture <fixture@example.invalid>');"
+    ));
+    let damaged = b.fixture.0.join("invalid-backup");
+    backup(&b, &destination, &damaged);
+    let target = a.fixture.0.join("rejected");
+    let rejected = a.error(
+        &a.repo,
+        &[
+            "backup",
+            "restore",
+            "--source",
+            path(&damaged),
+            "--target",
+            path(&target),
+        ],
+        4,
+        "CONSTRAINT_VIOLATION",
+    );
+    let diagnostic = &rejected["error"]["details"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "INVALID_TASK_SCHEMA");
+    assert_eq!(diagnostic["record_ids"], json!([feature]));
+    assert!(!target.exists());
 }

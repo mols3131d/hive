@@ -39,16 +39,13 @@ fn validate_task_schemas(
                 );
             }
             if schema.len() > 65_535
-                || !matches!(
-                    serde_json::from_str::<serde_json::Value>(&schema),
-                    Ok(serde_json::Value::Object(_))
-                )
+                || crate::task_schema::TaskSchema::from_snapshot(schema.as_bytes()).is_err()
             {
                 diagnostics.add(
                     "INVALID_TASK_SCHEMA",
                     "task_schemas",
                     &[&id],
-                    "Store the effective Task schema as a JSON object of at most 65535 bytes.",
+                    "Store a valid Task schema with distinct Markdown names and Skill references within 65535 bytes.",
                 );
             }
         }

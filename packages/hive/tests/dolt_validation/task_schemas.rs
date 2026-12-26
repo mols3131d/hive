@@ -58,6 +58,22 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
         .unwrap();
     assert_eq!(rows, [(id(10), maximum), (id(11), sample.to_owned())]);
 
+    let update = "UPDATE task_schemas SET schema_json = ? WHERE issue_id = ?";
+    for invalid in [
+        sample.replace("findings.md", "../findings.md"),
+        sample.replace("investigate", "review"),
+    ] {
+        admin.exec_drop(update, (invalid, id(11))).unwrap();
+        commit(&mut admin);
+        assert_only_diagnostic(
+            &fixture.check(4, &mut admin),
+            "INVALID_TASK_SCHEMA",
+            "task_schemas",
+            &[&id(11)],
+        );
+    }
+    admin.exec_drop(update, (sample, id(11))).unwrap();
+
     // Fill the first 256-row page. An imported orphan on the next page must
     // still be diagnosed even if the SQL foreign key was not enforced.
     let work = (100..354)

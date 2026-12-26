@@ -27,9 +27,10 @@ and the workspace-wide `issue_number` counter keep their original meaning.
 Store the [effective definition](tasks.md#choose-a-schema) once in
 `schema_json` as compact UTF-8 JSON of at most 65,535 bytes. Use only
 `data.schema` from the preview. SQL checks the object, its three fields
-(`name` string, `artifacts` and `skills` arrays) and the byte limit. Skill
-availability belongs to the host. The guarded caller owns definition validation
-and must never replace an earlier selection on retry. This storage step
+(`name` string, `artifacts` and `skills` arrays) and the byte limit. Record validation and restore
+apply the same name, Markdown filename and Skill checks as the CLI preview.
+Skill availability belongs to the host. The guarded caller must never
+replace an earlier selection on retry. This storage step
 provides no public selection or document write command.
 
 Fresh setup applies 0001 through 0003 in one bootstrap commit. An
