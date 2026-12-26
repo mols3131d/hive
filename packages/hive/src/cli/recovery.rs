@@ -16,35 +16,8 @@ pub(super) fn partial_matches(
 ) -> Option<ArgMatches> {
     // Only use output options recognized by Clap, including on retry.
     // Values and positionals that resemble switches stay literal.
-    // Retired options and repeated markers are never accepted for dispatch.
-    // Keep their value boundaries so the original error can use a late --json.
-    if matches!(
-        error.kind(),
-        ErrorKind::UnknownArgument | ErrorKind::ArgumentConflict
-    ) && (args.iter().any(|arg| {
-        let key = arg.as_encoded_bytes().split(|c| *c == b'=').next();
-        matches!(key, Some(b"--agent-role" | b"--role"))
-    }) || args.iter().filter(|arg| *arg == "--agent").count() > 1)
-    {
-        let retired = |name| Arg::new(name).long(name).action(ArgAction::Append);
-        let probe = cli
-            .clone()
-            .mut_arg("agent", |arg| arg.action(ArgAction::Count))
-            .arg(retired("agent-role"))
-            .mut_subcommand("context", |context| {
-                context.mut_subcommand("resolve", |resolve| resolve.arg(retired("role")))
-            })
-            .mut_subcommand("workspace", |workspace| {
-                workspace.mut_subcommand("readiness", |check| check.arg(retired("role")))
-            });
-        match probe.clone().try_get_matches_from(args) {
-            Ok(matches) => return Some(matches),
-            Err(missing) if missing.kind() == ErrorKind::MissingRequiredArgument => {
-                return probe.ignore_errors(true).try_get_matches_from(args).ok();
-            }
-            _ => {}
-        }
-    }
+    let caller_probe = caller_error_options(cli, args, error.kind());
+    let cli = caller_probe.as_ref().unwrap_or(cli);
     let area_matches = match error.kind() {
         ErrorKind::UnknownArgument | ErrorKind::ValueValidation => retry_area_read(cli, args),
         _ => None,
@@ -75,6 +48,47 @@ pub(super) fn partial_matches(
                 .or_else(|| recover_context_resolve(cli, args, &partial, error))
                 .or(Some(partial))
         })
+}
+
+// Retired options and repeated markers never enter the dispatch grammar.
+// Preserve their original boundaries for every output probe, including when
+// another option also fails validation or requests help.
+fn caller_error_options(
+    cli: &clap::Command,
+    args: &[OsString],
+    kind: ErrorKind,
+) -> Option<clap::Command> {
+    if !matches!(
+        kind,
+        ErrorKind::UnknownArgument | ErrorKind::ArgumentConflict
+    ) {
+        return None;
+    }
+    let obsolete = args.iter().any(|arg| {
+        let key = arg.as_encoded_bytes().split(|c| *c == b'=').next();
+        matches!(key, Some(b"--agent-role" | b"--role"))
+    });
+    if !obsolete && args.iter().filter(|arg| *arg == "--agent").count() < 2 {
+        return None;
+    }
+    fn probe(command: clap::Command) -> clap::Command {
+        extended_help_probe(command)
+            .disable_help_subcommand(true)
+            .disable_version_flag(true)
+            .mut_subcommands(probe)
+    }
+    let retired = |name| Arg::new(name).long(name).action(ArgAction::Append);
+    Some(
+        probe(cli.clone())
+            .mut_arg("agent", |arg| arg.action(ArgAction::Count))
+            .arg(retired("agent-role"))
+            .mut_subcommand("context", |context| {
+                context.mut_subcommand("resolve", |resolve| resolve.arg(retired("role")))
+            })
+            .mut_subcommand("workspace", |workspace| {
+                workspace.mut_subcommand("readiness", |check| check.arg(retired("role")))
+            }),
+    )
 }
 
 fn retry_workspace_conflict(

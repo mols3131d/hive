@@ -4186,6 +4186,42 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
         }
     }
 
+    for (input, command) in [
+        (
+            "--agent --agent-role queen --json issue create --type bad --title t --actor a --request-id r",
+            "issue create",
+        ),
+        (
+            "--agent --agent-role queen issue create --type bad --title t --actor a --request-id r --json",
+            "issue create",
+        ),
+        (
+            "--agent --agent-role queen --format json issue list --help",
+            "issue list",
+        ),
+        (
+            "--agent context resolve --role drone --json --help",
+            "context resolve",
+        ),
+        (
+            "workspace readiness --role queen --json --help",
+            "workspace readiness",
+        ),
+    ] {
+        let args = input.split_whitespace().collect::<Vec<_>>();
+        assert_json_failure(&sandbox.run(&args), &args, command, "INVALID_ARGUMENT", 2);
+    }
+    for input in [
+        "--agent --agent-role=--json issue list --all",
+        "--agent --agent-role queen issue list -- --json",
+        "--agent --agent-role queen issue create --title=--json --type bad",
+    ] {
+        let args = input.split_whitespace().collect::<Vec<_>>();
+        let output = sandbox.run(&args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+
     for (domain, action) in [("workspace", "readiness"), ("context", "resolve")] {
         for obsolete in [&["--role", "drone"][..], &["--role=queen"][..]] {
             let args = [&[domain, action][..], obsolete, &["--json"]].concat();

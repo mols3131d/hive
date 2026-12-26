@@ -162,12 +162,29 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
             "AUTHORITY_UNVERIFIED",
         );
 
-        let restricted = [
-            &["--agent"][..],
-            &write_args(&source, &assign_args, ASSIGN_REQUEST, &assigned),
+        // An agent needs a reviewed decision for this exact assignment.
+        let agent_assignment = [&["--agent"][..], &assign_args].concat();
+        fail_write(
+            &a,
+            &source,
+            &agent_assignment,
+            ASSIGN_REQUEST,
+            &colliding,
+            "AUTHORITY_UNVERIFIED",
+        );
+        let unreviewed = [
+            agent_assignment.as_slice(),
+            &[
+                "--workspace",
+                path(&source),
+                "--request-id",
+                ASSIGN_REQUEST,
+                "--actor",
+                ACTOR,
+            ],
         ]
         .concat();
-        fail(&a, &a.repo, &restricted, "UNAUTHORIZED");
+        fail(&a, &a.repo, &unreviewed, "INVALID_ARGUMENT");
 
         let stale_revision = "01900000-0000-7000-8000-000000000088";
         let stale_request = "01900000-0000-4000-8000-000000000089";
@@ -203,7 +220,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
             &stale,
             "STALE_REVISION",
         );
-        let written = write(&a, &source, &assign_args, ASSIGN_REQUEST, &assigned, 0);
+        let written = write(&a, &source, &agent_assignment, ASSIGN_REQUEST, &assigned, 0);
         let assigned_scope = json!({"project_id": PROJECT, "area_id": null, "issue_id": null});
         assert_eq!(written["data"]["outcome"], "confirmed");
         assert_eq!(written["context"]["scope"], assigned_scope);
