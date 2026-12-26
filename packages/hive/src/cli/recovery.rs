@@ -17,7 +17,18 @@ pub(super) fn partial_matches(
     // Only use output options recognized by Clap, including on retry.
     // Values and positionals that resemble switches stay literal.
     let caller_probe = caller_error_options(cli, args, error.kind());
-    let cli = caller_probe.as_ref().unwrap_or(cli);
+    // Use the error from the grammar being probed. Only the original
+    // error is reported to the caller, even when this parse succeeds.
+    let next_error;
+    let (cli, error) = if let Some(probe) = &caller_probe {
+        match probe.clone().try_get_matches_from(args) {
+            Ok(matches) => return Some(matches),
+            Err(next) => next_error = next,
+        }
+        (probe, &next_error)
+    } else {
+        (cli, error)
+    };
     let area_matches = match error.kind() {
         ErrorKind::UnknownArgument | ErrorKind::ValueValidation => retry_area_read(cli, args),
         _ => None,
@@ -34,6 +45,14 @@ pub(super) fn partial_matches(
             ["issue", "bot", "resource", "label", "operation"]
                 .into_iter()
                 .find_map(|domain| retry_domain_failure(cli, args, error, domain))
+        })
+        .or_else(|| {
+            // A root error can stop the dedicated parsers before they
+            // recognize their own domain.
+            let probe = caller_probe.as_ref()?;
+            ["project", "artifact", "conversation"]
+                .into_iter()
+                .find_map(|domain| retry_domain_failure(probe, args, error, domain))
         })
         .or_else(|| retry_workspace_conflict(cli, args, error.kind()))
         .or_else(|| {
@@ -413,6 +432,8 @@ fn retry_domain_failure(
             "remove-dependency",
         ],
         "bot" => &["register", "retire"],
+        "project" => &["create", "add-issue", "set-slug"],
+        "artifact" => &["create", "update"],
         _ => &[],
     };
     if !writes.is_empty()

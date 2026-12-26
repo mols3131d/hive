@@ -4211,8 +4211,31 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
         let args = input.split_whitespace().collect::<Vec<_>>();
         assert_json_failure(&sandbox.run(&args), &args, command, "INVALID_ARGUMENT", 2);
     }
+    for (input, command) in [
+        ("issue list --all --bogus", "issue list"),
+        ("project list --bogus", "project list"),
+        ("artifact list --bogus", "artifact list"),
+        ("conversation list --bogus", "conversation list"),
+        (
+            "project create --name A --name B --actor a --request-id r",
+            "project create",
+        ),
+    ] {
+        let tail = input.split_whitespace().collect::<Vec<_>>();
+        for prefix in [
+            &["--agent", "--agent-role", "queen"][..],
+            &["--agent", "--agent"],
+        ] {
+            for output in [&["--json"][..], &["--format", "json"]] {
+                let args = [prefix, &tail, output].concat();
+                assert_json_failure(&sandbox.run(&args), &args, command, "INVALID_ARGUMENT", 2);
+            }
+        }
+    }
     for input in [
         "--agent --agent-role=--json issue list --all",
+        "--agent --agent-role queen project list --bogus=--json",
+        "--agent --agent issue list --bogus -- --json",
         "--agent --agent-role queen issue list -- --json",
         "--agent --agent-role queen issue create --title=--json --type bad",
     ] {
