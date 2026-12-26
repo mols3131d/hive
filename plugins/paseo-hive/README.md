@@ -13,15 +13,15 @@ Use Paseo 0.22.4 or later with plugins enabled. Only install trusted code.
 From the Hive root on the daemon machine, run the following for a local checkout.
 
 ```sh
-cd plugins/paseo-hive-web
+cd plugins/paseo-hive
 npm ci --ignore-scripts
 npm run typecheck
 paseo plugin install "$PWD"
-paseo plugin ls paseo-hive-web
+paseo plugin ls paseo-hive
 ```
 
 Approve the client prompt in Paseo, then follow [Open Hive Web](OVERVIEW.md).
-After edits, typecheck and run `paseo plugin reload paseo-hive-web`.
+After edits, typecheck and run `paseo plugin reload paseo-hive`.
 
 ## Smoke test
 
