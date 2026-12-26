@@ -47,6 +47,9 @@ pub(crate) struct TaskSchemaArgs {
     /// Report loaded, missing, conflict or version-mismatch for this session only.
     #[arg(long = "host-skill", value_name = "STATE:NAME")]
     pub(crate) host_skills: Vec<String>,
+    /// Include the Markdown sources for enabled built-in Skills referenced by this Task.
+    #[arg(long)]
+    pub(crate) include_skills: bool,
 }
 
 #[derive(Args)]

@@ -14,19 +14,27 @@ use super::{
     invalid, parse_strict_yaml, read_user, resolve_path,
 };
 
-const BUILTINS: [(&str, &[&str]); 2] = [
-    (
-        "hivetask-rpi",
-        &["research.md", "plan.md", "implementation.md", "review.md"],
-    ),
-    ("hivetask-rpi-lite", &["plan.md", "result.md"]),
+struct Builtin {
+    name: &'static str,
+    artifacts: &'static [&'static str],
+    skill: &'static str,
+}
+
+const BUILTINS: &[Builtin] = &[
+    Builtin {
+        name: "hivetask-rpi",
+        artifacts: &["research.md", "plan.md", "implementation.md", "review.md"],
+        skill: include_str!("../../../../assets/skills/hivetask-rpi/SKILL.md"),
+    },
+    Builtin {
+        name: "hivetask-rpi-lite",
+        artifacts: &["plan.md", "result.md"],
+        skill: include_str!("../../../../assets/skills/hivetask-rpi-lite/SKILL.md"),
+    },
 ];
 
-fn builtin(name: &str) -> Option<&'static [&'static str]> {
-    BUILTINS
-        .iter()
-        .find(|(id, _)| *id == name)
-        .map(|(_, names)| *names)
+fn builtin(name: &str) -> Option<&'static Builtin> {
+    BUILTINS.iter().find(|pair| pair.name == name)
 }
 
 pub(super) fn validate_disabled(names: &[String]) -> Result<(), HiveError> {
@@ -74,13 +82,13 @@ impl TaskSchema {
                 .builtin
                 .as_deref()
                 .expect("one schema source is required");
-            let names = builtin(name).ok_or_else(|| invalid("Unknown built-in Task schema."))?;
+            let pair = builtin(name).ok_or_else(|| invalid("Unknown built-in Task schema."))?;
             if disabled.iter().any(|id| id == name) {
                 return Err(invalid("This Task schema is disabled in local settings."));
             }
             Self {
                 name: name.to_owned(),
-                artifacts: names.iter().map(|s| (*s).to_owned()).collect(),
+                artifacts: pair.artifacts.iter().map(|s| (*s).to_owned()).collect(),
                 skills: vec![name.to_owned()],
             }
         };
@@ -91,10 +99,10 @@ impl TaskSchema {
         schema.validate().map_err(invalid)
     }
 
-    fn handoff(&self, disabled: &[String], reports: &[String]) -> Result<Value, HiveError> {
+    fn handoff(&self, disabled: &[String], args: &TaskSchemaArgs) -> Result<Value, HiveError> {
         // Host observations never change the definition or local enablement.
         let mut host = BTreeMap::new();
-        for report in reports {
+        for report in &args.host_skills {
             let Some((state, name)) = report.split_once(':') else {
                 return Err(invalid("Expected --host-skill STATE:NAME."));
             };
@@ -114,7 +122,19 @@ impl TaskSchema {
             .iter()
             .filter(|s| disabled.contains(s))
             .collect();
-        Ok(json!({"schema": self, "disabled_skills": disabled_skills, "host_skills": host}))
+        let mut result =
+            json!({"schema": self, "disabled_skills": disabled_skills, "host_skills": host});
+        if args.include_skills {
+            let sources: BTreeMap<_, _> = self
+                .skills
+                .iter()
+                .filter(|name| !disabled.contains(name))
+                .filter_map(|name| builtin(name))
+                .map(|pair| (pair.name, pair.skill))
+                .collect();
+            result["bundled_skills"] = json!(sources);
+        }
+        Ok(result)
     }
 }
 
@@ -128,7 +148,7 @@ pub(crate) fn preview_task_schema(
             format = options.format.or(user.format).unwrap_or_default();
         }
         let disabled = user.map(|u| u.disabled_task_schemas).unwrap_or_default();
-        TaskSchema::resolve(args, &disabled)?.handoff(&disabled, &args.host_skills)
+        TaskSchema::resolve(args, &disabled)?.handoff(&disabled, args)
     });
     (format, result)
 }

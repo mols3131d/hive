@@ -343,3 +343,51 @@ fn effective_schema_must_be_readable_after_json_escaping() {
         2,
     );
 }
+
+#[test]
+fn only_referenced_and_enabled_skill_sources_travel_with_the_preview() {
+    let sandbox = Sandbox::new();
+    let full = "hivetask-rpi";
+    let lite = "hivetask-rpi-lite";
+    assert!(
+        preview(&sandbox, &["--builtin", full])
+            .get("bundled_skills")
+            .is_none()
+    );
+    for name in [full, lite] {
+        let result = preview(&sandbox, &["--builtin", name, "--include-skills"]);
+        let bundled = result["bundled_skills"].as_object().unwrap();
+        assert_eq!(bundled.len(), 1);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/skills")
+            .join(name)
+            .join("SKILL.md");
+        assert_eq!(bundled[name], fs::read_to_string(path).unwrap());
+        assert_eq!(result["host_skills"], json!({}));
+    }
+    sandbox.assert_empty();
+
+    let custom = json!({"name":"support","artifacts":["report.md"],"skills":["support",full,lite]});
+    fs::write(sandbox.0.join("custom.json"), custom.to_string()).unwrap();
+    fs::create_dir(sandbox.0.join("hive")).unwrap();
+    for (off, on) in [
+        (vec![lite], vec![full]),
+        (vec![full], vec![lite]),
+        (vec![full, lite], vec![]),
+        (vec![], vec![full, lite]),
+    ] {
+        fs::write(
+            sandbox.0.join("hive/config.yml"),
+            format!("version: 1\ndisabled_task_schemas: {}\n", json!(off)),
+        )
+        .unwrap();
+        for input in ["--snapshot", "--file"] {
+            let result = preview(&sandbox, &[input, "custom.json", "--include-skills"]);
+            assert_eq!(result["schema"], custom);
+            assert_eq!(result["disabled_skills"], json!(off));
+            let sources = result["bundled_skills"].as_object().unwrap();
+            assert_eq!(sources.len(), on.len());
+            assert!(on.iter().all(|name| sources.contains_key(*name)));
+        }
+    }
+}
