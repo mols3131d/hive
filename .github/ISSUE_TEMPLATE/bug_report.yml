@@ -1,40 +1,34 @@
 name: Bug report
-description: Report an observed defect with enough context to investigate.
-title: "[Bug] "
+description: Report an observed defect in Hive.
+type: Bug
 body:
   - type: markdown
     attributes:
-      value: |
-        Report observations, not assumed causes. Distinguish mock from live runtime evidence. Redact credentials, personal data, and sensitive logs.
+      value: Use synthetic examples. Remove credentials, personal paths and private workspace data.
   - type: textarea
     id: observed
     attributes:
-      label: Observed behavior
-      description: What happened, in which component or context? Include the visible symptom or error.
+      label: What happened?
+      description: Describe the symptom and include any error you can share safely.
     validations:
       required: true
-  - type: textarea
-    id: reproduce
-    attributes:
-      label: Steps to reproduce
-      description: Give the smallest known sequence and inputs; say if intermittent or not yet reproducible.
-      placeholder: |
-        1. ...
-        2. ...
   - type: textarea
     id: expected
     attributes:
-      label: Expected behavior
-      description: What observable behavior should occur? Reference a contract if known.
-    validations:
-      required: true
+      label: What did you expect?
+      description: Link the relevant contract if known.
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Give the smallest known steps or say when it occurs intermittently.
   - type: textarea
     id: environment
     attributes:
-      label: Environment
-      description: Relevant OS, application, runtime, configuration and checked versions. Use anonymous labels for multiple profiles; never expose account identifiers or guess versions.
+      label: Where did it happen?
+      description: Include relevant versions, OS and whether you used a mock, a disposable workspace or a live installation.
   - type: textarea
     id: evidence
     attributes:
-      label: Evidence and starting points
-      description: Sanitized logs or screenshots, relevant paths or links, checks actually run and results, and what remains unverified.
+      label: What have you checked?
+      description: Share sanitized results and what remains unverified.

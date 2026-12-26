@@ -1,32 +1,24 @@
-name: Investigation / PoC
-description: Resolve a bounded uncertainty before deciding or implementing.
-title: "[Investigation] "
+name: Investigation
+description: Resolve a question with evidence before choosing an approach.
+type: Investigation
 body:
   - type: markdown
     attributes:
-      value: |
-        Separate observations from hypotheses, and keep the proposed experiment narrow and safe.
+      value: Use synthetic examples. Remove credentials, personal paths and private workspace data.
   - type: textarea
     id: question
     attributes:
-      label: Question or decision to resolve
-      description: Identify the blocked decision and the specific uncertainty to settle.
-    validations:
-      required: true
-  - type: textarea
-    id: plan
-    attributes:
-      label: Verification plan and stop condition
-      description: Name the smallest safe experiment, required environment and evidence, and when to stop even if the answer remains unknown.
+      label: What decision needs evidence?
+      description: Identify the uncertainty and how the answer would affect the decision.
     validations:
       required: true
   - type: textarea
     id: findings
     attributes:
-      label: Evidence and starting points
-      description: Known contracts, paths, versions or observed results. Mark hypotheses and unrun checks explicitly.
+      label: What do we know?
+      description: Separate observations from hypotheses. Include sources and limitations.
   - type: textarea
-    id: boundaries
+    id: plan
     attributes:
-      label: Boundaries and risks
-      description: Relevant environment, profile and permission limits when applicable. An issue is not authorization to switch accounts or perform side effects.
+      label: What would resolve the question?
+      description: Suggest the smallest safe check, required permissions and when to stop.

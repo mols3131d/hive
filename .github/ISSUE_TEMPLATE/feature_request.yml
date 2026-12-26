@@ -1,39 +1,31 @@
 name: Feature proposal
-description: Propose a bounded improvement and its expected outcome.
-title: "[Proposal] "
+description: Propose a new capability or an improvement.
+type: Feature
 body:
   - type: markdown
     attributes:
-      value: |
-        Link to canonical project context or architecture when available. Proposed capabilities and assumptions are not verified facts.
+      value: Use synthetic examples. Remove credentials, personal paths and private workspace data.
   - type: textarea
     id: problem
     attributes:
-      label: Problem
-      description: What concrete user or development problem is blocked or costly today?
+      label: What problem should we solve?
+      description: Describe the blocked or costly task.
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: Desired outcome
-      description: What should observably change? Do not prescribe an implementation unless it is a constraint.
+      label: What should change?
+      description: Describe the outcome a user or developer should observe.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
-      label: Acceptance criteria
-      description: Add independently observable conditions when known; refine them before implementation. Do not use progress checkboxes.
-      placeholder: |
-        - Given [scenario], [observable result]
+      label: How can we verify the result?
+      description: Give an example scenario and its expected outcome.
   - type: textarea
     id: boundaries
     attributes:
-      label: Scope and risks
-      description: Important exclusions, dependencies, capability assumptions, and account or permission constraints.
-  - type: textarea
-    id: references
-    attributes:
-      label: Starting points and references
-      description: Known files, API contracts, related issues or Change records. Leave unknown paths for investigation.
+      label: What constraints apply?
+      description: Include exclusions, dependencies, permission limits and links to relevant decisions.
