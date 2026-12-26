@@ -202,6 +202,11 @@ output:
 | `workspace`     | string  | Optional local path to the default Dolt workspace root. |
 | `output.format` | string  | Optional; `text` or `json`.                             |
 
+The optional `disabled_task_schemas` list controls [Task schema selection](tasks.md#choose-a-schema).
+For example, add `disabled_task_schemas: [hivetask-rpi-lite]` to the same
+file to keep only full RPI enabled. Omit the list or use `[]` to enable both.
+Older clients that reject unknown settings must be upgraded before adding this key.
+
 ### Work-root selection
 
 On Linux, `hive config setup` saves an explicitly confirmed workspace, Area and Project. The data workspace is a separate directory with its own `hive-workspace.yml` descriptor. Every setup verifies the current owned Dolt launch and both scope IDs at the same committed snapshot before saving. One Project can span Areas through its Issues.

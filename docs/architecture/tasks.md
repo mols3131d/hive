@@ -35,6 +35,19 @@ artifacts: [questions.md, findings.md]
 skills: [investigate, accessibility-review]
 ```
 
+On Unix, preview either selection without starting Dolt. For the second
+command, save the example above as `investigation.yml`.
+
+```sh
+hive --json config task-schema --builtin hivetask-rpi
+hive --json config task-schema --file investigation.yml --skill copy-review
+```
+
+The preview returns the effective `data.schema` and any locally disabled
+references in `data.disabled_skills`. Repeat `--skill` for additional
+references. This command does not create Tasks, install Skills or check the
+host's installed versions. Storage and agent integration are separate work.
+
 Accept exactly these three fields. Require a nonempty name and two nonempty
 lists. Each name is a single trimmed, case-sensitive identifier. Reject
 duplicates within a list, path separators, control characters and empty

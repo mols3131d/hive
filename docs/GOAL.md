@@ -57,7 +57,8 @@ resume from progress notes, decisions, Artifacts, verification evidence and
 handoffs without the original session or access to its chat history.
 
 **Current implementation.** The CLI and storage still use `Issue` for a Task.
-Task schemas and the two built-in pairs are product goals pending implementation.
+The CLI can [preview Task schemas](architecture/tasks.md#choose-a-schema).
+Task creation and bundled Skill delivery remain pending.
 The CLI still enforces [role restrictions](../packages/hive/src/cli/role.rs).
 See [#34](https://github.com/mols3131d/hive-system/issues/34) and
 [#132](https://github.com/mols3131d/hive-system/issues/132) for the earlier

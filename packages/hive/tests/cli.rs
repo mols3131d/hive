@@ -4606,3 +4606,7 @@ fn routine_calls_keep_role_boundaries_before_data_access() {
     }
     sandbox.assert_empty();
 }
+
+#[cfg(unix)]
+#[path = "cli/task_schema.rs"]
+mod task_schema;

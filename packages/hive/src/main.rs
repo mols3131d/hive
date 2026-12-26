@@ -258,6 +258,17 @@ fn dispatch(invocation: Invocation) -> ExitCode {
     if let Command::Config(command) = &invocation.command {
         diagnostics::stage(Stage::Configuration);
         let (format, result) = match command {
+            #[cfg(unix)]
+            ConfigCommand::TaskSchema {
+                builtin,
+                file,
+                skills,
+            } => workspace::config::preview_task_schema(
+                &invocation.common,
+                builtin.as_deref(),
+                file.as_deref(),
+                skills,
+            ),
             ConfigCommand::Show(args) => workspace::config::show(&invocation.common, args),
             ConfigCommand::Setup(args) => workspace::config::setup(&invocation.common, args),
             ConfigCommand::Export(args) => workspace::config::export(&invocation.common, args),
