@@ -229,7 +229,7 @@ fn collect_work(
         return Ok(None);
     };
     let mut issue = selected_issue.read_context_detail(snapshot, budget)?;
-    let inline_bytes = issue.inline_bytes();
+    let inline_bytes = issue.inline_bytes() + issue.load_schema(snapshot)?;
     let metadata = collect_work_metadata(snapshot, selected_issue)?;
     if !metadata.parent_visible {
         issue.parent_id = None;

@@ -124,15 +124,23 @@ without chat history, a Skill or a separate Report record.
 
 ## Inspect a handoff
 
-To check what a replacement session will see, save just the `data.schema`
-object as compact JSON. The effective definition including any extra Skills
-must fit the existing 64 KiB file limit with a final newline.
+On storage schema 3, `issue show` returns the saved definition in
+`data.issue.schema`. A full `context resolve` for the same authorized work
+record returns it in the `issue` section under `content.record.schema`.
+A missing field means no selection. Discovery with `--list-handoffs`
+omits the definition. The full context charges the stored JSON bytes
+against its inline budget. Use `issue show` to inspect a definition that
+does not fit.
+
+For example, an operator can inspect a saved Task that names the full RPI
+Skill and an accessibility reviewer. Save only the definition as compact
+JSON in a private working directory. The file must fit in 64 KiB including
+the final newline. Stop if the record has no selection.
 
 ```sh
-hive --json config task-schema --builtin hivetask-rpi --skill accessibility-review \
-  | jq -ce '.data.schema' > schema.json
-hive --json config task-schema --snapshot schema.json \
-  --host-skill loaded:hivetask-rpi --host-skill missing:accessibility-review
+hive --json issue show '#42' | jq -ce '.data.issue.schema // empty' > schema.json &&
+  hive --json config task-schema --snapshot schema.json \
+    --host-skill loaded:hivetask-rpi --host-skill missing:accessibility-review
 ```
 
 The second invocation reads the saved definition directly. It cannot append
@@ -148,8 +156,8 @@ The example reports a missing specialist while preserving both references.
   disabled pair remains readable through a saved snapshot.
 
 An inspection can succeed even when the host must pause work. Local state
-and host reports are separate from the saved definition. This check does
-not read a persisted Task or prove which instructions a host executed.
+and host reports are separate from the saved definition. The host reports which
+instructions it actually loaded.
 
 ## Resume and review
 

@@ -1,4 +1,5 @@
 use super::*;
+use issue_show::check_issue_show;
 
 #[test]
 #[ignore = "requires the pinned Dolt binary at HIVE_DOLT_BIN"]
@@ -58,6 +59,9 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
         .unwrap();
     assert_eq!(rows, [(id(10), maximum), (id(11), sample.to_owned())]);
 
+    let shown = check_issue_show(&fixture, &id(10), 0, &mut admin);
+    assert_eq!(shown["data"]["issue"]["schema"].to_string().len(), 65_535);
+
     let update = "UPDATE task_schemas SET schema_json = ? WHERE issue_id = ?";
     for invalid in [
         sample.replace("findings.md", "../findings.md"),
@@ -65,6 +69,8 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
     ] {
         admin.exec_drop(update, (invalid, id(11))).unwrap();
         commit(&mut admin);
+        let refused = check_issue_show(&fixture, &id(11), 4, &mut admin);
+        assert_eq!(refused["error"]["code"], "INVALID_RECORD");
         assert_only_diagnostic(
             &fixture.check(4, &mut admin),
             "INVALID_TASK_SCHEMA",

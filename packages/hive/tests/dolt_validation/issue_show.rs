@@ -45,7 +45,12 @@ fn show_issue_with(
     fixture.run_hive(&args, password)
 }
 
-fn check_issue_show(fixture: &Fixture, selector: &str, exit: i32, writer: &mut Conn) -> Value {
+pub(super) fn check_issue_show(
+    fixture: &Fixture,
+    selector: &str,
+    exit: i32,
+    writer: &mut Conn,
+) -> Value {
     let before = storage_state(writer);
     let output = show_issue(fixture, selector, true);
     assert_eq!(

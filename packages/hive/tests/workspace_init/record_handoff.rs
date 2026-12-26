@@ -900,3 +900,74 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         }
     });
 }
+
+#[test]
+#[ignore = "requires pinned Dolt, the policy commit, Git, local TCP and Linux pidfds"]
+fn record_handoff_preserves_task_schema_across_sessions() {
+    let schema = json!({
+        "name": "hivetask-rpi-lite",
+        "artifacts": ["plan.md", "result.md"],
+        "skills": ["hivetask-rpi-lite", "copy-review"]
+    });
+    let seed = format!("INSERT INTO task_schemas VALUES ('{ISSUE}', '{schema}');");
+    fixture(&seed, |device, _, policy, _| {
+        let session = Session::open(device, policy, "#1");
+        let shown = session.show();
+        assert_eq!(shown["data"]["issue"]["schema"], schema);
+        assert!(!session.discover().to_string().contains("copy-review"));
+        let denied = session.context(ORIGINAL, &["--area", OTHER_AREA], 2);
+        assert_eq!(denied["error"]["code"], "INVALID_ARGUMENT");
+        assert!(!denied.to_string().contains("copy-review"));
+        let snapshot = device.fixture.0.join("schema.json");
+        fs::write(&snapshot, shown["data"]["issue"]["schema"].to_string()).unwrap();
+        let inspect = || {
+            session.run(
+                &[
+                    "config",
+                    "task-schema",
+                    "--snapshot",
+                    path(&snapshot),
+                    "--include-skills",
+                    "--host-skill",
+                    "missing:copy-review",
+                ],
+                0,
+            )
+        };
+        let enabled = inspect();
+        assert_eq!(enabled["data"]["host_skills"]["copy-review"], "missing");
+        assert!(enabled["data"]["bundled_skills"]["hivetask-rpi-lite"].is_string());
+
+        let defaults = device.fixture.dir("config/hive").join("config.yml");
+        fs::write(
+            &defaults,
+            "version: 1\ndisabled_task_schemas: [hivetask-rpi-lite]\n",
+        )
+        .unwrap();
+        let disabled = inspect();
+        assert_eq!(disabled["data"]["schema"], schema);
+        assert_eq!(
+            disabled["data"]["disabled_skills"],
+            json!(["hivetask-rpi-lite"])
+        );
+        assert_eq!(disabled["data"]["bundled_skills"], json!({}));
+        for actor in [ORIGINAL, REPLACEMENT] {
+            let fresh = Session::open(device, policy, ISSUE);
+            let context = fresh.context(actor, &[], 0);
+            assert_eq!(
+                context["context"]["db_commit"],
+                shown["context"]["db_commit"]
+            );
+            assert_eq!(section(&context, "issue")["record"]["schema"], schema);
+            assert_eq!(context.to_string().matches("copy-review").count(), 1);
+            let used = context["data"]["inline_bytes"].as_u64().unwrap();
+            assert!(used >= schema.to_string().len() as u64);
+            let tight = fresh.context(actor, &["--budget", &(used - 1).to_string()], 2);
+            assert_eq!(tight["error"]["code"], "CONTEXT_LIMIT");
+            assert!(!tight.to_string().contains("copy-review"));
+        }
+        fs::remove_file(defaults).unwrap();
+        assert_eq!(inspect()["data"], enabled["data"]);
+        assert_eq!(session.show(), shown);
+    });
+}
