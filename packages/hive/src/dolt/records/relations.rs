@@ -1,23 +1,34 @@
 use std::collections::HashSet;
 
-use crate::dolt::is_uuid_v7;
-use crate::error::HiveError;
+use crate::dolt::{MAX_ROWS_PER_TABLE, is_uuid_v7};
+use crate::error::{ErrorCode, HiveError};
 
 use super::{Diagnostics, RecordReader, artifacts, directives};
 
-pub(super) fn validate(
+fn validate_task_schemas(
     snapshot: &mut RecordReader<'_>,
-    area_ids: &HashSet<&str>,
     issue_ids: &HashSet<&str>,
-    storage_schema_version: u32,
     diagnostics: &mut Diagnostics,
 ) -> Result<(), HiveError> {
-    if storage_schema_version >= crate::dolt::TASK_SCHEMA_VERSION {
-        for (id, schema) in snapshot.records::<(String, String)>(
+    // Each snapshot can be 65,535 bytes. Read at most 16 MiB of schema text
+    // at a time, ordered by the primary key at the same pinned commit.
+    const PAGE: usize = 256;
+    for offset in (0..=MAX_ROWS_PER_TABLE).step_by(PAGE) {
+        let rows = snapshot.rows::<(String, String)>(
             "task_schemas",
             "issue_id, schema_json",
-            "issue_id",
-        )? {
+            &format!("ORDER BY issue_id LIMIT {PAGE} OFFSET {offset}"),
+        )?;
+        let count = rows.len();
+        if offset + count > MAX_ROWS_PER_TABLE {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                format!(
+                    "Validation exceeds the limit of {MAX_ROWS_PER_TABLE} rows in task_schemas."
+                ),
+            ));
+        }
+        for (id, schema) in rows {
             diagnostics.check_id("task_schemas", &id, &[]);
             if !issue_ids.contains(id.as_str()) {
                 diagnostics.add(
@@ -41,6 +52,22 @@ pub(super) fn validate(
                 );
             }
         }
+        if count < PAGE {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate(
+    snapshot: &mut RecordReader<'_>,
+    area_ids: &HashSet<&str>,
+    issue_ids: &HashSet<&str>,
+    storage_schema_version: u32,
+    diagnostics: &mut Diagnostics,
+) -> Result<(), HiveError> {
+    if storage_schema_version >= crate::dolt::TASK_SCHEMA_VERSION {
+        validate_task_schemas(snapshot, issue_ids, diagnostics)?;
     }
     let project_columns = if storage_schema_version >= crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
         "id, status, CAST(slug AS CHAR)"

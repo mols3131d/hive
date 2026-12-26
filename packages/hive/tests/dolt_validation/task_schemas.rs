@@ -58,20 +58,43 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
         .unwrap();
     assert_eq!(rows, [(id(10), maximum), (id(11), sample.to_owned())]);
 
-    // Imported records still need an exact owner check, independently of SQL enforcement.
+    // Fill the first 256-row page. An imported orphan on the next page must
+    // still be diagnosed even if the SQL foreign key was not enforced.
+    let work = (100..354)
+        .map(|n| format!(
+            "('{}', {n}, '{}', 'Work', 'task', 'todo', 'v1', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
+            id(n), id(2)
+        ))
+        .collect::<Vec<_>>()
+        .join(",");
+    admin.query_drop(format!(
+        "INSERT INTO issues (id, number, area_id, title, type, status, revision, created_at, updated_at) VALUES {work}"
+    )).unwrap();
+    admin
+        .query_drop("UPDATE workspace_counters SET next_value = 354")
+        .unwrap();
+    admin
+        .exec_drop(
+            "INSERT INTO task_schemas SELECT id, ? FROM issues WHERE number >= 100",
+            (sample,),
+        )
+        .unwrap();
+    commit(&mut admin);
+    fixture.check(0, &mut admin);
+
     admin
         .query_drop("SET SESSION foreign_key_checks=0")
         .unwrap();
     admin
         .query_drop("SET SESSION dolt_force_transaction_commit=1")
         .unwrap();
-    admin.exec_drop(insert, (id(99), sample)).unwrap();
+    admin.exec_drop(insert, (id(999), sample)).unwrap();
     commit(&mut admin);
     assert_only_diagnostic(
         &fixture.check(4, &mut admin),
         "MISSING_REFERENCE",
         "task_schemas",
-        &[&id(99)],
+        &[&id(999)],
     );
 
     for change in [
