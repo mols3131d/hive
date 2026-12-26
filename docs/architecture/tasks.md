@@ -105,7 +105,9 @@ the decision. Operator-only operations retain their authority requirements.
   before taking a fresh Claim.
 - Submit with evidence and verified stop. Remove the Claim and enter
   `review` atomically. A distinct authorized reviewer checks the submitted
-  revision. A finding in `review.md` can send the Task back to `todo`.
+  revision and records findings in `review.md`. To return the Task to
+  `todo`, explicitly request changes with the submission ID and current
+  Task revision. Re-read the revision after linking a new document.
   The next execution can revise the same plan and implementation according
   to its Skill. Preserve the finding and earlier revisions.
 - Acceptance moves the reviewed revision to `done`. Document presence
