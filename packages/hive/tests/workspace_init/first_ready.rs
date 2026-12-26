@@ -39,7 +39,7 @@ impl Request {
         }
     }
 
-    fn decide(&self, device: &Device, decision: &str, exit: i32) -> Value {
+    pub(super) fn decide(&self, device: &Device, decision: &str, exit: i32) -> Value {
         let mut args = self.args.iter().map(String::as_str).collect::<Vec<_>>();
         args.extend(["--review-id", &self.review_id, "--decision", decision]);
         if decision == "allow" {

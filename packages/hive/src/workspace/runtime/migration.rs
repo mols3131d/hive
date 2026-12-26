@@ -1,13 +1,13 @@
-//! Explicit offline upgrade from the pinned initial storage schema.
+//! Explicit, one-step offline upgrades of a registered workspace.
 
 use super::*;
 use crate::dolt::{
-    PROJECT_SLUG_MIGRATION, PROJECT_SLUG_SCHEMA_VERSION as V2, STORAGE_SCHEMA_VERSION as V1,
-    is_commit_hash,
+    LEDGER_LIMIT, PROJECT_SLUG_MIGRATION, PROJECT_SLUG_SCHEMA_VERSION, TASK_SCHEMA_MIGRATION,
+    TASK_SCHEMA_VERSION, is_commit_hash,
     offline_maintenance::{
         store_revisions, verify_db, verify_db_schema_at, verify_maintenance_db, verify_table_shape,
     },
-    schema_ledger, schema_tables,
+    schema_tables,
 };
 use crate::workspace::config::MARKER;
 use crate::workspace::init::{Installed, fd_path, sync_tree};
@@ -15,8 +15,33 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
+// Keep the original barrier so older binaries also refuse to start during
+// a later migration. The pinned SQL digest distinguishes the recorded step.
 pub(super) const NAME: &str = "project-slug-migration.json";
-const MIGRATION_COMMIT: &str = "Add shared Project slugs (schema 0002)";
+
+pub(super) struct Migration {
+    from: u32,
+    to: u32,
+    table: &'static str,
+    sql: &'static str,
+    commit: &'static str,
+}
+
+pub(super) const PROJECT_SLUGS: Migration = Migration {
+    from: 1,
+    to: PROJECT_SLUG_SCHEMA_VERSION,
+    table: "projects",
+    sql: PROJECT_SLUG_MIGRATION,
+    commit: "Add shared Project slugs (schema 0002)",
+};
+
+pub(super) const TASK_SCHEMAS: Migration = Migration {
+    from: PROJECT_SLUG_SCHEMA_VERSION,
+    to: TASK_SCHEMA_VERSION,
+    table: "task_schemas",
+    sql: TASK_SCHEMA_MIGRATION,
+    commit: "Add optional Task schema snapshots (schema 0003)",
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +65,7 @@ pub(super) fn require_idle(state: &ScopedDirectory) -> Result<(), HiveError> {
 }
 
 pub(super) fn run(
+    step: Migration,
     workspace: &Candidate,
     state: &ScopedDirectory,
     check_selection: &dyn Fn() -> Result<(), HiveError>,
@@ -55,29 +81,31 @@ pub(super) fn run(
     {
         return Err(interrupted());
     }
+    let current = workspace.storage_schema_version();
+    if current < step.from {
+        return Err(HiveError::new(
+            ErrorCode::SchemaIncompatible,
+            "Run hive workspace migrate-project-slugs on the stopped schema 1 workspace before migrating Task schemas.",
+        ));
+    }
     let scratch = tempfile::Builder::new()
-        .prefix("hive-project-slugs-")
+        .prefix("hive-migration-")
         .tempdir()
         .map_err(io_error)?;
     let scratch_fd = File::open(scratch.path()).map_err(io_error)?;
     let installed = Installed::check(&scratch_fd)?;
     let db = fd_path(store.db.directory_file());
 
-    let expected_digest = schema_ledger(V2).pop().expect("schema 0002 entry").1;
+    let expected_digest = digest(step.sql.as_bytes());
     let previous_descriptor = descriptor(&workspace.root)?;
-    let desired_descriptor = workspace.descriptor_with_schema(V2);
+    let desired_descriptor = workspace.descriptor_with_schema(step.to);
     let desired_digest = digest(desired_descriptor.as_bytes());
     let entry = if let Some(entry) = pending::read_record(state, NAME)? {
         entry
     } else {
-        let base = verify_db(
-            &installed,
-            &db,
-            workspace.workspace_id(),
-            workspace.storage_schema_version(),
-        )?;
-        if workspace.storage_schema_version() == V2 {
-            return report(workspace, &base, "already-current");
+        let base = verify_db(&installed, &db, workspace.workspace_id(), current)?;
+        if current >= step.to {
+            return report(workspace, current, &base, "already-current");
         }
         let elapsed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -122,8 +150,9 @@ pub(super) fn run(
         || intent.digest != expected_digest
         || !is_commit_hash(&intent.base)
         || !valid_timestamp(&intent.applied_at)
-        || (workspace.storage_schema_version() == V1 && current_digest != intent.descriptor_before)
-        || (workspace.storage_schema_version() == V2 && current_digest != intent.descriptor_after)
+        || current > step.to
+        || (current == step.from && current_digest != intent.descriptor_before)
+        || (current == step.to && current_digest != intent.descriptor_after)
     {
         return Err(interrupted());
     }
@@ -136,21 +165,27 @@ pub(super) fn run(
     };
     check_original()?;
     let revisions = store_revisions(&installed, &db)?;
-    verify_db_schema_at(&installed, &db, &intent.base, workspace.workspace_id(), V1)?;
+    verify_db_schema_at(
+        &installed,
+        &db,
+        &intent.base,
+        workspace.workspace_id(),
+        step.from,
+    )?;
     if revisions.head == intent.base {
-        if workspace.storage_schema_version() != V1 {
+        if current != step.from {
             return Err(interrupted());
         }
-        apply_schema(&installed, &db, &intent, &check_original)?;
+        apply_schema(&step, &installed, &db, &intent, &check_original)?;
     }
-    let commit = verify_db(&installed, &db, workspace.workspace_id(), V2)?;
+    let commit = verify_db(&installed, &db, workspace.workspace_id(), step.to)?;
     if installed.query(
         &db,
         &format!(
             "SELECT parent_hash FROM dolt_commit_ancestors WHERE commit_hash = '{commit}' LIMIT 2"
         ),
     )? != [json!({"parent_hash": intent.base})]
-        || !verify_extension(&installed, &db, &intent, &commit)?
+        || !verify_extension(&step, &installed, &db, &intent, &commit)?
     {
         return Err(interrupted());
     }
@@ -159,7 +194,7 @@ pub(super) fn run(
     if store_revisions(&installed, &db)?.head != commit {
         return Err(interrupted());
     }
-    if workspace.storage_schema_version() == V1 {
+    if current == step.from {
         publish_descriptor(
             &workspace.root,
             desired_descriptor.as_bytes(),
@@ -174,15 +209,16 @@ pub(super) fn run(
     }
     check_stopped()?;
     if descriptor(&workspace.root)?.as_slice() != desired_descriptor.as_bytes()
-        || verify_db(&installed, &db, workspace.workspace_id(), V2)? != commit
+        || verify_db(&installed, &db, workspace.workspace_id(), step.to)? != commit
     {
         return Err(interrupted());
     }
     pending::clear_record(state, NAME, entry)?;
-    report(workspace, &commit, "migrated")
+    report(workspace, step.to, &commit, "migrated")
 }
 
 fn apply_schema(
+    step: &Migration,
     installed: &Installed<'_>,
     db: &Path,
     intent: &Intent,
@@ -197,9 +233,9 @@ fn apply_schema(
     }
     if revisions.working == revisions.committed {
         check_original()?;
-        installed.dolt(db, &["sql", "-q", PROJECT_SLUG_MIGRATION], None)?;
+        installed.dolt(db, &["sql", "-q", step.sql], None)?;
     }
-    let has_ledger = verify_extension(installed, db, intent, "WORKING")?;
+    let has_ledger = verify_extension(step, installed, db, intent, "WORKING")?;
     if !has_ledger {
         check_original()?;
         installed.dolt(
@@ -208,8 +244,8 @@ fn apply_schema(
                 "sql",
                 "-q",
                 &format!(
-                    "INSERT INTO schema_migrations VALUES ({V2}, '{}', '{}')",
-                    intent.digest, intent.applied_at,
+                    "INSERT INTO schema_migrations VALUES ({}, '{}', '{}')",
+                    step.to, intent.digest, intent.applied_at,
                 ),
             ],
             None,
@@ -217,16 +253,16 @@ fn apply_schema(
     }
     check_original()?;
     if store_revisions(installed, db)?.head != intent.base
-        || !verify_extension(installed, db, intent, "WORKING")?
+        || !verify_extension(step, installed, db, intent, "WORKING")?
     {
         return Err(interrupted());
     }
-    installed.dolt(db, &["add", "projects", "schema_migrations"], None)?;
+    installed.dolt(db, &["add", step.table, "schema_migrations"], None)?;
     check_original()?;
     let revisions = store_revisions(installed, db)?;
     if revisions.head != intent.base
         || revisions.staged != revisions.working
-        || !verify_extension(installed, db, intent, "STAGED")?
+        || !verify_extension(step, installed, db, intent, "STAGED")?
     {
         return Err(interrupted());
     }
@@ -238,7 +274,7 @@ fn apply_schema(
             "--author",
             "Hive <migration@hive.invalid>",
             "-m",
-            MIGRATION_COMMIT,
+            step.commit,
         ],
         None,
     )?;
@@ -248,6 +284,7 @@ fn apply_schema(
 /// An interrupted invocation can resume only the exact additive DDL or that
 /// same DDL with its one ledger row, and never an unrelated row or table change.
 fn verify_extension(
+    step: &Migration,
     installed: &Installed<'_>,
     db: &Path,
     intent: &Intent,
@@ -261,43 +298,52 @@ fn verify_extension(
              FROM DOLT_DIFF_SUMMARY('{base}', '{reference}') ORDER BY from_table_name LIMIT 3"
         ),
     )?;
-    let projects = json!({
-        "from_table_name":"projects", "to_table_name":"projects", "diff_type":"modified",
-        "data_change":false, "schema_change":true
-    });
+    let (extension, assigned) = match step.to {
+        PROJECT_SLUG_SCHEMA_VERSION => (
+            json!({"from_table_name":"projects", "to_table_name":"projects", "diff_type":"modified",
+                   "data_change":false, "schema_change":true}),
+            format!(
+                "SELECT EXISTS(SELECT 1 FROM projects AS OF '{reference}' WHERE slug IS NOT NULL) AS assigned"
+            ),
+        ),
+        TASK_SCHEMA_VERSION => (
+            json!({"from_table_name":"", "to_table_name":"task_schemas", "diff_type":"added",
+                   "data_change":false, "schema_change":true}),
+            format!("SELECT EXISTS(SELECT 1 FROM task_schemas AS OF '{reference}') AS assigned"),
+        ),
+        _ => return Err(interrupted()),
+    };
     let ledger = json!({
         "from_table_name":"schema_migrations", "to_table_name":"schema_migrations", "diff_type":"modified",
         "data_change":true, "schema_change":false
     });
     let has_ledger = match changes.as_slice() {
-        [change] if *change == projects => false,
-        [first, second] if *first == projects && *second == ledger => true,
+        [change] if *change == extension => false,
+        [first, second] if *first == extension && *second == ledger => true,
         _ => return Err(interrupted()),
     };
-    // The exact diff excludes all other schema changes from the verified v1 base.
-    let (_, shape) = schema_tables(V2)
-        .find(|(table, _)| *table == "projects")
-        .expect("pinned Project table");
-    verify_table_shape(installed, db, reference, "projects", shape)?;
+    // The exact diff excludes all other schema changes from the verified base.
+    let (_, shape) = schema_tables(step.to)
+        .find(|(table, _)| *table == step.table)
+        .expect("pinned migration table");
+    verify_table_shape(installed, db, reference, step.table, shape)?;
     let query = |reference: &str| {
         installed.query(
             db,
             &format!(
                 "SELECT version, migration_digest, CAST(applied_at AS CHAR) AS applied_at
-             FROM schema_migrations AS OF '{reference}' ORDER BY version LIMIT 3"
+             FROM schema_migrations AS OF '{reference}' ORDER BY version LIMIT {LEDGER_LIMIT}"
             ),
         )
     };
     let mut expected = query(base)?;
     if has_ledger {
         expected.push(json!({
-            "version": V2, "migration_digest": intent.digest, "applied_at": intent.applied_at,
+            "version": step.to, "migration_digest": intent.digest, "applied_at": intent.applied_at,
         }));
     }
     if query(reference)? != expected
-        || installed.query(db, &format!(
-            "SELECT EXISTS(SELECT 1 FROM projects AS OF '{reference}' WHERE slug IS NOT NULL) AS assigned"
-        ))? != [json!({"assigned": false})]
+        || installed.query(db, &assigned)? != [json!({"assigned": false})]
     {
         return Err(interrupted());
     }
@@ -310,7 +356,7 @@ fn publish_descriptor(
     previous: &[u8],
 ) -> Result<(), HiveError> {
     let mut stage = tempfile::Builder::new()
-        .prefix(".hive-project-slug-descriptor-")
+        .prefix(".hive-migration-descriptor-")
         .tempfile_in(at(root, ""))
         .map_err(io_error)?;
     require_private_file(stage.as_file())?;
@@ -371,15 +417,20 @@ fn digest(bytes: &[u8]) -> String {
 fn interrupted() -> HiveError {
     HiveError::new(
         ErrorCode::AuthorityUnverified,
-        "The Project slug schema transition is incomplete or differs from its recorded intent. Rerun hive workspace migrate-project-slugs on the stopped workspace. If it still fails, preserve the workspace and inspect the retained migration record.",
+        "The storage schema transition is incomplete or differs from its recorded intent. Rerun the original workspace migration command on the stopped workspace. If it still fails, preserve the workspace and inspect the retained migration record.",
     )
 }
 
-fn report(workspace: &Candidate, commit: &str, outcome: &str) -> Result<Value, HiveError> {
+fn report(
+    workspace: &Candidate,
+    version: u32,
+    commit: &str,
+    outcome: &str,
+) -> Result<Value, HiveError> {
     Ok(json!({
         "workspace_id": workspace.workspace_id(),
         "workspace_root": json_path(&workspace.root.path)?,
-        "storage_schema_version": V2,
+        "storage_schema_version": version,
         "dolt_commit": commit,
         "outcome": outcome,
     }))

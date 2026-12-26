@@ -71,8 +71,8 @@ The path change leaves these independent compatibility rules in place.
 - Regular Hive keeps legacy work-root settings and local Project aliases
   with their existing precedence and ambiguity checks. A workspace-root
   `hive.yml` still blocks selection.
-- Fresh databases still bootstrap at schema 1. Keep schema 1 restore,
-  [slug migration](#project-slug-storage-migration) and schema 2 validation.
+- Fresh databases start on storage schema 3. Existing schemas 1 and 2
+  remain readable and support [explicit upgrades](#storage-upgrades).
   Registration versions 2 and 3 retain their separate authority checks.
 - Retain verified flag-based Dolt launches for recovery and shutdown,
   and explicit reader endpoints for diagnostics and QA. Development
@@ -152,7 +152,7 @@ Configuration, binding, and descriptor files use strict parsing and safe-open gu
 ```yaml
 version: 2
 workspace_id: 0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b
-schema_version: 1
+schema_version: 3
 policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 ```
 
@@ -160,7 +160,7 @@ policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`          | integer | Required; must equal `2`. Any other integer fails with `SCHEMA_INCOMPATIBLE`; non-integer fails with `INVALID_CONFIG`.                                        |
 | `workspace_id`     | string  | Required immutable canonical lowercase UUID. Match the exact committed `workspace_meta.workspace_id` in `db/`.                                                |
-| `schema_version`   | integer | Required; `1` for the pinned initial migration or `2` after the Project slug migration. Match the validated committed ledger and schema in `db/`.             |
+| `schema_version`   | integer | Required. Use `1` (initial), `2` (Project slugs) or `3` (Task snapshots). Match the committed ledger and schema in `db/`.                                     |
 | `policy_revision`  | string  | Required; 40-character lowercase hexadecimal `hive-system` commit SHA pinning the reviewed policy revision.                                                   |
 | `bootstrap_layout` | string  | Optional. New installations write `dolt-native-v1`. A missing field preserves descriptor-only inspection behavior. Other values return `SCHEMA_INCOMPATIBLE`. |
 
@@ -171,17 +171,40 @@ policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 - The descriptor is required for workspace selection. Selection rejects a legacy `hive.yml` marker, and initialization refuses targets under an existing workspace marker.
 - A mismatch between `hive-workspace.yml` `workspace_id` and `workspace_meta.workspace_id` in `db/` returns `AUTHORITY_UNVERIFIED` and leaves all targets untouched.
 
-### Project slug storage migration
+### Storage upgrades
 
-A registered workspace starts on storage schema 1. To enable shared Project slugs, use the updated CLI and pinned Dolt binary on `PATH`. Stop the owned runtime, finish pending writes and Claims, make a verified backup, and keep all older binaries and external Dolt writers stopped while the schema changes.
+New workspaces start at schema 3. Opening, backing up or restoring a
+workspace preserves its storage version. Check `data.storage_schema_version`
+with `hive --json workspace status --workspace "$workspace"` on the registered
+root. Keep the same installation, HOME and XDG paths throughout.
 
-```sh
-hive workspace migrate-project-slugs --workspace "$workspace"
-```
+Before upgrading, finish pending writes and release Claims with verified stop
+evidence. An active Claim blocks maintenance and remains in place. Stop the
+owned runtime, make a [verified backup](../guides/cli-verification.md#create-a-local-workspace-backup)
+and keep all other binaries and external Dolt writers stopped. Use the updated
+CLI with Dolt 2.7.6 on `PATH`.
 
-The command checks the registered root and clean Dolt state under the existing lifecycle lock. It records an intent in the private runtime state before changing Dolt, commits 0002 and its ledger row, verifies that the existing data and history were preserved, and publishes the matching descriptor version. A completed migration requires a CLI that supports storage schema 2. Backup and inactive restore support both storage versions.
+1. For schema 1, run `hive workspace migrate-project-slugs --workspace "$workspace"`.
+   This adds nullable Project slugs (0002). Check for schema 2 before continuing.
+2. For schema 2, run `hive workspace migrate-task-schemas --workspace "$workspace"`.
+   This adds the empty [Task snapshot table](dolt-schema.md#task-schema-snapshots)
+   (0003). Existing Issues have no schema selection.
+3. Confirm schema 3 and the expected workspace UUID before restarting. Use
+   binaries that support the resulting version on every device.
 
-If interrupted, rerun the same command on the same stopped root. It can finish an exact recorded 0002 change or descriptor publication. If the recorded intent, Dolt changes or descriptor do not match, preserve the state for inspection. Start, normal registered writes and backup refuse to proceed while the migration record exists. Existing active-root and runtime permission rules apply throughout.
+Each command takes the existing lifecycle lock, verifies the active root and
+clean Dolt state, and writes a private intent before changing Dolt. It checks
+the exact DDL, ledger addition and single parent commit before publishing
+the descriptor. A completed step returns `already-current` on retry.
+
+If interrupted, rerun **the same command on the same stopped root**. Both
+steps use the original `project-slug-migration.json` marker so older clients
+also observe the barrier. The SQL digest identifies the step. Start, normal
+registered writes and backup remain blocked until the recorded change and
+descriptor are verified. If the intent, changes or descriptor differ, preserve
+them for inspection. To verify an independent backup, restore to a separate
+empty location and keep the restored copy inactive. Restoring never grants
+a second writer or switches authority.
 
 ## User configuration and local Area/resource bindings
 
@@ -229,7 +252,7 @@ Keep this file out of version control. Setup creates private directories as need
 
 With `--workspace-slug`, setup reads `$XDG_CONFIG_HOME/hive/scope-bindings.yml` (or `$HOME/.config/hive/scope-bindings.yml`). The operator defines local aliases and absolute canonical data roots in this file. Each workspace UUID, alias and root must be unique in the file. Workspace aliases use lowercase kebab-case and cannot be UUIDs. A Project selector is its committed workspace-wide slug or exact UUIDv7. The common slug lives in the Project record and resolves at the same verified snapshot as the Area and Project UUIDs. Project display names are independent and do not participate in selection. An Area selector is either its UUIDv7 or its full slug path from a root Area. For example, `team/dogfooding` identifies a child of `team`. A single segment selects a root Area. A duplicate slug under the same parent is ambiguous.
 
-A legacy `projects` map remains optional in a local binding. On schema 1, its aliases continue to resolve to exact Project UUIDs. On schema 2, a legacy alias can resolve a token missing from committed Project slugs. If a token is both a committed slug and a legacy alias, they must resolve to the same UUID. For different UUIDs, setup returns `AMBIGUOUS_SCOPE` before publishing. Use the intended UUID or remove the conflicting local entry. Assign shared slugs explicitly to existing Projects before removing aliases you still use.
+A legacy `projects` map remains optional in a local binding. On schema 1, its aliases continue to resolve to exact Project UUIDs. On schemas 2 and 3, a legacy alias can resolve a token missing from committed Project slugs. If a token is both a committed slug and a legacy alias, they must resolve to the same UUID. For different UUIDs, setup returns `AMBIGUOUS_SCOPE` before publishing. Use the intended UUID or remove the conflicting local entry. Assign shared slugs explicitly to existing Projects before removing aliases you still use.
 
 The local store holds one private, no-clobber attachment per canonical work root under `hive/work-roots/`. Its filename is derived from the canonical root path. The local file also records the directory's device and inode, plus its creation time where available. Hive checks this identity when loading the file. A moved work root does not carry the attachment to its new path, and a replacement directory at the old path gets a stale-attachment error. Move the stale local file aside before setting up the replacement. On filesystems without creation times, device and inode identify the directory, subject to inode reuse after deletion. The work-root v1 file takes precedence and blocks setup at that root.
 
@@ -247,7 +270,7 @@ With `--work-root`, Hive uses the specified directory if it contains the invocat
 
 Workspace precedence is explicit workspace, saved selection for that root, then the global default as a setup candidate. Setup requires the workspace to be supplied or confirmed. Area and Project come from explicit selectors or the saved selection for the same workspace. An explicit different workspace requires both scope selectors. CLI output selection takes precedence over the chosen global file and then the built-in default. A missing selection guides the operator to setup. Malformed settings, symlinks, cross-root copies, and descriptor mismatches fail without picking another root.
 
-`config show --scope work-root` reports the actual stored selection file and its source independently of the effective workspace and scope. Full overrides keep the attachment path in the report and identify the effective inputs as CLI selections. When the effective target uses a scope binding, the report also shows the local workspace alias and the Project alias when present. An offline report verifies the effective descriptor and leaves committed scope membership unverified. Use `--verify-runtime` for an owned snapshot check that reports the current workspace UUID, database and loopback port, the committed Area slug path for an effective scope binding, and the selected Project's committed name and slug on storage schema 2. Supplied endpoint fields act as assertions. The previous complete explicit endpoint also remains available for verification.
+`config show --scope work-root` reports the actual stored selection file and its source independently of the effective workspace and scope. Full overrides keep the attachment path in the report and identify the effective inputs as CLI selections. When the effective target uses a scope binding, the report also shows the local workspace alias and the Project alias when present. An offline report verifies the effective descriptor and leaves committed scope membership unverified. Use `--verify-runtime` for an owned snapshot check that reports the current workspace UUID, database and loopback port, the committed Area slug path for an effective scope binding, and the selected Project's committed name and slug on storage schemas 2 and 3. Supplied endpoint fields act as assertions. The previous complete explicit endpoint also remains available for verification.
 
 The files carry selection and presentation preferences. Roles, actors, credentials, endpoints and grants are excluded. The current Codex reader helper supplies process-scoped connection input. Verified host assignment enforcement belongs to [#132](https://github.com/mols3131d/hive-system/issues/132). A future verified host binding must constrain both saved and effective selections. Shared runtime argument resolution is tracked in [#131](https://github.com/mols3131d/hive-system/issues/131).
 

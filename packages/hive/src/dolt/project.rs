@@ -37,7 +37,7 @@ pub(crate) fn valid_project_slug(slug: &str) -> bool {
 }
 
 fn slug_column(snapshot: &Snapshot) -> &'static str {
-    if snapshot.storage_schema_version == PROJECT_SLUG_SCHEMA_VERSION {
+    if snapshot.storage_schema_version >= PROJECT_SLUG_SCHEMA_VERSION {
         "slug"
     } else {
         "NULL"
@@ -59,7 +59,7 @@ pub(crate) fn resolve_project_slug(
     snapshot: &mut Snapshot,
     slug: &str,
 ) -> Result<Option<String>, HiveError> {
-    if snapshot.storage_schema_version != PROJECT_SLUG_SCHEMA_VERSION {
+    if snapshot.storage_schema_version < PROJECT_SLUG_SCHEMA_VERSION {
         return Ok(None);
     }
     let rows: Vec<String> = snapshot.exec_rows(
@@ -92,7 +92,7 @@ pub(crate) fn read_project_selection(
     snapshot: &mut Snapshot,
     id: &str,
 ) -> Result<Option<ProjectSelection>, HiveError> {
-    if snapshot.storage_schema_version != PROJECT_SLUG_SCHEMA_VERSION {
+    if snapshot.storage_schema_version < PROJECT_SLUG_SCHEMA_VERSION {
         return Ok(None);
     }
     let rows: Vec<(String, Option<String>)> = snapshot.exec_rows(
@@ -228,7 +228,7 @@ fn list(
         validate_summary(id, status)?;
         validate_slug(slug.as_deref())?;
     }
-    let include_slug = snapshot.storage_schema_version == PROJECT_SLUG_SCHEMA_VERSION;
+    let include_slug = snapshot.storage_schema_version >= PROJECT_SLUG_SCHEMA_VERSION;
     let truncated = rows.len() as u64 > limit;
     let items: Vec<_> = rows
         .into_iter()
@@ -300,7 +300,7 @@ fn show(snapshot: &mut Snapshot, id: &str) -> Result<Value, HiveError> {
         .map(|(id, _)| id)
         .collect();
     let mut project = json!({"id": id, "name": name, "description": description, "status": status, "revision": revision});
-    if snapshot.storage_schema_version == PROJECT_SLUG_SCHEMA_VERSION {
+    if snapshot.storage_schema_version >= PROJECT_SLUG_SCHEMA_VERSION {
         project["slug"] = json!(slug);
     }
     Ok(json!({

@@ -70,8 +70,13 @@ where
         format,
         matches!(command, WorkspaceCommand::Stop),
         |workspace, state, check_selection| {
-            if matches!(command, WorkspaceCommand::MigrateProjectSlugs) {
-                return migration::run(workspace, state, check_selection);
+            let migration = match command {
+                WorkspaceCommand::MigrateProjectSlugs => Some(migration::PROJECT_SLUGS),
+                WorkspaceCommand::MigrateTaskSchemas => Some(migration::TASK_SCHEMAS),
+                _ => None,
+            };
+            if let Some(step) = migration {
+                return migration::run(step, workspace, state, check_selection);
             }
             migration::require_idle(state)?;
             let root = json_path(&workspace.root.path)?;
@@ -136,7 +141,8 @@ where
                 }
                 WorkspaceCommand::Recover { .. }
                 | WorkspaceCommand::Status(_)
-                | WorkspaceCommand::MigrateProjectSlugs => unreachable!(),
+                | WorkspaceCommand::MigrateProjectSlugs
+                | WorkspaceCommand::MigrateTaskSchemas => unreachable!(),
             }
         },
     )

@@ -5,8 +5,11 @@ use sha2::{Digest, Sha256};
 use super::{Snapshot, incompatible_schema, query_rows};
 use crate::error::HiveError;
 
-// Fresh workspaces still use the pinned bootstrap schema.
-pub(crate) const STORAGE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const STORAGE_SCHEMA_VERSION: u32 = TASK_SCHEMA_VERSION;
+pub(crate) const TASK_SCHEMA_VERSION: u32 = 3;
+pub(crate) const TASK_SCHEMA_MIGRATION: &str =
+    include_str!("../../assets/schema/dolt/0003_task_schemas.sql");
+const TASK_SCHEMA_DIGEST: &str = include_str!("../../assets/schema/dolt/0003_task_schemas.sha256");
 pub(crate) const PROJECT_SLUG_SCHEMA_VERSION: u32 = 2;
 pub(crate) const PROJECT_SLUG_MIGRATION: &str =
     include_str!("../../assets/schema/dolt/0002_project_slug.sql");
@@ -25,35 +28,43 @@ fn initial_schema_tables() -> impl Iterator<Item = (&'static str, &'static str)>
     })
 }
 
+pub(crate) const MIGRATIONS: &[(u32, &[u8])] = &[
+    (1, INITIAL_SCHEMA),
+    (
+        PROJECT_SLUG_SCHEMA_VERSION,
+        PROJECT_SLUG_MIGRATION.as_bytes(),
+    ),
+    (TASK_SCHEMA_VERSION, TASK_SCHEMA_MIGRATION.as_bytes()),
+];
+// Read one past the last known version so later, unsupported entries cannot hide.
+pub(crate) const LEDGER_LIMIT: usize = MIGRATIONS.len() + 1;
+
 pub(crate) fn supported_storage_schema(version: u32) -> bool {
-    matches!(
-        version,
-        STORAGE_SCHEMA_VERSION | PROJECT_SLUG_SCHEMA_VERSION
-    )
+    MIGRATIONS.iter().any(|&(number, _)| number == version)
 }
 
 pub(crate) fn schema_ledger(version: u32) -> Vec<(u32, String)> {
-    let mut ledger = vec![(
-        STORAGE_SCHEMA_VERSION,
-        format!("{:x}", Sha256::digest(INITIAL_SCHEMA)),
-    )];
-    if version == PROJECT_SLUG_SCHEMA_VERSION {
-        ledger.push((
-            PROJECT_SLUG_SCHEMA_VERSION,
-            format!("{:x}", Sha256::digest(PROJECT_SLUG_MIGRATION.as_bytes())),
-        ));
-    }
-    ledger
+    MIGRATIONS
+        .iter()
+        .copied()
+        .take_while(|&(number, _)| number <= version)
+        .map(|(number, sql)| (number, format!("{:x}", Sha256::digest(sql))))
+        .collect()
 }
 
 pub(crate) fn schema_tables(version: u32) -> impl Iterator<Item = (&'static str, &'static str)> {
-    initial_schema_tables().map(move |(table, digest)| {
-        if version == PROJECT_SLUG_SCHEMA_VERSION && table == "projects" {
-            (table, PROJECT_SLUG_SCHEMA_DIGEST.trim_end())
-        } else {
-            (table, digest)
-        }
-    })
+    initial_schema_tables()
+        .map(move |(table, digest)| {
+            if version >= PROJECT_SLUG_SCHEMA_VERSION && table == "projects" {
+                (table, PROJECT_SLUG_SCHEMA_DIGEST.trim_end())
+            } else {
+                (table, digest)
+            }
+        })
+        .chain(
+            (version >= TASK_SCHEMA_VERSION)
+                .then_some(("task_schemas", TASK_SCHEMA_DIGEST.trim_end())),
+        )
 }
 
 pub(crate) fn table_shape(definition: &str) -> &str {
@@ -92,7 +103,7 @@ impl Snapshot {
         let ledger: Vec<(u32, String)> = self.rows(
             "schema_migrations",
             "version, migration_digest",
-            "ORDER BY version LIMIT 3",
+            &format!("ORDER BY version LIMIT {LEDGER_LIMIT}"),
         )?;
         let version = ledger.last().map(|(version, _)| *version);
         self.storage_schema_version = version
@@ -104,6 +115,14 @@ impl Snapshot {
                     "The committed migration ledger does not match a supported storage schema.",
                 )
             })?;
+        let has_task_schemas = tables
+            .iter()
+            .any(|(name, kind)| name == "task_schemas" && kind == "BASE TABLE");
+        if has_task_schemas != (self.storage_schema_version >= TASK_SCHEMA_VERSION) {
+            return Err(incompatible_schema(
+                "The committed task_schemas table and migration ledger disagree.",
+            ));
+        }
         Ok(())
     }
 
@@ -124,4 +143,24 @@ impl Snapshot {
         }
         Ok(())
     }
+}
+
+#[test]
+fn storage_upgrades_preserve_published_sql_digests() {
+    // Check against previously shipped ledgers even when fixtures rebuild
+    // their synthetic databases from this checkout's SQL.
+    let initial = (
+        1,
+        "f294d7849fce355e528c8a1179f5515c9bc230914556aa1e3b19208e02a579bd".to_owned(),
+    );
+    let slugs = (
+        2,
+        "db89c0b36a93173ba46dbdefdc4a3568262cbdaacb9d0393bc620df07c30f242".to_owned(),
+    );
+    assert_eq!(schema_ledger(1), std::slice::from_ref(&initial));
+    let legacy = [initial, slugs];
+    assert_eq!(schema_ledger(2), legacy);
+    let fresh = schema_ledger(STORAGE_SCHEMA_VERSION);
+    assert_eq!(&fresh[..2], legacy);
+    assert_eq!(fresh[2].0, 3);
 }

@@ -1,9 +1,60 @@
 use std::collections::HashSet;
 
-use crate::dolt::is_uuid_v7;
-use crate::error::HiveError;
+use crate::dolt::{MAX_ROWS_PER_TABLE, is_uuid_v7};
+use crate::error::{ErrorCode, HiveError};
 
 use super::{Diagnostics, RecordReader, artifacts, directives};
+
+fn validate_task_schemas(
+    snapshot: &mut RecordReader<'_>,
+    issue_ids: &HashSet<&str>,
+    diagnostics: &mut Diagnostics,
+) -> Result<(), HiveError> {
+    // Each snapshot can be 65,535 bytes. Read at most 16 MiB of schema text
+    // at a time, ordered by the primary key at the same pinned commit.
+    const PAGE: usize = 256;
+    for offset in (0..=MAX_ROWS_PER_TABLE).step_by(PAGE) {
+        let rows = snapshot.rows::<(String, String)>(
+            "task_schemas",
+            "issue_id, schema_json",
+            &format!("ORDER BY issue_id LIMIT {PAGE} OFFSET {offset}"),
+        )?;
+        let count = rows.len();
+        if offset + count > MAX_ROWS_PER_TABLE {
+            return Err(HiveError::new(
+                ErrorCode::ContextLimit,
+                format!(
+                    "Validation exceeds the limit of {MAX_ROWS_PER_TABLE} rows in task_schemas."
+                ),
+            ));
+        }
+        for (id, schema) in rows {
+            diagnostics.check_id("task_schemas", &id, &[]);
+            if !issue_ids.contains(id.as_str()) {
+                diagnostics.add(
+                    "MISSING_REFERENCE",
+                    "task_schemas",
+                    &[&id],
+                    "The work record for this Task schema is missing.",
+                );
+            }
+            if schema.len() > 65_535
+                || crate::task_schema::TaskSchema::from_snapshot(schema.as_bytes()).is_err()
+            {
+                diagnostics.add(
+                    "INVALID_TASK_SCHEMA",
+                    "task_schemas",
+                    &[&id],
+                    "Store a valid Task schema with distinct Markdown names and Skill references within 65535 bytes.",
+                );
+            }
+        }
+        if count < PAGE {
+            break;
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn validate(
     snapshot: &mut RecordReader<'_>,
@@ -12,7 +63,10 @@ pub(super) fn validate(
     storage_schema_version: u32,
     diagnostics: &mut Diagnostics,
 ) -> Result<(), HiveError> {
-    let project_columns = if storage_schema_version == crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
+    if storage_schema_version >= crate::dolt::TASK_SCHEMA_VERSION {
+        validate_task_schemas(snapshot, issue_ids, diagnostics)?;
+    }
+    let project_columns = if storage_schema_version >= crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
         "id, status, CAST(slug AS CHAR)"
     } else {
         "id, status, NULL"

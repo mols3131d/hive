@@ -8,7 +8,6 @@ mod local_path;
 mod output;
 #[cfg(target_os = "linux")]
 mod sync;
-#[cfg(unix)]
 mod task_schema;
 mod upgrade;
 mod workspace;

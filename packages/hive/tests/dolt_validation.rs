@@ -36,6 +36,8 @@ mod resource;
 #[cfg(target_os = "linux")]
 #[path = "dolt_validation/runtime.rs"]
 mod runtime;
+#[path = "dolt_validation/task_schemas.rs"]
+mod task_schemas;
 
 use std::fs;
 use std::io::Write;
