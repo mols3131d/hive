@@ -63,6 +63,28 @@ settings govern availability. Both CLI and Web use the same selection rules.
 Exclude disabled pairs from new choices and prevent automatic use of their
 Skills even if referenced by a custom schema.
 
+### Read the bundled Skills
+
+Choose [full RPI](../../packages/hive/assets/skills/hivetask-rpi/SKILL.md)
+when research, implementation and independent review need separate evidence.
+Choose [Lite](../../packages/hive/assets/skills/hivetask-rpi-lite/SKILL.md)
+for a focused change with a clear check. Both Markdown sources ship inside
+the CLI. Their instructions can change when the CLI is upgraded.
+
+```sh
+hive --json config task-schema --builtin hivetask-rpi-lite --include-skills
+```
+
+With `--include-skills`, `data.bundled_skills` maps referenced, enabled
+built-in names to their complete Skill Markdown. It also works with
+`--file` and `--snapshot`. A custom Skill remains a reference for its host
+to resolve. Returning a source does not imply the host loaded it. Do not
+replace a conflicting host Skill automatically.
+
+Disabling either pair suppresses its source even in saved definitions.
+Re-enable it in local defaults to read the source again. The snapshot
+continues to carry the same names throughout.
+
 ## Create and read a Task
 
 1. Resolve one enabled built-in or read one selected file. Append any extra
