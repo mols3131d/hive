@@ -909,7 +909,14 @@ fn record_handoff_preserves_task_schema_across_sessions() {
         "artifacts": ["plan.md", "result.md"],
         "skills": ["hivetask-rpi-lite", "copy-review"]
     });
-    let seed = format!("INSERT INTO task_schemas VALUES ('{ISSUE}', '{schema}');");
+    const DOCUMENT: &str = "01900000-0000-7000-8000-000000000012";
+    let markdown = "# Result\n\nBoth totals match.";
+    let seed = format!(
+        "INSERT INTO task_schemas VALUES ('{ISSUE}', '{schema}');
+         INSERT INTO artifacts (id, kind, title, body, author_ref, revision, created_at, substantive_updated_at)
+         VALUES ('{DOCUMENT}', 'report', 'result.md', '{markdown}', 'author', '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+         INSERT INTO artifact_issues VALUES ('{DOCUMENT}', '{ISSUE}');"
+    );
     fixture(&seed, |device, _, policy, _| {
         let session = Session::open(device, policy, "#1");
         let shown = session.show();
@@ -951,6 +958,19 @@ fn record_handoff_preserves_task_schema_across_sessions() {
             json!(["hivetask-rpi-lite"])
         );
         assert_eq!(disabled["data"]["bundled_skills"], json!({}));
+        let linked = text(&shown["data"]["artifacts"]["items"][0]);
+        assert_eq!(linked, DOCUMENT);
+        let read = session.run(
+            &[
+                "artifact",
+                "show",
+                linked,
+                "--scope",
+                &format!("issue:{ISSUE}"),
+            ],
+            0,
+        );
+        assert_eq!(read["data"]["artifact"]["body"], markdown);
         for actor in [ORIGINAL, REPLACEMENT] {
             let fresh = Session::open(device, policy, ISSUE);
             let context = fresh.context(actor, &[], 0);
