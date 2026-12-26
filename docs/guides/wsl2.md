@@ -158,6 +158,29 @@ unset launch reader_user reader_file
 
 For a restart, repeat the start block with the same root and registration. Check that the workspace UUID and committed revision match when no work has changed. Reader credentials belong to a single launch. If a port is occupied, select another free port. If an existing launch record or pending request blocks start, inspect the workspace status and follow the [owned runtime and recovery contract](../architecture/dolt-workspace-contract.md#workspace-start-stop-and-recovery).
 
+### Recover after a reboot
+
+If `workspace status` or `workspace doctor` reports a different boot after
+a Linux reboot or WSL2 shutdown, reopen the same clean shell with the
+original HOME and XDG paths. Keep clients closed. Use the original registered
+workspace and the same `hive` and `ws` variables as in the start block.
+
+```bash
+"$hive" --json workspace recover --previous-boot --workspace "$ws"
+```
+
+Check for `state: stopped` and `outcome: previous_boot`. Repeat the
+[start block](#start-inspect-and-stop) to verify the workspace and obtain
+fresh credentials. Reopen Hive Web against the same workspace. If you lost
+the recovery response, check status first. If the active root matches, the
+process is unrecorded and there is no pending request, try a normal start.
+
+If a lock, PID or port is busy, inspect the conflict and leave other
+processes alone. Preserve the runtime files on any refusal. Do not delete
+records or change XDG paths to retry. A pending request requires the
+[verified stop proof and original Dolt binary](../architecture/dolt-workspace-contract.md#pending-request).
+Without that proof, keep the workspace offline for investigation.
+
 ### Stop after an interrupted shell
 
 If reader parsing or authentication fails after start, the shell can exit while the owned Dolt process keeps running. Reopen a clean shell with the original private root and the same HOME and XDG paths. Use the canonical workspace path selected by the original run.

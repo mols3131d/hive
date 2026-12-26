@@ -92,10 +92,14 @@ pub(crate) enum WorkspaceCommand {
     Stop,
     /// Upgrade a stopped workspace to support shared Project slugs.
     MigrateProjectSlugs,
-    /// Resolve one pending request after a verified workspace stop.
+    /// Recover a previous boot's launch or resolve a pending request after a verified stop.
     Recover {
-        #[arg(long, value_name = "PATH")]
-        dolt_bin: PathBuf,
+        /// Clear a stale Linux launch after a reboot. Refuse pending requests and exit proofs.
+        #[arg(long, conflicts_with = "dolt_bin")]
+        previous_boot: bool,
+        /// Resolve a pending request with the original Dolt executable after a verified stop.
+        #[arg(long, value_name = "PATH", required_unless_present = "previous_boot")]
+        dolt_bin: Option<PathBuf>,
     },
 }
 

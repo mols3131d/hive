@@ -954,6 +954,70 @@ fn portable_scope_installed_worktree_and_inactive_restore() {
     assert!(!b_root.join(".local").exists());
 }
 
+#[test]
+#[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
+fn previous_boot_recovery_restores_registered_access() {
+    use project_slug::{init, with_launch};
+
+    let device = Device::new("trial");
+    let root = device.fixture.dir("workspace");
+    let id = init(&device, &root);
+    let state = device.fixture.0.join("state/hive/workspaces").join(&id);
+    let record = state.join("server.json");
+    let native = root.join("db/.dolt/sql-server.info");
+    let recover = [
+        "workspace",
+        "recover",
+        "--previous-boot",
+        "--workspace",
+        path(&root),
+    ];
+
+    // Capture the real private records, then let the fixture stop the server
+    // through the verified lifecycle before simulating the change of boot.
+    let saved = device.fixture.dir("saved");
+    let (run, identity) = with_launch(&device, &root, |_, launch| {
+        device.error(&device.repo, &recover, 7, "AUTHORITY_UNVERIFIED");
+        let password = Path::new(launch["reader_password_file"].as_str().unwrap());
+        let run = password.parent().unwrap();
+        fs::copy(&record, saved.join("server.json")).unwrap();
+        fs::copy(&native, saved.join("sql-server.info")).unwrap();
+        fs::copy(run.join("server-config.yaml"), saved.join("config")).unwrap();
+        (run.to_owned(), launch["committed_identity"].clone())
+    });
+    DirBuilder::new().mode(0o700).create(&run).unwrap();
+    fs::copy(saved.join("config"), run.join("server-config.yaml")).unwrap();
+    fs::copy(saved.join("sql-server.info"), &native).unwrap();
+    fs::copy(saved.join("server.json"), &record).unwrap();
+    let mut server: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    server["boot_id"] = json!("01900000-0000-4000-8000-000000000001");
+    fs::write(&record, server.to_string()).unwrap();
+
+    for command in ["status", "doctor"] {
+        let args = ["workspace", command, "--workspace", path(&root)];
+        let failed = device.error(&device.repo, &args, 7, "AUTHORITY_UNVERIFIED");
+        assert!(
+            failed["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--previous-boot")
+        );
+    }
+    let result = device.hive(&device.repo, &recover, 0);
+    assert_eq!(result["data"]["outcome"], "previous_boot");
+    assert!(!record.exists() && !run.exists() && native.is_file());
+    with_launch(&device, &root, |_, launch| {
+        assert_eq!(launch["committed_identity"], identity);
+        let areas = device.hive(
+            &device.repo,
+            &["area", "tree", "--workspace", path(&root)],
+            0,
+        );
+        assert_eq!(areas["context"]["workspace_id"], id);
+        assert_eq!(areas["context"]["db_commit"], identity["dolt_commit"]);
+    });
+}
+
 #[path = "draft.rs"]
 mod draft;
 #[path = "first_ready.rs"]
