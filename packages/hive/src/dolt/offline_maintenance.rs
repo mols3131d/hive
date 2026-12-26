@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{is_commit_hash, schema_ledger, schema_tables, table_shape};
+use super::{LEDGER_LIMIT, is_commit_hash, schema_ledger, schema_tables, table_shape};
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace::init::Installed;
 
@@ -95,7 +95,7 @@ pub(crate) fn verify_db_schema_at(
     )? != [json!({"singleton_id": 1, "workspace_id": workspace_id})]
         || installed.query(
             db,
-            &format!("SELECT version, migration_digest FROM schema_migrations AS OF '{reference}' ORDER BY version LIMIT 3"),
+            &format!("SELECT version, migration_digest FROM schema_migrations AS OF '{reference}' ORDER BY version LIMIT {LEDGER_LIMIT}"),
         )? != schema_ledger(storage_schema_version).into_iter().map(|(version, digest)| {
             json!({"version": version, "migration_digest": digest})
         }).collect::<Vec<_>>()

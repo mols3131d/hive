@@ -47,6 +47,8 @@ The preview returns the effective `data.schema` and any locally disabled
 references in `data.disabled_skills`. Repeat `--skill` for additional
 references. This operator command does not create Tasks, install Skills or
 inspect the host. It can also [check a saved definition](#inspect-a-handoff).
+[Storage schema 3](dolt-schema.md#task-schema-snapshots) adds an optional
+binding to a work record. Task creation and agent integration remain separate work.
 
 Accept exactly these three fields. Require a nonempty name and two nonempty
 lists. Each name is a single trimmed, case-sensitive identifier. Reject
@@ -186,14 +188,16 @@ Issue becomes a Task regardless of subtype. Existing records start without a
 schema and remain readable and actionable. Only explicit selection can attach
 a definition to such a record. Never infer a workflow or manufacture files.
 
-Rehearse the storage change on disposable copies before switching callers.
+First [upgrade storage](dolt-workspace-contract.md#storage-upgrades) on
+disposable copies while the public CLI, JSON selectors and links still use Issue.
 Check fresh setup, backup restore, interruption and retry. Compare IDs, next
 number, owning Area, memberships, dependencies, labels, Claims, revisions,
 receipts, history and external references. Keep one authoritative writer.
 Preserve historical event and receipt formats for inspection and recovery.
 
-Switch CLI commands, JSON fields, Web routes, links and bundled callers
-together in the development release. Document the breaking change from
+After verifying storage and handoff, switch CLI commands, JSON fields and
+selectors, Web routes, links and bundled callers together in the development
+release. Document the breaking change from
 `issue` to `task`. Avoid maintaining two writable interfaces. No automatic
 conversion of live workspaces or support for obsolete pre-MVP stores is
 part of this design. See [release scope](https://github.com/mols3131d/hive/issues/15).

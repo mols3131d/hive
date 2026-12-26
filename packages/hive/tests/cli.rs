@@ -3035,6 +3035,24 @@ fn workspace_recovers_output_flags_after_a_duplicate_target() {
 }
 
 #[test]
+fn storage_migrations_require_one_explicit_workspace() {
+    let sandbox = Sandbox::new();
+    for command in ["migrate-project-slugs", "migrate-task-schemas"] {
+        for options in [&[][..], &["--workspace", ".", "--project", "private"]] {
+            let args = [&["--json", "workspace", command][..], options].concat();
+            assert_json_failure(
+                &sandbox.run(&args),
+                &args,
+                &format!("workspace {command}"),
+                "INVALID_ARGUMENT",
+                2,
+            );
+        }
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
 fn workspace_rejects_removed_migration_commands() {
     let sandbox = Sandbox::new();
     let help = sandbox.run(&["workspace", "--help"]);
@@ -4522,6 +4540,7 @@ fn assigned_roles_discover_only_their_commands_and_review_inputs() {
                 "recover",
                 "readiness",
                 "migrate-project-slugs",
+                "migrate-task-schemas",
             ] {
                 assert!(!listed(&page, action), "{page}");
             }
@@ -4574,6 +4593,10 @@ fn routine_calls_keep_role_boundaries_before_data_access() {
             "area create --name test --slug test --actor a --request-id r --decision allow --review-id id",
         ),
         (queen, "workspace stop --workspace unavailable"),
+        (
+            queen,
+            "workspace migrate-task-schemas --workspace unavailable",
+        ),
         (queen, "conversation list"),
         (drone, "resource list --all"),
         (overlord, "label list --all"),

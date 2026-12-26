@@ -62,13 +62,16 @@ pub(crate) use scope::{ScopeRef, verify_scope};
 #[cfg(target_os = "linux")]
 pub(crate) use scope::{area_slug_path, resolve_area_path, verify_scope_at};
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(test)]
 pub(crate) use schema::INITIAL_SCHEMA;
 #[cfg(unix)]
 pub(crate) use schema::supported_storage_schema;
 #[cfg(target_os = "linux")]
-pub(crate) use schema::{PROJECT_SLUG_MIGRATION, schema_ledger, schema_tables, table_shape};
-pub(crate) use schema::{PROJECT_SLUG_SCHEMA_VERSION, STORAGE_SCHEMA_VERSION};
+pub(crate) use schema::{
+    LEDGER_LIMIT, MIGRATIONS, PROJECT_SLUG_MIGRATION, TASK_SCHEMA_MIGRATION, schema_ledger,
+    schema_tables, table_shape,
+};
+pub(crate) use schema::{PROJECT_SLUG_SCHEMA_VERSION, STORAGE_SCHEMA_VERSION, TASK_SCHEMA_VERSION};
 
 pub(crate) const DOLT_VERSION: &str = "2.7.6";
 const MAX_ROWS_PER_TABLE: usize = 100_000;

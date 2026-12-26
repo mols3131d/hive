@@ -12,7 +12,37 @@ pub(super) fn validate(
     storage_schema_version: u32,
     diagnostics: &mut Diagnostics,
 ) -> Result<(), HiveError> {
-    let project_columns = if storage_schema_version == crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
+    if storage_schema_version >= crate::dolt::TASK_SCHEMA_VERSION {
+        for (id, schema) in snapshot.records::<(String, String)>(
+            "task_schemas",
+            "issue_id, schema_json",
+            "issue_id",
+        )? {
+            diagnostics.check_id("task_schemas", &id, &[]);
+            if !issue_ids.contains(id.as_str()) {
+                diagnostics.add(
+                    "MISSING_REFERENCE",
+                    "task_schemas",
+                    &[&id],
+                    "The work record for this Task schema is missing.",
+                );
+            }
+            if schema.len() > 65_535
+                || !matches!(
+                    serde_json::from_str::<serde_json::Value>(&schema),
+                    Ok(serde_json::Value::Object(_))
+                )
+            {
+                diagnostics.add(
+                    "INVALID_TASK_SCHEMA",
+                    "task_schemas",
+                    &[&id],
+                    "Store the effective Task schema as a JSON object of at most 65535 bytes.",
+                );
+            }
+        }
+    }
+    let project_columns = if storage_schema_version >= crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
         "id, status, CAST(slug AS CHAR)"
     } else {
         "id, status, NULL"

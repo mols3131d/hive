@@ -404,7 +404,7 @@ impl Mutation for Planning<'_> {
 
     fn check_scope(&self, snapshot: &mut Snapshot) -> Result<(), HiveError> {
         if self.intent.slug_assignment().is_some()
-            && snapshot.storage_schema_version != PROJECT_SLUG_SCHEMA_VERSION
+            && snapshot.storage_schema_version < PROJECT_SLUG_SCHEMA_VERSION
         {
             return Err(HiveError::new(
                 ErrorCode::SchemaIncompatible,

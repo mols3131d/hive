@@ -159,7 +159,7 @@ fn resolve_setup_project(
         ));
     }
     shared.or_else(|| local.map(str::to_owned)).ok_or_else(|| {
-        let message = if snapshot.storage_schema_version == PROJECT_SLUG_SCHEMA_VERSION {
+        let message = if snapshot.storage_schema_version >= PROJECT_SLUG_SCHEMA_VERSION {
             format!("Unknown Project slug or legacy alias. Use {} project list to find the committed slug or exact UUID.", namespace())
         } else {
             format!("Unknown Project alias. Check the selected workspace's projects in {}/scope-bindings.yml or use its exact UUID.", namespace())

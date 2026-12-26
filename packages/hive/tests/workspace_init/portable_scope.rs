@@ -231,20 +231,9 @@ fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, String> {
 #[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
 fn portable_scope_concurrent_setup_and_override() {
     let device = Device::new("kit");
-    let pair = |name| {
+    let pair = |name, init: fn(&Device, &Path) -> String| {
         let workspace = device.fixture.dir(name);
-        let init = device.hive(
-            &device.repo,
-            &[
-                "workspace",
-                "init",
-                "--register-runtime",
-                "--target",
-                path(&workspace),
-            ],
-            0,
-        );
-        let id = init["data"]["workspace_id"].as_str().unwrap().to_owned();
+        let id = init(&device, &workspace);
         let seed = WORKSPACE_SCOPE_SQL
             .replace("{area}", AREA)
             .replace("{project}", PROJECT)
@@ -252,8 +241,8 @@ fn portable_scope_concurrent_setup_and_override() {
         device.sql(&workspace, &seed);
         (workspace, id)
     };
-    let (first, first_id) = pair("first-data");
-    let (second, second_id) = pair("second-data");
+    let (first, first_id) = pair("first-data", project_slug::init);
+    let (second, second_id) = pair("second-data", project_slug::init_v1);
     let (first_listener, second_listener) = (
         std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap(),
         std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap(),
@@ -1030,6 +1019,10 @@ mod readiness;
 mod record_handoff;
 #[path = "sync.rs"]
 mod sync;
+#[path = "task_migration.rs"]
+mod task_migration;
+#[path = "task_storage.rs"]
+mod task_storage;
 
 #[path = "development.rs"]
 mod development;

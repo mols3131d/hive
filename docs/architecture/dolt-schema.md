@@ -16,6 +16,27 @@ Storage schema 2 adds nullable `projects.slug` and a workspace-wide unique key. 
 
 The slug is an ASCII lowercase kebab-case label of up to 100 bytes. Binary comparison makes equality independent of the table's inherited collation. Existing rows keep their UUID, display name, revision, relationships, and history during migration. They start with a NULL slug. The guarded first assignment binds the approved slug, Project UUID and expected revision and records a normal operation receipt. The unique key reserves each assigned slug across all Project statuses. [Workspace setup and legacy aliases](dolt-workspace-contract.md#local-bindings-and-portable-selections)
 
+## Task schema snapshots
+
+Storage schema 3 adds [`task_schemas`](../../packages/hive/assets/schema/dolt/0003_task_schemas.sql).
+The primary key `issue_id` also references `issues.id`. All subtypes use this
+same work record. The old `task` subtype remains a classification. No row
+means no schema selection. Existing links, updates, receipts, UUIDs, numbers
+and the workspace-wide `issue_number` counter keep their original meaning.
+
+Store the [effective definition](tasks.md#choose-a-schema) once in
+`schema_json` as compact UTF-8 JSON of at most 65,535 bytes. Use only
+`data.schema` from the preview. SQL checks the object, its three fields
+(`name` string, `artifacts` and `skills` arrays) and the byte limit. Skill
+availability belongs to the host. The guarded caller owns definition validation
+and must never replace an earlier selection on retry. This storage step
+provides no public selection or document write command.
+
+Fresh setup applies 0001 through 0003 in one bootstrap commit. An
+[explicit upgrade](dolt-workspace-contract.md#storage-upgrades) appends
+one migration per commit. Both verify the same ordered SQL digests and
+[table fingerprint](../../packages/hive/assets/schema/dolt/0003_task_schemas.sha256).
+
 ## Relational conventions
 
 One database per workspace. Do not partition by Area, Project or repository. Use immutable application-generated UUIDs (UUIDv7 candidate; CHAR(36) initially) as PKs; paths, names and display numbers are not identities. The recommended baseline uses immutable workspace-wide display issue numbers; allocate through a counter under the authoritative lock, not MAX+1 or independent clones. Use UTC timestamps and explicit schema migrations. No automatic deletion cascades on business records. Prefer archive/close to delete. Stable IDs survive moves. A human or session holder reference is not a registered Bot ID or credential.

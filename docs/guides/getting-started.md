@@ -76,7 +76,7 @@ Only for a missing Project, do the same and save `data.result.project_id` as `pr
 preview_change project create --name Trial
 ```
 
-In the **fresh trial only**, bind the canonical workspace path and UUID locally. Confirm `pwd -P` is the intended disposable work root. Setup saves the selection under XDG, leaving the work directory untouched. Use exact IDs here. [Readable selectors and optional slug migration](#select-a-work-root) are separate choices.
+In the **fresh trial only**, bind the canonical workspace path and UUID locally. Confirm `pwd -P` is the intended disposable work root. Setup saves the selection under XDG, leaving the work directory untouched. Use exact IDs here. [Readable selectors and shared Project slugs](#select-a-work-root) are separate choices.
 
 ```bash
 umask 077

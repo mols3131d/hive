@@ -435,7 +435,7 @@ fn projects(
     revision: &str,
     schema: u32,
 ) -> Result<Vec<Value>, HiveError> {
-    let slug = if schema == PROJECT_SLUG_SCHEMA_VERSION {
+    let slug = if schema >= PROJECT_SLUG_SCHEMA_VERSION {
         "slug"
     } else {
         "NULL"

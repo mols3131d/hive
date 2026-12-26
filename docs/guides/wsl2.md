@@ -214,7 +214,7 @@ If status or stop cannot establish process identity or confirm exit, preserve th
 
 ## Assign a shared Project slug
 
-Use the [storage migration](../architecture/dolt-workspace-contract.md#project-slug-storage-migration) on a registered, stopped workspace to enable shared slugs. The assignment itself uses the running, verified workspace and the existing Project write approval path.
+Fresh workspaces support shared slugs. Only schema 1 needs the [Project slug migration](../architecture/dolt-workspace-contract.md#storage-upgrades) on a registered, stopped workspace. The assignment itself uses the running, verified workspace and the existing Project write approval path.
 
 1. Run `hive --json project list --workspace "$workspace"` and identify the intended Project by its UUID. Display names can repeat.
 2. Use `hive --json project show "$project_id" --workspace "$workspace"` to confirm the record, current revision and empty slug. Obtain a current request-bound approval for that UUID, revision and intended slug.

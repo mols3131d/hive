@@ -4,12 +4,13 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use super::directory::open_directory;
 use super::{Installed, restrict_db_modes};
 use crate::config_git::EMPTY_GIT_TREE;
-use crate::dolt::{INITIAL_SCHEMA, STORAGE_SCHEMA_VERSION, is_commit_hash, offline_maintenance};
+use crate::dolt::{
+    MIGRATIONS, STORAGE_SCHEMA_VERSION, is_commit_hash, offline_maintenance, schema_ledger,
+};
 use crate::error::{ErrorCode, HiveError};
 
 impl Installed<'_> {
@@ -33,14 +34,24 @@ impl Installed<'_> {
         )?;
 
         let native = open_directory(&db.join(".dolt"))?;
-        let digest = format!("{:x}", Sha256::digest(INITIAL_SCHEMA));
-        let mut sql = INITIAL_SCHEMA.to_vec();
+        let mut sql = Vec::new();
+        for &(_, migration) in MIGRATIONS {
+            sql.extend_from_slice(migration);
+            sql.push(b'\n');
+        }
         // These interpolations are an internally generated UUID, integer and digest.
-        sql.extend_from_slice(format!(
-            "\nINSERT INTO workspace_meta VALUES (1, '{workspace_id}');\n\
-            INSERT INTO schema_migrations VALUES ({STORAGE_SCHEMA_VERSION}, '{digest}', UTC_TIMESTAMP(6));\n\
+        for (version, digest) in schema_ledger(STORAGE_SCHEMA_VERSION) {
+            sql.extend_from_slice(format!(
+                "INSERT INTO schema_migrations VALUES ({version}, '{digest}', UTC_TIMESTAMP(6));\n"
+            ).as_bytes());
+        }
+        sql.extend_from_slice(
+            format!(
+                "INSERT INTO workspace_meta VALUES (1, '{workspace_id}');\n\
             INSERT INTO workspace_counters VALUES ('issue_number', 1);\n"
-        ).as_bytes());
+            )
+            .as_bytes(),
+        );
         let script = self.home.join("initial.sql");
         fs::write(&script, sql)
             .map_err(|_| super::io_error("Could not stage the initial migration."))?;
@@ -93,26 +104,20 @@ impl Installed<'_> {
         {
             return Err(unverified_initial_db());
         }
-        let digest = format!("{:x}", Sha256::digest(INITIAL_SCHEMA));
-        for (select, expected) in [
-            (
-                "singleton_id, workspace_id FROM workspace_meta",
-                json!({"singleton_id": 1, "workspace_id": workspace_id}),
-            ),
-            (
-                "version, migration_digest FROM schema_migrations",
-                json!({"version": STORAGE_SCHEMA_VERSION, "migration_digest": digest}),
-            ),
-            (
-                "name, next_value FROM workspace_counters",
-                json!({"name": "issue_number", "next_value": 1}),
-            ),
-        ] {
-            if self.query(db, &format!("SELECT {select} AS OF '{commit}' LIMIT 2"))? != [expected] {
-                return Err(unverified_initial_db());
-            }
+        offline_maintenance::verify_db_schema_at(
+            self,
+            db,
+            commit,
+            workspace_id,
+            STORAGE_SCHEMA_VERSION,
+        )?;
+        if self.query(
+            db,
+            &format!("SELECT name, next_value FROM workspace_counters AS OF '{commit}' LIMIT 2"),
+        )? != [json!({"name":"issue_number", "next_value":1})]
+        {
+            return Err(unverified_initial_db());
         }
-        offline_maintenance::verify_schema(self, db, commit, STORAGE_SCHEMA_VERSION)?;
         restrict_db_modes(db)?;
         Ok(commit.to_owned())
     }

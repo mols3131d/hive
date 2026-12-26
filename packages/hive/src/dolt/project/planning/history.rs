@@ -163,7 +163,7 @@ fn verify_slug_assignment(
 }
 
 pub(super) fn has_slug_column_at(snapshot: &mut Snapshot, commit: &str) -> Result<bool, HiveError> {
-    if snapshot.storage_schema_version != PROJECT_SLUG_SCHEMA_VERSION {
+    if snapshot.storage_schema_version < PROJECT_SLUG_SCHEMA_VERSION {
         return Ok(false);
     }
     // A pre-0002 receipt must remain verifiable without reading the new column.

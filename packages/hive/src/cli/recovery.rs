@@ -251,6 +251,7 @@ pub(super) fn recover_unknown_long(
                     | "stop"
                     | "recover"
                     | "migrate-project-slugs"
+                    | "migrate-task-schemas"
             ) | ("artifact", "create")
                 | ("backup", "create" | "restore")
                 | ("conversation", "import")

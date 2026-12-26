@@ -14,7 +14,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
     let a = Device::new("project-slug-a");
     let b = Device::new("project-slug-b");
     let source = a.fixture.dir("source-data");
-    let workspace = init(&a, &source);
+    let workspace = init_v1(&a, &source);
     a.sql(
         &source,
         &format!(
@@ -137,7 +137,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
     let source_root = a.worktree("slug-root-a");
     let source_binding = a.bindings(&source, &workspace, "fixture-a", "old-alias");
     write_binding(&source_binding, &source, &workspace, "fixture-a", None);
-    let selected = with_running(&a, &source, |port| {
+    let (selected, assignment) = with_running(&a, &source, |port| {
         let legacy_replay = write(
             &a,
             &source,
@@ -349,7 +349,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
             serde_json::from_slice::<Value>(&fs::read(export).unwrap()).unwrap(),
             json!({"version":1, "workspace_id":workspace, "area_id":AREA, "project_id":PROJECT}),
         );
-        selected
+        (selected, written)
     });
 
     let v2_dump = a.fixture.0.join("backup-v2");
@@ -421,6 +421,26 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
         assert_eq!(shown["data"]["project_id"], PROJECT);
         assert_eq!(shown["data"]["project_name"], PROJECT_NAME);
     });
+
+    b.hive(&b.repo, &task_storage::migration(&destination), 0);
+    with_running(&b, &destination, |_| {
+        let review = b.fixture.0.join("review.json");
+        for (args, request, evidence, original) in [
+            (&legacy_args[..], LEGACY_REQUEST, &legacy_evidence, &legacy),
+            (&assign_args[..], ASSIGN_REQUEST, &assigned, &assignment),
+        ] {
+            fs::copy(evidence, &review).unwrap();
+            let replay = write(&b, &destination, args, request, &review, 0);
+            assert_eq!(replay["data"]["outcome"], "replayed");
+            assert_eq!(replay["context"]["scope"], original["context"]["scope"]);
+            for field in ["result", "confirmed_commit"] {
+                assert_eq!(replay["data"][field], original["data"][field]);
+            }
+        }
+        let shown = b.hive(&b_root, &["project", "show"], 0);
+        assert_eq!(shown["data"]["project"]["slug"], PROJECT_SLUG);
+        assert_eq!(shown["data"]["issues"]["items"], json!([ISSUE]));
+    });
 }
 
 fn assert_project_selection(report: &Value, slug: Value) {
@@ -437,42 +457,25 @@ fn project_slug_migration_resumes_only_verified_interrupted_states() {
     for phase in ["ddl", "commit", "descriptor"] {
         let device = Device::new("isolated-migration");
         let root = device.fixture.dir("versioned-store");
-        let workspace = init(&device, &root);
+        let workspace = init_v1(&device, &root);
         let base =
             device.sql(&root, "SELECT DOLT_HASHOF('HEAD') AS revision")["rows"][0]["revision"]
                 .clone();
-        let wrapped = device.fixture.0.join("bin/dolt");
-        fs::remove_file(&wrapped).unwrap();
-        let real = shell_word(path(&device.dolt));
-        let descriptor = shell_word(path(&root.join("hive-workspace.yml")));
-        fs::write(
-            &wrapped,
-            format!(
-                r#"#!/bin/sh
-{real} "$@" || exit "$?"
-case {phase} in
-  ddl) case "$*" in *'ALTER TABLE projects'*) exit 71;; esac;;
-  commit) if [ "$1" = commit ]; then exit 72; fi;;
-  descriptor) if [ "$1" = sql ] && /usr/bin/grep -q '^schema_version: 2$' {descriptor}; then exit 73; fi;;
-esac
-"#
-            ),
-        ).unwrap();
-        fs::set_permissions(&wrapped, fs::Permissions::from_mode(0o700)).unwrap();
-        let interrupted = device
-            .command(&device.binary, &device.repo)
-            .arg("--json")
-            .args(migration(&root))
-            .output()
-            .unwrap();
-        assert!(!interrupted.status.success(), "{phase}: {interrupted:?}");
+        interrupt_migration(
+            &device,
+            &root,
+            phase,
+            &migration(&root),
+            "ALTER TABLE projects",
+            2,
+        );
         let state = device
             .fixture
             .0
             .join("state/hive/workspaces")
             .join(&workspace);
         let marker = state.join("project-slug-migration.json");
-        assert!(marker.is_file(), "{phase}: {interrupted:?}");
+        assert!(marker.is_file(), "{phase}");
         assert_eq!(
             fs::read_to_string(root.join("hive-workspace.yml"))
                 .unwrap()
@@ -499,8 +502,6 @@ esac
             "AUTHORITY_UNVERIFIED",
         );
 
-        fs::remove_file(&wrapped).unwrap();
-        symlink(&device.dolt, &wrapped).unwrap();
         if phase == "ddl" {
             // The migration must never commit an unrelated change to the
             // very same table, even with the expected DDL already present.
@@ -551,6 +552,46 @@ esac
             assert_eq!(after, revision);
         }
     }
+}
+
+pub(super) fn interrupt_migration(
+    device: &Device,
+    root: &Path,
+    phase: &str,
+    migration: &[&str],
+    ddl: &str,
+    version: u32,
+) {
+    let wrapped = device.fixture.0.join("bin/dolt");
+    fs::remove_file(&wrapped).unwrap();
+    let real = shell_word(path(&device.dolt));
+    let descriptor = shell_word(path(&root.join("hive-workspace.yml")));
+    let ddl = shell_word(ddl);
+    fs::write(
+        &wrapped,
+        format!(
+            r#"#!/bin/sh
+{real} "$@" || exit "$?"
+case {phase} in
+  ddl) case "$*" in *{ddl}*) exit 71;; esac;;
+  add) if [ "$1" = add ]; then exit 74; fi;;
+  commit) if [ "$1" = commit ]; then exit 72; fi;;
+  descriptor) if [ "$1" = sql ] && /usr/bin/grep -q '^schema_version: {version}$' {descriptor}; then exit 73; fi;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapped, fs::Permissions::from_mode(0o700)).unwrap();
+    let interrupted = device
+        .command(&device.binary, &device.repo)
+        .arg("--json")
+        .args(migration)
+        .output()
+        .unwrap();
+    fs::remove_file(&wrapped).unwrap();
+    symlink(&device.dolt, &wrapped).unwrap();
+    assert!(!interrupted.status.success(), "{phase}: {interrupted:?}");
 }
 
 fn race_slug_assignments(
@@ -642,7 +683,54 @@ pub(super) fn init(device: &Device, root: &Path) -> String {
     init["data"]["workspace_id"].as_str().unwrap().to_owned()
 }
 
-fn migration(root: &Path) -> [&str; 4] {
+pub(super) fn init_v1(device: &Device, root: &Path) -> String {
+    const INITIAL: &str = include_str!("../../assets/schema/dolt/0001_initial.sql");
+    let workspace = init(device, root);
+    // Keep the synthetic registration and assets, but start a separate history
+    // whose first workspace commit contains only the pinned 0001 schema.
+    let db = root.join("db");
+    fs::rename(
+        db.join(".dolt"),
+        device.fixture.0.join(format!("bootstrap-{workspace}")),
+    )
+    .unwrap();
+    checked(device.command(&device.dolt, &db).args([
+        "init",
+        "--initial-branch",
+        "main",
+        "--name",
+        "Hive",
+        "--email",
+        "bootstrap@hive.invalid",
+    ]));
+    let digest = format!("{:x}", Sha256::digest(INITIAL));
+    device.sql(
+        root,
+        &format!(
+            "{INITIAL}
+             INSERT INTO workspace_meta VALUES (1, '{workspace}');
+             INSERT INTO schema_migrations VALUES (1, '{digest}', UTC_TIMESTAMP(6));
+             INSERT INTO workspace_counters VALUES ('issue_number', 1);
+             CALL DOLT_COMMIT('-Am', 'Initialize Hive workspace', '--author', 'Hive <bootstrap@hive.invalid>');"
+        ),
+    );
+    // Match bootstrap's private storage lock before any offline maintenance.
+    fs::set_permissions(
+        db.join(".dolt/noms/LOCK"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let marker = root.join("hive-workspace.yml");
+    let descriptor = fs::read_to_string(&marker).unwrap();
+    fs::write(
+        marker,
+        descriptor.replace("schema_version: 3", "schema_version: 1"),
+    )
+    .unwrap();
+    workspace
+}
+
+pub(super) fn migration(root: &Path) -> [&str; 4] {
     [
         "workspace",
         "migrate-project-slugs",
@@ -651,7 +739,7 @@ fn migration(root: &Path) -> [&str; 4] {
     ]
 }
 
-fn backup(device: &Device, root: &Path, target: &Path) -> Value {
+pub(super) fn backup(device: &Device, root: &Path, target: &Path) -> Value {
     device.hive(
         &device.repo,
         &[
@@ -666,7 +754,7 @@ fn backup(device: &Device, root: &Path, target: &Path) -> Value {
     )
 }
 
-fn restore(device: &Device, snapshot: &Path, target: &Path) -> Value {
+pub(super) fn restore(device: &Device, snapshot: &Path, target: &Path) -> Value {
     device.hive(
         &device.repo,
         &[
@@ -799,7 +887,7 @@ fn write_args<'a>(
     .concat()
 }
 
-fn fail(device: &Device, cwd: &Path, args: &[&str], expected: &str) {
+pub(super) fn fail(device: &Device, cwd: &Path, args: &[&str], expected: &str) {
     let output = device
         .command(&device.binary, cwd)
         .arg("--json")
@@ -844,7 +932,7 @@ fn write_binding(
     .unwrap();
 }
 
-fn register_device_fixture(device: &Device, root: &Path, workspace: &str) {
+pub(super) fn register_device_fixture(device: &Device, root: &Path, workspace: &str) {
     let state = device
         .fixture
         .0
