@@ -1,8 +1,8 @@
 //! Prepare and verify the exact configuration inherited by Dolt.
 
 use super::{
-    HiveError, ScopedDirectory, io_error, json_path, read_private, regular, require_private_dir,
-    require_private_file, unavailable, unverified, write_new,
+    HiveError, ScopedDirectory, at, child_dir, io_error, json_path, read_private, regular,
+    require_private_dir, require_private_file, unavailable, unverified, write_new,
 };
 use serde_json::json;
 use std::ffi::OsString;
@@ -142,6 +142,76 @@ fn config_identity(fd: i32, metadata: &Metadata) -> String {
     format!("{fd}:{}:{}", metadata.dev(), metadata.ino())
 }
 
+// After reboot there is no sealed descriptor. Only a configured launch has
+// a private copy that independently binds its nonce directory, DB and port.
+pub(super) fn verify_recorded_launch(
+    db: &Path,
+    run: &ScopedDirectory,
+    port: NonZeroU16,
+) -> Result<(), HiveError> {
+    verify_launch_entries(run, "")?;
+    let config = regular(run, SERVER_CONFIG).map_err(|_| {
+        unverified("Previous-boot recovery requires the original private Dolt configuration.")
+    })?;
+    require_private_file(&config)?;
+    if !matches_config(config, db, run, port)? {
+        return Err(unverified(
+            "The saved Dolt configuration does not match. Preserve the launch files for inspection.",
+        ));
+    }
+    Ok(())
+}
+
+// Cleanup removes the entire tree. Only descend through the two levels of
+// private metadata created by Dolt 2.7.6 in the launch's isolated HOME.
+fn verify_launch_entries(dir: &ScopedDirectory, parent: &str) -> Result<(), HiveError> {
+    let unexpected = || unverified("Unexpected launch files require inspection.");
+    require_private_dir(dir)?;
+    for entry in fs::read_dir(at(dir, "")).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let filename = entry.file_name();
+        let name = filename.to_str().ok_or_else(unexpected)?;
+        match (parent, name) {
+            ("", ".dolt" | ".doltcfg") | (".dolt", "eventsData") => {
+                verify_launch_entries(&child_dir(dir, name)?, name)?;
+            }
+            ("", SERVER_CONFIG) => {} // The caller checks its exact bytes.
+            (
+                "",
+                CONFIG_ID | "binary-id" | "reader-password" | "writer-password" | "privileges.db",
+            ) => {
+                require_private_file(&regular(dir, name)?)?;
+            }
+            (".dolt", "config_global.json") | ("eventsData", "dolt.lock") => {
+                require_dolt_file(dir, name)?;
+            }
+            ("eventsData", name) if is_event_file(name) => require_dolt_file(dir, name)?,
+            _ => return Err(unexpected()),
+        }
+    }
+    Ok(())
+}
+
+fn is_event_file(name: &str) -> bool {
+    name.strip_suffix(".devts").is_some_and(|id| {
+        id.len() == 22
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+// Dolt sets its own file modes inside the private directory.
+fn require_dolt_file(dir: &ScopedDirectory, name: &str) -> Result<(), HiveError> {
+    let file = regular(dir, name)?.metadata().map_err(io_error)?;
+    if file.nlink() != 1 || file.uid() != dir.directory_file().metadata().map_err(io_error)?.uid() {
+        return Err(unverified(
+            "Shared or foreign Dolt launch files require inspection.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn verify_server_launch(
     proc: &Path,
     cmdline: &[u8],
@@ -197,17 +267,26 @@ pub(super) fn verify_server_launch(
             "Dolt's configuration descriptor is not the sealed launch file.",
         ));
     }
-    let expected = server_config(db, &run.path, port)?;
-    let mut contents = Vec::new();
-    file.take(expected.len() as u64 + 1)
-        .read_to_end(&mut contents)
-        .map_err(io_error)?;
-    if contents != expected {
+    if !matches_config(file, db, run, port)? {
         return Err(unverified(
             "The sealed Dolt launch configuration does not match.",
         ));
     }
     Ok(())
+}
+
+fn matches_config(
+    file: File,
+    db: &Path,
+    run: &ScopedDirectory,
+    port: NonZeroU16,
+) -> Result<bool, HiveError> {
+    let expected = server_config(db, &run.path, port)?;
+    let mut contents = Vec::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut contents)
+        .map_err(io_error)?;
+    Ok(contents == expected)
 }
 
 #[cfg(test)]

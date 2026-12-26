@@ -2066,6 +2066,7 @@ fn stopped_note_recovery_fixture(
     record(&committed);
     refused(&recover, &committed); // A current launch gives no stopped proof.
     run(&stop, 0);
+    refused(&["workspace", "recover", "--previous-boot"], &committed);
     let saved = state.join("saved-proof");
     fs::rename(&proof, &saved).unwrap();
     refused(&recover, &committed);

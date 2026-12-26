@@ -5,6 +5,7 @@ mod files;
 mod launch;
 mod migration;
 mod pending;
+mod previous_boot;
 mod process;
 mod recovery;
 pub(crate) mod transfer;
@@ -74,12 +75,21 @@ where
             }
             migration::require_idle(state)?;
             let root = json_path(&workspace.root.path)?;
-            if let WorkspaceCommand::Recover { dolt_bin } = command {
+            if let WorkspaceCommand::Recover {
+                previous_boot,
+                dolt_bin,
+            } = command
+            {
+                if *previous_boot {
+                    return previous_boot::recover(state, workspace, check_selection);
+                }
                 return recovery::recover(
                     state,
                     workspace,
                     root,
-                    dolt_bin,
+                    dolt_bin
+                        .as_deref()
+                        .expect("pending recovery requires --dolt-bin"),
                     check_selection,
                     prepare_pending,
                 );
@@ -93,7 +103,7 @@ where
                 WorkspaceCommand::Start { dolt_bin, port } => {
                     if server.is_some() {
                         return Err(unverified(
-                            "A server record already exists for this workspace.",
+                            "A server record already exists. Check workspace status before starting.",
                         ));
                     }
                     if state.contains(c"pending-request.json")? {
@@ -254,7 +264,7 @@ fn check_stopped_store(
     }
     // Offline Dolt commands acquire the store lock themselves. Refuse a running
     // external process before entering maintenance under Hive's lifecycle lock.
-    lock_file(regular(&store.noms, "LOCK")?, libc::LOCK_EX)?;
+    files::lock_store(&store.noms)?;
     Ok(())
 }
 

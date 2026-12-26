@@ -157,7 +157,7 @@ pub(crate) fn process_evidence(server: &Server) -> Result<&'static str, HiveErro
     };
     if boot_id.trim_end() != server.boot_id {
         return Err(unverified(
-            "The recorded server belongs to a different boot.",
+            "The recorded server belongs to a different boot. After a reboot, use workspace recover --previous-boot with the original --workspace.",
         ));
     }
     let stat = match fs::read_to_string(format!("/proc/{}/stat", server.pid)) {

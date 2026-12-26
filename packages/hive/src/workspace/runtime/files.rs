@@ -12,15 +12,24 @@ use crate::config_file::ScopedDirectory;
 use crate::error::{ErrorCode, HiveError};
 
 pub(super) fn lock_file(file: File, mode: libc::c_int) -> Result<File, HiveError> {
+    acquire(file, mode, "The workspace lifecycle lock is busy.")
+}
+
+pub(super) fn lock_store(noms: &ScopedDirectory) -> Result<File, HiveError> {
+    acquire(
+        regular(noms, "LOCK")?,
+        libc::LOCK_EX,
+        "The Dolt storage lock is busy. Check for an active database server.",
+    )
+}
+
+fn acquire(file: File, mode: libc::c_int, busy: &'static str) -> Result<File, HiveError> {
     require_private_file(&file)?;
     // SAFETY: the descriptor belongs to file and remains open while locked.
     if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
         let error = io::Error::last_os_error();
         return if error.kind() == io::ErrorKind::WouldBlock {
-            Err(HiveError::new(
-                ErrorCode::LockBusy,
-                "The workspace lifecycle lock is busy.",
-            ))
+            Err(HiveError::new(ErrorCode::LockBusy, busy))
         } else {
             Err(io_error(error))
         };
