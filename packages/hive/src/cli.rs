@@ -33,11 +33,11 @@ pub(crate) use artifact::{
     ArtifactCreateArgs, ArtifactListArgs, ArtifactShowArgs, ArtifactUpdateArgs, DoltArtifactCommand,
 };
 pub(crate) use bot::{BotCommand, BotRegisterArgs, BotRetireArgs};
-#[cfg(unix)]
-pub(crate) use config::ConfigScopeArgs;
 pub(crate) use config::{
     ConfigCommand, ConfigExportArgs, ConfigScope, ConfigSetupArgs, ConfigShowArgs,
 };
+#[cfg(unix)]
+pub(crate) use config::{ConfigScopeArgs, TaskSchemaArgs};
 pub(crate) use context::{ContextCommand, ContextResolveArgs, ContextRole, MAX_CONTEXT_ARTIFACTS};
 pub(crate) use conversation::{
     ConversationCommand, ConversationImportArgs, ConversationListArgs, ConversationSelectionArgs,

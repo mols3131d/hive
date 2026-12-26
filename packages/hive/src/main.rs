@@ -8,6 +8,8 @@ mod local_path;
 mod output;
 #[cfg(target_os = "linux")]
 mod sync;
+#[cfg(unix)]
+mod task_schema;
 mod upgrade;
 mod workspace;
 
@@ -259,16 +261,9 @@ fn dispatch(invocation: Invocation) -> ExitCode {
         diagnostics::stage(Stage::Configuration);
         let (format, result) = match command {
             #[cfg(unix)]
-            ConfigCommand::TaskSchema {
-                builtin,
-                file,
-                skills,
-            } => workspace::config::preview_task_schema(
-                &invocation.common,
-                builtin.as_deref(),
-                file.as_deref(),
-                skills,
-            ),
+            ConfigCommand::TaskSchema(args) => {
+                workspace::config::preview_task_schema(&invocation.common, args)
+            }
             ConfigCommand::Show(args) => workspace::config::show(&invocation.common, args),
             ConfigCommand::Setup(args) => workspace::config::setup(&invocation.common, args),
             ConfigCommand::Export(args) => workspace::config::export(&invocation.common, args),

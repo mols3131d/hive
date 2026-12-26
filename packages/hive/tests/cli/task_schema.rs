@@ -185,3 +185,161 @@ fn invalid_definitions_fail_before_any_workspace_access() {
     fs::remove_file(path).unwrap();
     sandbox.assert_empty();
 }
+
+#[test]
+fn a_new_session_reads_only_the_pinned_definition_and_current_host_report() {
+    let sandbox = Sandbox::new();
+    let source = sandbox.0.join("source.yml");
+    fs::write(
+        &source,
+        "name: support\nartifacts: [findings.md]\nskills: [triage]\n",
+    )
+    .unwrap();
+    let first = preview(
+        &sandbox,
+        &["--file", "source.yml", "--skill", "accessibility"],
+    );
+    let snapshot = sandbox.0.join("saved.json");
+    fs::write(&snapshot, serde_json::to_vec(&first["schema"]).unwrap()).unwrap();
+    fs::remove_file(source).unwrap();
+
+    let resumed = preview(
+        &sandbox,
+        &[
+            "--snapshot",
+            "saved.json",
+            "--host-skill",
+            "loaded:triage",
+            "--host-skill",
+            "missing:accessibility",
+        ],
+    );
+    assert_eq!(resumed["schema"], first["schema"]);
+    assert_eq!(
+        resumed["host_skills"],
+        json!({"triage":"loaded","accessibility":"missing"})
+    );
+    let next = preview(&sandbox, &["--snapshot", "saved.json"]);
+    assert_eq!(next, first);
+    assert_eq!(next["host_skills"], json!({}));
+    let conflict = preview(
+        &sandbox,
+        &[
+            "--snapshot",
+            "saved.json",
+            "--host-skill",
+            "version-mismatch:triage",
+            "--host-skill",
+            "conflict:accessibility",
+        ],
+    );
+    assert_eq!(
+        conflict["host_skills"],
+        json!({"triage":"version-mismatch","accessibility":"conflict"})
+    );
+    assert_eq!(conflict["schema"], first["schema"]);
+    fs::remove_file(snapshot).unwrap();
+    sandbox.assert_empty();
+}
+
+#[test]
+fn disabling_a_builtin_preserves_the_snapshot_even_when_the_host_loaded_it() {
+    let sandbox = Sandbox::new();
+    let original = preview(&sandbox, &["--builtin", "hivetask-rpi-lite"]);
+    fs::write(sandbox.0.join("saved.json"), original["schema"].to_string()).unwrap();
+    fs::create_dir(sandbox.0.join("hive")).unwrap();
+    fs::write(
+        sandbox.0.join("hive/config.yml"),
+        "version: 1\ndisabled_task_schemas: [hivetask-rpi-lite]\n",
+    )
+    .unwrap();
+    let resumed = preview(
+        &sandbox,
+        &[
+            "--snapshot",
+            "saved.json",
+            "--host-skill",
+            "loaded:hivetask-rpi-lite",
+        ],
+    );
+    assert_eq!(resumed["schema"], original["schema"]);
+    assert_eq!(resumed["disabled_skills"], json!(["hivetask-rpi-lite"]));
+    assert_eq!(resumed["host_skills"]["hivetask-rpi-lite"], "loaded");
+}
+
+#[test]
+fn handoff_rejects_reinterpretation_or_inconsistent_host_observations() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("saved.json");
+    let valid = json!({"name":"local","artifacts":["a.md"],"skills":["work"]});
+    fs::write(&path, valid.to_string()).unwrap();
+    for extra in [
+        &["--skill", "edit"][..],
+        &["--builtin", "hivetask-rpi"],
+        &["--file", "saved.json"],
+        &["--host-skill", "loaded:other"],
+        &["--host-skill", "auto:work"],
+        &[
+            "--host-skill",
+            "loaded:work",
+            "--host-skill",
+            "missing:work",
+        ],
+    ] {
+        let args = [
+            &[
+                "--json",
+                "config",
+                "task-schema",
+                "--snapshot",
+                "saved.json",
+            ][..],
+            extra,
+        ]
+        .concat();
+        assert!(!sandbox.run(&args).status.success(), "{args:?}");
+    }
+    for bad in [
+        json!(["local", ["a.md"], ["work"]]),
+        json!({"schema":valid,"host_skills":{"work":"loaded"}}),
+        json!({"name":"local","artifacts":["../a.md"],"skills":["work"]}),
+        json!({"name":"local","artifacts":["a.md"],"skills":[]}),
+        json!({"name":"local","artifacts":["a.md"],"skills":["work","work"]}),
+    ] {
+        fs::write(&path, bad.to_string()).unwrap();
+        let args = [
+            "--json",
+            "config",
+            "task-schema",
+            "--snapshot",
+            "saved.json",
+        ];
+        assert_json_failure(
+            &sandbox.run(&args),
+            &args,
+            "config task-schema",
+            "INVALID_CONFIG",
+            2,
+        );
+    }
+}
+
+#[test]
+fn effective_schema_must_be_readable_after_json_escaping() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.0.join("source.yml");
+    let quotes = "\"".repeat(33_000);
+    fs::write(
+        path,
+        format!("name: test\nartifacts: [a.md]\nskills: ['{quotes}']\n"),
+    )
+    .unwrap();
+    let args = ["--json", "config", "task-schema", "--file", "source.yml"];
+    assert_json_failure(
+        &sandbox.run(&args),
+        &args,
+        "config task-schema",
+        "INVALID_CONFIG",
+        2,
+    );
+}

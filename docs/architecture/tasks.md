@@ -45,8 +45,8 @@ hive --json config task-schema --file investigation.yml --skill copy-review
 
 The preview returns the effective `data.schema` and any locally disabled
 references in `data.disabled_skills`. Repeat `--skill` for additional
-references. This command does not create Tasks, install Skills or check the
-host's installed versions. Storage and agent integration are separate work.
+references. This operator command does not create Tasks, install Skills or
+inspect the host. It can also [check a saved definition](#inspect-a-handoff).
 
 Accept exactly these three fields. Require a nonempty name and two nonempty
 lists. Each name is a single trimmed, case-sensitive identifier. Reject
@@ -97,6 +97,35 @@ Artifact stays linked without automatically filling a name. A standalone
 installation note can remain outside any Task. A person can read a report
 in `findings.md` directly, including the evidence and recommended action,
 without chat history, a Skill or a separate Report record.
+
+## Inspect a handoff
+
+To check what a replacement session will see, save just the `data.schema`
+object as compact JSON. The effective definition including any extra Skills
+must fit the existing 64 KiB file limit with a final newline.
+
+```sh
+hive --json config task-schema --builtin hivetask-rpi --skill accessibility-review \
+  | jq -ce '.data.schema' > schema.json
+hive --json config task-schema --snapshot schema.json \
+  --host-skill loaded:hivetask-rpi --host-skill missing:accessibility-review
+```
+
+The second invocation reads the saved definition directly. It cannot append
+Skills. A snapshot is inspection input and confers no access to a Task.
+The example reports a missing specialist while preserving both references.
+
+- `schema.skills` is the ordered Task list. Only the definition travels.
+- `host_skills` contains only observations supplied for this invocation.
+  Report each referenced name at most once as `loaded`, `missing`,
+  `conflict` or `version-mismatch`. An absent entry means unknown.
+- `disabled_skills` reflects this machine's settings. A host can report a
+  Skill as loaded while Hive still excludes it from automatic use. A
+  disabled pair remains readable through a saved snapshot.
+
+An inspection can succeed even when the host must pause work. Local state
+and host reports are separate from the saved definition. This check does
+not read a persisted Task or prove which instructions a host executed.
 
 ## Resume and review
 
