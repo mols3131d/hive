@@ -123,15 +123,22 @@ fn effective_definition_is_self_contained_and_uses_one_skill_list() {
             "skills":["research","accessibility-review"]
         })
     );
+    for input in [
+        "check.yml/",
+        "check.yml/.",
+        "missing/check.yml",
+        "missing.yml",
+    ] {
+        let args = ["config", "task-schema", "--json", "--file", input];
+        assert_json_failure(
+            &sandbox.run(&args),
+            &args,
+            "config task-schema",
+            "INVALID_CONFIG",
+            2,
+        );
+    }
     fs::remove_file(path).unwrap();
-    let args = ["config", "task-schema", "--json", "--file", "check.yml"];
-    assert_json_failure(
-        &sandbox.run(&args),
-        &args,
-        "config task-schema",
-        "INVALID_CONFIG",
-        2,
-    );
     sandbox.assert_empty();
 }
 

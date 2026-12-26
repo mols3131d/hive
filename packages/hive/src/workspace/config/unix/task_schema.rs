@@ -1,14 +1,16 @@
 //! Resolve one effective Task definition without opening a workspace.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    CommonOptions, Format, HiveError, ScopedDirectory, absolute_env, current_dir, invalid,
-    parse_strict_yaml, read_user, resolve_path,
+    CommonOptions, ErrorCode, Format, HiveError, ScopedDirectory, absolute_env, current_dir,
+    invalid, parse_strict_yaml, read_user, resolve_path,
 };
 
 const BUILTINS: [(&str, &[&str]); 2] = [
@@ -60,13 +62,22 @@ fn unique(names: &[String]) -> bool {
 impl TaskSchema {
     fn from_file(file: &Path) -> Result<Self, HiveError> {
         let path = resolve_path(file, &current_dir()?, absolute_env("HOME").as_deref())?;
-        let name = path
-            .file_name()
+        // Preserve the literal final component. Path::file_name normalizes away "/." and "/".
+        let bytes = path.as_os_str().as_bytes();
+        let slash = bytes
+            .iter()
+            .rposition(|&b| b == b'/')
             .ok_or_else(|| invalid("Select a Task schema file."))?;
-        let directory = ScopedDirectory::open_absolute(path.parent().expect("absolute file path"))?;
+        let (directory, name) = bytes.split_at(slash + 1);
+        let missing = || invalid("Task schema file not found.");
+        let directory =
+            match ScopedDirectory::open_absolute(Path::new(OsStr::from_bytes(directory))) {
+                Err(error) if matches!(error.code, ErrorCode::NotFound) => return Err(missing()),
+                result => result?,
+            };
         let bytes = directory
-            .read(name)?
-            .ok_or_else(|| invalid("Task schema file not found."))?;
+            .read(OsStr::from_bytes(name))?
+            .ok_or_else(missing)?;
         let schema: Self = parse_strict_yaml(&bytes, "Task schema")?;
         if !identifier(&schema.name) || builtin(&schema.name).is_some() {
             return Err(invalid(
