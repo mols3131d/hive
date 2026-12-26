@@ -30,6 +30,8 @@ mod unix {
     use super::{BOOTSTRAP_LAYOUT, INIT_PENDING, MARKER, has_init_stage_component};
 
     mod bindings;
+    mod task_schema;
+    pub(crate) use task_schema::preview_task_schema;
     #[cfg(target_os = "linux")]
     pub(crate) mod work_root;
 
@@ -69,12 +71,15 @@ mod unix {
         workspace: Option<String>,
         #[serde(default, deserialize_with = "present")]
         output: Option<OutputFields>,
+        #[serde(default)]
+        disabled_task_schemas: Vec<String>,
     }
 
     struct UserSource {
         path: PathBuf,
         workspace: Option<PathBuf>,
         format: Option<Format>,
+        disabled_task_schemas: Vec<String>,
     }
 
     #[derive(Deserialize)]
@@ -501,7 +506,9 @@ mod unix {
         if let Some(path) = &workspace {
             validate_path(path)?;
         }
+        task_schema::validate_disabled(&fields.disabled_task_schemas)?;
         Ok(Some(UserSource {
+            disabled_task_schemas: fields.disabled_task_schemas,
             path,
             workspace,
             format: config_file::output_format(fields.output)?,
@@ -680,7 +687,7 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub(crate) use unix::{Candidate, read_explicit, select_workspace, xdg_root};
+pub(crate) use unix::{Candidate, preview_task_schema, read_explicit, select_workspace, xdg_root};
 
 #[cfg(target_os = "linux")]
 pub(crate) use unix::work_root::{

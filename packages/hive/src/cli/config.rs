@@ -13,6 +13,19 @@ use super::{CommonOptions, DoltTargetArgs, defer_project_check, matched_leaf};
 pub(crate) enum ConfigCommand {
     /// Show configuration and its provenance.
     Show(ConfigShowArgs),
+    /// Preview a Task definition without creating records or loading Skills.
+    #[cfg(unix)]
+    TaskSchema {
+        /// Select a built-in schema by name.
+        #[arg(long, required_unless_present = "file", conflicts_with = "file")]
+        builtin: Option<String>,
+        /// Read one local YAML definition.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Append a Skill to the Task. Repeat for more Skills.
+        #[arg(long = "skill", value_name = "NAME")]
+        skills: Vec<String>,
+    },
     /// Validate and save the first scope for a work root.
     ///
     /// Start the registered workspace first. Find existing IDs with area list
@@ -81,6 +94,14 @@ pub(crate) enum ConfigScope {
 impl ConfigCommand {
     pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         match self {
+            #[cfg(unix)]
+            Self::TaskSchema { .. }
+                if common.workspace.is_some()
+                    || common.project.is_some()
+                    || common.work_root.is_some() =>
+            {
+                Err("Task schema preview uses local configuration without workspace overrides.")
+            }
             Self::Export(_) if common.workspace.is_some() || common.project.is_some() => {
                 Err("Config export uses the saved selection without overrides.")
             }
