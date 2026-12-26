@@ -123,7 +123,10 @@ fn effective_definition_is_self_contained_and_uses_one_skill_list() {
             "skills":["research","accessibility-review"]
         })
     );
+    assert_eq!(preview(&sandbox, &["--file", "~/check.yml"]), updated);
     for input in [
+        "~/check.yml/",
+        "~/check.yml/.",
         "check.yml/",
         "check.yml/.",
         "missing/check.yml",

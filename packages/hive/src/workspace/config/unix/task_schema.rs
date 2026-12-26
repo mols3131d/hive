@@ -1,7 +1,6 @@
 //! Resolve one effective Task definition without opening a workspace.
 
 use std::collections::HashSet;
-use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -62,22 +61,19 @@ fn unique(names: &[String]) -> bool {
 impl TaskSchema {
     fn from_file(file: &Path) -> Result<Self, HiveError> {
         let path = resolve_path(file, &current_dir()?, absolute_env("HOME").as_deref())?;
-        // Preserve the literal final component. Path::file_name normalizes away "/." and "/".
-        let bytes = path.as_os_str().as_bytes();
-        let slash = bytes
-            .iter()
-            .rposition(|&b| b == b'/')
+        // Expansion and Path components can discard a trailing slash or "/.".
+        // The selected filename must be the literal last component of the input.
+        let (parent, name) = path
+            .parent()
+            .zip(path.file_name())
+            .filter(|(_, name)| file.as_os_str().as_bytes().ends_with(name.as_bytes()))
             .ok_or_else(|| invalid("Select a Task schema file."))?;
-        let (directory, name) = bytes.split_at(slash + 1);
         let missing = || invalid("Task schema file not found.");
-        let directory =
-            match ScopedDirectory::open_absolute(Path::new(OsStr::from_bytes(directory))) {
-                Err(error) if matches!(error.code, ErrorCode::NotFound) => return Err(missing()),
-                result => result?,
-            };
-        let bytes = directory
-            .read(OsStr::from_bytes(name))?
-            .ok_or_else(missing)?;
+        let directory = match ScopedDirectory::open_absolute(parent) {
+            Err(error) if matches!(error.code, ErrorCode::NotFound) => return Err(missing()),
+            result => result?,
+        };
+        let bytes = directory.read(name)?.ok_or_else(missing)?;
         let schema: Self = parse_strict_yaml(&bytes, "Task schema")?;
         if !identifier(&schema.name) || builtin(&schema.name).is_some() {
             return Err(invalid(
