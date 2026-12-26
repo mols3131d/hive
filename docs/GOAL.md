@@ -44,8 +44,8 @@ Ship `hivetask-rpi` and `hivetask-rpi-lite` as two schema and Skill pairs,
 both enabled by default. Users can disable either or both and keep using
 custom schemas. Disabling a pair leaves existing records readable and
 prevents automatic use of the disabled Skill. Show missing or disabled
-Skills explicitly when work resumes. See the [Task proposal](https://github.com/mols3131d/hive/issues/204)
-for open design choices, including the Lite document set.
+Skills explicitly when work resumes. See the [Task contract](architecture/tasks.md)
+for the Lite document set, settings and migration rules.
 
 ## Collaboration through records
 
