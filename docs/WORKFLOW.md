@@ -1,10 +1,14 @@
 ---
-description: "Choose and coordinate repository work, hand off a session, review a PR or merge a change."
+description: "Coordinate repository work on GitHub, hand off a session, review a PR or merge a change."
 ---
 
 # Repository workflow
 
-The owner and agents use GitHub issues and PRs to coordinate development of this repository.
+Individual developers and bot teams must follow this workflow for GitHub issues,
+PRs, reviews and merges. For implementation, follow your personal development
+workflow when working alone and your team's workflow when working as part of a
+bot team. The approval, handoff and verification requirements below apply to both.
+
 Keep personal scheduling on the private project board and session details in local records.
 
 ```mermaid
