@@ -6,6 +6,12 @@ description: "Use when locating component boundaries, design decisions, dependen
 
 [Goals](../GOAL.md) owns product outcomes and acceptance criteria. This area owns Hive's technical decisions and implementation guidance.
 
+## Tasks and Artifacts
+
+Use the [Task contract](tasks.md) for the transition from Issue, schema
+selection, named Markdown documents and Task-level Skills. The Dolt documents
+below describe the current implementation baseline.
+
 ## Hive Web
 
 Use the [MVP design](hive-web-mvp.md) for user tasks, navigation and the
