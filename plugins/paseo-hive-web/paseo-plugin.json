@@ -1,0 +1,5 @@
+{
+  "id": "paseo-hive-web",
+  "name": "Hive Web",
+  "requirements": { "paseo": ">=0.22.4" }
+}
