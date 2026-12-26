@@ -440,6 +440,7 @@ Before enrollment, transfer or activation, Hive checks that retained history pre
 ```sh
 hive --json --workspace PATH workspace start --dolt-bin PATH --port PORT
 hive --json --workspace PATH workspace stop
+hive --json --workspace PATH workspace recover --previous-boot
 hive --json --workspace PATH workspace recover --dolt-bin PATH
 ```
 
@@ -449,15 +450,37 @@ Start provisions launch-specific credentials in a private directory beneath the 
 
 Start writes and syncs `run-<nonce>/server-config.yaml` (mode `0600`) beneath the private workspace state directory. Dolt receives the same bytes through an inherited sealed Linux file descriptor with `--config /proc/self/fd/<fd>` and `--skip-root-user-initialization`. The config contains the loopback listener and local paths for the selected database and private Dolt state. Credentials stay in the existing private files. Hive leaves any prior `db/config.yaml` in place.
 
-Start and stop verify the boot and process start identity, the launched executable and arguments, the process's exclusive kernel lock on the selected `db/.dolt/noms/LOCK` inode, and its exact loopback listener. The launch-specific reader then verifies the committed workspace UUID and schema, bracketed by process, store, and listener checks. Stop sends SIGTERM through the verified pidfd and waits for process exit before removing the local server record. An interrupted launch or stale server record requires inspection.
+Start and stop verify the boot and process start identity, the launched executable and arguments, the process's exclusive kernel lock on the selected `db/.dolt/noms/LOCK` inode, and its exact loopback listener. The launch-specific reader then verifies the committed workspace UUID and schema, bracketed by process, store, and listener checks. Stop sends SIGTERM through the verified pidfd and waits for process exit before removing the local server record. Start always refuses an existing server record.
 
 For launches using `--config`, ownership verification checks the process's inherited descriptor against the synced private `config-id` record and verifies its seals and exact bytes for the selected database, launch directory and endpoint. A running legacy launch remains eligible for verified stop when its arguments exactly match the launcher that supplied all settings as command-line flags and all existing ownership checks pass.
 
 Updated launches grant the writer INSERT and DELETE on `issue_claims`. Claim requires INSERT. Release, recover and submit require DELETE. New launches also grant the writer INSERT on `artifact_issues` for explicit Artifact-to-Issue links. A missing grant blocks insertion before the write. Older launches can run operations covered by their existing grants. Use explicit stop and start with the updated Hive binary to provision a missing grant. If a marker is present, follow the recovery flow below before starting.
 
+##### Previous boot
+
+After a [Linux or WSL2 restart](../guides/wsl2.md#recover-after-a-reboot),
+`workspace recover --previous-boot` accepts only a private server record for
+the active root with a different valid Linux boot UUID and an absent PID.
+The saved launch configuration must match the canonical database, nonce
+directory and loopback port. A legacy launch without this file, an interrupted
+launch or migration, a pending request, a retained stop proof or unexpected
+runtime entries block cleanup.
+
+Hive holds the lifecycle lock, the exclusive lock on `db/.dolt/noms/LOCK`
+and the recorded loopback port while rechecking ownership and removing
+`server.json` and its private `run-<nonce>` directory. If Dolt left
+`db/.dolt/sql-server.info`, its PID and port must agree with the launch.
+Hive leaves that file for Dolt to refresh on start. Recovery signals no
+process, produces no exit proof and reports `state: stopped` and
+`outcome: previous_boot`. Repeating it with no record or a current-boot
+record refuses without changing the launch. Start explicitly to verify
+committed identity and obtain fresh credentials.
+
+##### Pending request
+
 If an owned launch has a safely readable pending marker, `workspace stop` durably records the pidfd-verified exit before removing the launch directory and server record. The proof binds the registered workspace lock and state directory, exact launch, canonical store, executable identity and digest, and exact marker identity and digest. Recovery can finish interrupted launch cleanup when the surviving records match that proof.
 
-`workspace recover` supports v1 Issue note, v2 Issue create, update, and dependency and parent edits, v3 Artifact create, update and direct Area or Issue link additions, and v4 Area create, Project create, Project membership, Queen registration and retirement, and Issue select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen markers. It requires the absolute path to the same Dolt executable used by that launch. It holds the registered workspace and canonical Dolt storage locks while a temporary loopback server reads a private copy of the store and working set with a fresh SELECT-only account. It stops the temporary server before clearing the exact marker. Recovery uses the same marker decoder and outcome checks as live reconciliation.
+`workspace recover --dolt-bin PATH` supports v1 Issue note, v2 Issue create, update, and dependency and parent edits, v3 Artifact create, update and direct Area or Issue link additions, and v4 Area create, Project create, Project membership, Queen registration and retirement, and Issue select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen markers. It requires the absolute path to the same Dolt executable used by that launch. It holds the registered workspace and canonical Dolt storage locks while a temporary loopback server reads a private copy of the store and working set with a fresh SELECT-only account. It stops the temporary server before clearing the exact marker. Recovery uses the same marker decoder and outcome checks as live reconciliation.
 
 Recovery reports `confirmed` for a matching receipt introduced at clean HEAD. It verifies active Area ancestry at the recorded base for both Issue creation and updates. For creation it checks the Issue ID, revision, number and counter change. For updates it verifies the exact edit. For Artifacts it verifies the row and direct links, including the exact target and both endpoint revisions for link additions. An Issue link identifies the owning Area without adding a direct Area link. A body edit preserves existing links. For Queen registration it verifies the historical Bot row and receipt, including the reviewed asset revision, from Dolt history. For Queen retirement it verifies the active Queen's expected revision and zero Claims at the recorded base, then verifies the exact registry update and receipt at the introducing commit. For parent edits it verifies the exact relationship and incident Issue revisions. For Issue lifecycle changes it verifies the typed transition and the exact associated Issue and Claim insertion or removal, including stored stop evidence and exact closure fields where applicable. Recovery reports `rolled_back` for a verified clean HEAD at the recorded base with no receipt in retained history. The selected workspace stays stopped. Unavailable proof, an unsupported marker, or inconclusive history keeps the marker and returns `COMMIT_UNCERTAIN`. An interruption can leave a private `.recovery-*` directory under the workspace state directory for local inspection and cleanup.
 

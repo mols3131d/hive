@@ -3058,59 +3058,94 @@ fn workspace_rejects_removed_migration_commands() {
     sandbox.assert_empty();
 }
 
+#[cfg(target_os = "linux")]
+#[path = "cli/previous_boot.rs"]
+mod previous_boot;
+
 #[test]
-fn workspace_recover_requires_an_explicit_workspace() {
+fn workspace_recover_requires_an_explicit_workspace_and_one_mode() {
     let sandbox = Sandbox::new();
     let help = sandbox.run(&["workspace", "recover", "--help"]);
     assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
     assert!(
-        String::from_utf8(help.stdout)
-            .unwrap()
-            .contains("--dolt-bin")
+        help.contains("--dolt-bin") && help.contains("--previous-boot"),
+        "{help}"
     );
-    let missing = sandbox.run(&["--json", "workspace", "recover", "--dolt-bin", "/fixture"]);
-    assert_eq!(missing.status.code(), Some(2));
-    let report: Value = serde_json::from_slice(&missing.stdout).unwrap();
-    assert_eq!(report["schema_version"], 2);
-    assert_eq!(report["command"], "workspace recover");
-    assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
+    for options in [
+        &["--dolt-bin", "/fixture"][..],
+        &["--previous-boot"],
+        &["--workspace", "."],
+        &[
+            "--workspace",
+            ".",
+            "--previous-boot",
+            "--dolt-bin",
+            "/fixture",
+        ],
+    ] {
+        let args = [&["--json", "workspace", "recover"][..], options].concat();
+        let output = sandbox.run(&args);
+        assert_json_failure(&output, &args, "workspace recover", "INVALID_ARGUMENT", 2);
+        assert!(output.stderr.is_empty());
+    }
     sandbox.assert_empty();
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn workspace_recover_keeps_the_marker_on_unavailable_evidence() {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+fn private(path: &std::path::Path, bytes: impl AsRef<[u8]>) {
+    use std::os::unix::fs::PermissionsExt;
 
-    let sandbox = Sandbox::new();
+    fs::write(path, bytes).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+const WORKSPACE_ID: &str = "01900000-0000-7000-8000-000000000001";
+
+#[cfg(target_os = "linux")]
+fn registered_workspace(sandbox: &Sandbox) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::DirBuilderExt;
+
     let workspace = sandbox.0.join("workspace");
-    let copy = sandbox.0.join("workspace-copy");
-    let uuid = "01900000-0000-7000-8000-000000000001";
     let descriptor = format!(
-        "version: 2\nworkspace_id: {uuid}\nschema_version: 1\npolicy_revision: {}\n",
+        "version: 2\nworkspace_id: {WORKSPACE_ID}\nschema_version: 1\npolicy_revision: {}\n",
         "a".repeat(40)
     );
-    for target in [&workspace, &copy] {
-        fs::create_dir(target).unwrap();
-        fs::write(target.join("hive-workspace.yml"), &descriptor).unwrap();
-    }
-    let state = sandbox.0.join(".local/state/hive/workspaces").join(uuid);
+    fs::create_dir(&workspace).unwrap();
+    fs::write(workspace.join("hive-workspace.yml"), descriptor).unwrap();
+    let workspace = workspace.canonicalize().unwrap();
+    let state = sandbox
+        .0
+        .join(".local/state/hive/workspaces")
+        .join(WORKSPACE_ID);
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
         .create(&state)
         .unwrap();
-    fs::write(
-        state.join("active-root.json"),
-        serde_json::json!({"version": 2, "workspace_id": uuid, "workspace_root": workspace.canonicalize().unwrap()}).to_string(),
-    ).unwrap();
+    let registration = serde_json::json!({
+        "version": 2, "workspace_id": WORKSPACE_ID, "workspace_root": workspace
+    });
+    private(&state.join("active-root.json"), registration.to_string());
+    private(&state.join("lock"), b"");
+    (workspace, state)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn workspace_recover_keeps_the_marker_on_unavailable_evidence() {
+    let sandbox = Sandbox::new();
+    let (workspace, state) = registered_workspace(&sandbox);
+    let copy = sandbox.0.join("workspace-copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(
+        workspace.join("hive-workspace.yml"),
+        copy.join("hive-workspace.yml"),
+    )
+    .unwrap();
     let marker = state.join("pending-request.json");
     let marker_bytes = b"synthetic pending bytes\r\n";
-    let private = |path: &std::path::Path, bytes: &[u8]| {
-        fs::write(path, bytes).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
-    };
-    private(&state.join("lock"), b"");
     private(&marker, marker_bytes);
 
     let check = |target, command: &[&str], code, exit| {

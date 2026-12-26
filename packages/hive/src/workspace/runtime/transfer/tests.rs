@@ -312,7 +312,12 @@ fn blocked(root: &Path) {
     for command in [
         WorkspaceCommand::MigrateProjectSlugs,
         WorkspaceCommand::Recover {
-            dolt_bin: "/unused".into(),
+            previous_boot: false,
+            dolt_bin: Some("/unused".into()),
+        },
+        WorkspaceCommand::Recover {
+            previous_boot: true,
+            dolt_bin: None,
         },
         WorkspaceCommand::Start {
             dolt_bin: "/unused".into(),
