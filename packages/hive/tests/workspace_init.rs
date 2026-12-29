@@ -2013,20 +2013,26 @@ fn issue_create_refuses_paired_inactive_restore_and_succeeds_at_registered_root(
     let actor = "synthetic-planner";
     let title = "Synthetic inactive-copy write";
     let payload = serde_json::json!([
-        1,
+        3,
         "issue.create",
         workspace,
         area,
         actor,
         "task",
         title,
-        null
+        null,
+        null,
+        [
+            "hivetask-rpi-lite",
+            ["plan.md", "result.md"],
+            ["hivetask-rpi-lite"]
+        ]
     ]);
     let decision = fixture.0.join("create-decision.json");
     let evidence = serde_json::to_vec(&serde_json::json!({
         "decision": "allow",
         "evidence": {
-            "version": 1, "operation": "issue.create", "workspace_id": workspace,
+            "version": 1, "operation": "task.create", "workspace_id": workspace,
             "request_id": request, "area_id": area, "actor_ref": actor,
             "fingerprint": format!("{:x}", Sha256::digest(payload.to_string().as_bytes())),
             "authorization_ref": "fixture-authorization", "evidence_id": "fixture-evidence",
@@ -2045,8 +2051,10 @@ fn issue_create_refuses_paired_inactive_restore_and_succeeds_at_registered_root(
             .arg("--workspace")
             .arg(target)
             .args([
-                "issue",
+                "task",
                 "create",
+                "--builtin",
+                "hivetask-rpi-lite",
                 "--workspace-id",
                 workspace,
                 "--database",

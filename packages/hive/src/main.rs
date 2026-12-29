@@ -8,6 +8,7 @@ mod local_path;
 mod output;
 #[cfg(target_os = "linux")]
 mod sync;
+mod task_resume;
 mod task_schema;
 mod upgrade;
 mod workspace;
@@ -127,7 +128,11 @@ fn dispatch(mut invocation: Invocation) -> ExitCode {
     #[cfg(target_os = "linux")]
     if let Command::Draft(command) = &invocation.command {
         let mut format = format;
-        let result = dolt::draft::run(command, &invocation.common, invocation.caller, &mut format);
+        let result = dolt::draft::run(command, &invocation.common, invocation.caller, &mut format)
+            .map(|mut report| {
+                output::draft_records(&mut report.data);
+                report
+            });
         return finish_dolt(format, name, result);
     }
     #[cfg(target_os = "linux")]
@@ -259,7 +264,9 @@ fn dispatch(mut invocation: Invocation) -> ExitCode {
         let (format, result) = match command {
             #[cfg(unix)]
             ConfigCommand::TaskSchema(args) => {
-                workspace::config::preview_task_schema(&invocation.common, args)
+                let (format, result) =
+                    workspace::config::preview_task_schema(&invocation.common, args);
+                (format, result.map(task_resume::skill_guidance))
             }
             ConfigCommand::Show(args) => workspace::config::show(&invocation.common, args),
             ConfigCommand::Setup(args) => workspace::config::setup(&invocation.common, args),

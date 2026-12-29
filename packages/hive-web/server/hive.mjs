@@ -3,12 +3,12 @@ import { z } from "zod";
 import {
   commitId,
   fingerprint,
-  issueNumber,
-  issueStatus,
-  issueTypes,
   projectStatuses,
   recordId,
   revision,
+  taskNumber,
+  taskStatus,
+  taskTypes,
 } from "../src/live-contract.ts";
 
 const output = z.object({
@@ -38,13 +38,13 @@ const project = named.extend({
   status: projectStatuses,
   slug: z.string().nullable().optional(),
 });
-const issueItem = z.object({
+const taskItem = z.object({
   id: recordId,
-  number: issueNumber,
+  number: taskNumber,
   area_id: recordId,
   title: z.string(),
-  status: issueStatus,
-  type: issueTypes,
+  status: taskStatus,
+  type: taskTypes,
   priority: z.number().int().min(0).max(3).nullable().default(null),
   revision,
 });
@@ -159,9 +159,9 @@ export async function connectHive(binary, workspace, actor) {
     throw new ReadError("PAGE_LIMIT");
   }
 
-  function listReports(issue, commit) {
+  function listReports(task, commit) {
     return list(
-      ["artifact", "list", "--scope", `issue:${issue}`],
+      ["artifact", "list", "--scope", `task:${task}`],
       reportItem,
       commit,
     );
@@ -183,13 +183,13 @@ export async function connectHive(binary, workspace, actor) {
           : input.kind === "project"
             ? ["project-create"]
             : [
-                "project-add-issue",
+                "project-add-task",
                 "--target-project",
                 input.project,
                 "--area",
                 input.area,
-                "--issue",
-                input.issue,
+                "--task",
+                input.task,
               ];
       return [
         "operation",
@@ -230,15 +230,15 @@ export async function connectHive(binary, workspace, actor) {
       return ["project", "create", `--name=${input.name}`, ...request];
     return [
       "project",
-      "add-issue",
+      "add-task",
       input.project,
-      input.issue,
+      input.task,
       "--area",
       input.area,
       "--if-match",
       `${input.project}=${input.projectRevision}`,
       "--if-match",
-      `${input.issue}=${input.issueRevision}`,
+      `${input.task}=${input.taskRevision}`,
       ...request,
     ];
   }
@@ -247,7 +247,7 @@ export async function connectHive(binary, workspace, actor) {
     return {
       area: "area.create",
       project: "project.create",
-      membership: "project.add-issue",
+      membership: "project.add-task",
     }[input.kind];
   }
 
@@ -272,7 +272,7 @@ export async function connectHive(binary, workspace, actor) {
       !record ||
       (input.kind === "membership" &&
         (record !== input.project ||
-          context.scope?.issue_id !== input.issue ||
+          context.scope?.task_id !== input.task ||
           context.scope?.area_id !== input.area))
     ) {
       throw new ReadError("SCOPE_MISMATCH");
@@ -282,7 +282,7 @@ export async function connectHive(binary, workspace, actor) {
       kind: input.kind,
       state: "confirmed",
       record,
-      issue: input.kind === "membership" ? input.issue : undefined,
+      task: input.kind === "membership" ? input.task : undefined,
       runtimePending: data.runtime_pending,
     };
   }
@@ -318,9 +318,9 @@ export async function connectHive(binary, workspace, actor) {
       );
       checkScope(context, "roots");
       const commit = context.db_commit;
-      const [projects, issues, resources, labels] = await Promise.all([
+      const [projects, tasks, resources, labels] = await Promise.all([
         list(["project", "list"], project, commit, "all"),
-        list(["issue", "list", "--all"], issueItem, commit, "all"),
+        list(["task", "list", "--all"], taskItem, commit, "all"),
         list(["resource", "list", "--all"], named, commit, "all"),
         listLabels(commit),
       ]);
@@ -330,7 +330,7 @@ export async function connectHive(binary, workspace, actor) {
         projects,
         resources,
         labels,
-        issues: issues.map(
+        tasks: tasks.map(
           ({
             number,
             id,
@@ -353,33 +353,33 @@ export async function connectHive(binary, workspace, actor) {
         ),
       };
     },
-    async labeledIssues(id, commit) {
+    async labeledTasks(id, commit) {
       const { name } =
         (await listLabels(commit)).find((item) => item.id === id) ?? {};
       if (name === undefined) throw new ReadError("NOT_FOUND");
       const items = await list(
-        ["issue", "list", "--all", `--label=${name}`],
-        issueItem,
+        ["task", "list", "--all", `--label=${name}`],
+        taskItem,
         commit,
         "all",
       );
-      return { issues: items.map((item) => item.id), truncated: false };
+      return { tasks: items.map((item) => item.id), truncated: false };
     },
     async members(id, commit) {
       const items = await list(
-        ["issue", "list", "--project", id, "--project-only"],
-        issueItem,
+        ["task", "list", "--project", id, "--project-only"],
+        taskItem,
         commit,
         "project",
         id,
       );
-      return { issues: items.map((item) => item.id), truncated: false };
+      return { tasks: items.map((item) => item.id), truncated: false };
     },
-    async issue(id, commit) {
+    async task(id, commit) {
       const { data, context } = await read(
-        ["issue", "show", id],
+        ["task", "show", id],
         z.object({
-          issue: issueItem.extend({
+          task: taskItem.extend({
             body: z.string().nullable().optional(),
             acceptance_criteria: z.string().nullable().optional(),
           }),
@@ -387,20 +387,20 @@ export async function connectHive(binary, workspace, actor) {
         }),
         commit,
       );
-      if (context.scope !== "issue" || data.issue.id !== id)
+      if (context.scope !== "task" || data.task.id !== id)
         throw new ReadError("SCOPE_MISMATCH");
       return {
-        body: data.issue.body ?? null,
-        acceptanceCriteria: data.issue.acceptance_criteria ?? null,
+        body: data.task.body ?? null,
+        acceptanceCriteria: data.task.acceptance_criteria ?? null,
         projects: data.projects.items,
         projectsTruncated: data.projects.truncated,
       };
     },
-    async reports(issue, commit) {
-      return { items: await listReports(issue, commit) };
+    async reports(task, commit) {
+      return { items: await listReports(task, commit) };
     },
-    async report(issue, id, commit, scopes) {
-      const items = await listReports(issue, commit);
+    async report(task, id, commit, scopes) {
+      const items = await listReports(task, commit);
       if (!items.some((item) => item.id === id))
         throw new ReadError("NOT_FOUND");
       const { data } = await read(
@@ -409,7 +409,7 @@ export async function connectHive(binary, workspace, actor) {
           "show",
           id,
           "--scope",
-          `issue:${issue}`,
+          `task:${task}`,
           ...[...new Set(scopes)].flatMap((scope) => ["--scope", scope]),
         ],
         z.object({

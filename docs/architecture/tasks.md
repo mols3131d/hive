@@ -5,7 +5,7 @@ description: "Design target for Task identity, schema selection, Markdown Artifa
 # Tasks and Markdown Artifacts
 
 This is the implementation contract for [#204](https://github.com/mols3131d/hive/issues/204).
-The [current CLI and lifecycle](dolt-mvp-contract.md) still use Issue.
+The [CLI and lifecycle](dolt-mvp-contract.md) use Task across all subtypes.
 Keep one work record through the transition. A schema describes the documents
 and Skills for one Task. Hive enforces record integrity. The agent's Skills
 decide what to write, in which order and when to revisit it.
@@ -48,7 +48,7 @@ references in `data.disabled_skills`. Repeat `--skill` for additional
 references. This operator command does not create Tasks, install Skills or
 inspect the host. It can also [check a saved definition](#inspect-a-handoff).
 [Storage schema 3](dolt-schema.md#task-schema-snapshots) adds an optional
-binding to a work record. Task creation and agent integration remain separate work.
+binding to a work record. [Create a Task](../guides/getting-started.md#plan-one-task) with an explicit selection.
 
 Accept exactly these three fields. Require a nonempty name and two nonempty
 lists. Each name is a single trimmed, case-sensitive identifier. Reject
@@ -61,7 +61,7 @@ Store disabled pair names in the optional list `disabled_task_schemas` in
 [local defaults](dolt-workspace-contract.md#user-configuration-and-local-arearesource-bindings). An absent list
 enables both. Retain choices across restarts and upgrades on that machine.
 A workspace handoff carries Task records, while the destination's local
-settings govern availability. Both CLI and Web use the same selection rules.
+settings govern availability. Create Tasks through the CLI. Web can add existing Tasks to Projects.
 Exclude disabled pairs from new choices and prevent automatic use of their
 Skills even if referenced by a custom schema.
 
@@ -88,6 +88,14 @@ Re-enable it in local defaults to read the source again. The snapshot
 continues to carry the same names throughout.
 
 ## Create and read a Task
+
+Direct creation and `draft new task` require storage schema 3 or later.
+Schema 3 stores the definition, but only schema 4 supports named document
+writes. If the saved schema is present and `documents` is absent, check
+the [storage version and upgrade procedure](dolt-workspace-contract.md#storage-upgrades)
+before attempting a first write. Migration leaves older Tasks unassigned.
+Hive checks built-in enablement again inside the creation transaction.
+A custom schema can retain a disabled Skill reference without enabling it.
 
 1. Resolve one enabled built-in or read one selected file. Append any extra
    Skills chosen for this Task and validate the complete definition before
@@ -129,17 +137,17 @@ definition, use the exact name in `schema.artifacts`. For example, start
 a local draft and inspect it after editing the returned file.
 
 ```sh
-hive --json draft new artifact --scope "issue:$issue_id" --name plan.md --title Plan
+hive --json draft new artifact --scope "task:$task_id" --name plan.md --title Plan
 hive --json draft status --actor "$actor"
 ```
 
 Check the name in the request content and the zero-based document index
 in the link before applying the draft with the usual approval or routine
 write. Omitting `--name` creates an ordinary link. For a bound document use
-`draft edit artifact "$artifact_id" --scope "issue:$issue_id"` to start a
+`draft edit artifact "$artifact_id" --scope "task:$task_id"` to start a
 new edit at its current revision. Re-read the record after a conflict.
 
-Both `issue show` and the full Issue context return `documents` in schema
+Both `task show` and the full Task context return `documents` in schema
 order. Each entry has a name and a state. Only `unwritten` accepts a first
 write. A `bound` entry includes `artifact_id` and `revision`. A `restricted`
 entry requires additional link scopes to read the Artifact. The document
@@ -148,13 +156,22 @@ and older storage versions omit the list.
 
 ## Inspect a handoff
 
-On storage schema 3 or later, `issue show` returns the saved definition in
-`data.issue.schema`. A full `context resolve` for the same authorized work
-record returns it in the `issue` section under `content.record.schema`.
+On storage schema 3 or later, `task show` returns the saved definition in
+`data.task.schema`. A full `context resolve` for the same authorized work
+record returns it in the `task` section under `content.record.schema`.
 A missing field means no selection. Discovery with `--list-handoffs`
 omits the definition. The full context charges the stored JSON bytes
-against its inline budget. Use `issue show` to inspect a definition that
+against its inline budget. Use `task show` to inspect a definition that
 does not fit.
+
+Read `data.task.next_steps` in `task show` or `content.record.next_steps`
+in the `task` section of a full `context resolve --task UUID` response.
+These strings suggest checks for the current status and storage version.
+For example, for an executable `todo` Task, discover handoffs, check
+readiness and refresh the revision before claiming. For work in progress,
+verify the current holder before writing a note. A Task without a schema
+still gets lifecycle guidance. Discovery with `--list-handoffs` omits this
+full record. Suggestions grant no authority and do not prove Skill loading.
 
 For example, an operator can inspect a saved Task that names the full RPI
 Skill and an accessibility reviewer. Save only the definition as compact
@@ -162,7 +179,7 @@ JSON in a private working directory. The file must fit in 64 KiB including
 the final newline. Stop if the record has no selection.
 
 ```sh
-hive --json issue show '#42' | jq -ce '.data.issue.schema // empty' > schema.json &&
+hive --json task show '#42' | jq -ce '.data.task.schema // empty' > schema.json &&
   hive --json config task-schema --snapshot schema.json \
     --host-skill loaded:hivetask-rpi --host-skill missing:accessibility-review
 ```
@@ -179,6 +196,17 @@ The example reports a missing specialist while preserving both references.
   Skill as loaded while Hive still excludes it from automatic use. A
   disabled pair remains readable through a saved snapshot.
 
+Check the optional `data.next_steps` in the operator's `config task-schema`
+response alongside `data.disabled_skills` and `data.host_skills`. More than
+one instruction can apply. Report the affected names and pause those steps.
+
+- For a disabled Skill, ask the user before re-enabling it, even if loaded.
+- For `missing`, ask the user to make the Skill available. Never install or
+  substitute it automatically.
+- For `conflict` or `version-mismatch`, ask the user to resolve the
+  instructions or version. Repeat the inspection with fresh observations.
+
+An absent `next_steps` here does not prove all Skills loaded.
 An inspection can succeed even when the host must pause work. Local state
 and host reports are separate from the saved definition. The host reports which
 instructions it actually loaded.
@@ -221,15 +249,18 @@ schema and remain readable and actionable. Only explicit selection can attach
 a definition to such a record. Never infer a workflow or manufacture files.
 
 First [upgrade storage](dolt-workspace-contract.md#storage-upgrades) on
-disposable copies while the public CLI, JSON selectors and links still use Issue.
+disposable copies. Resolve any pending request before switching clients.
 Check fresh setup, backup restore, interruption and retry. Compare IDs, next
 number, owning Area, memberships, dependencies, labels, Claims, revisions,
 receipts, history and external references. Keep one authoritative writer.
 Preserve historical event and receipt formats for inspection and recovery.
 
-After verifying storage and handoff, switch CLI commands, JSON fields and
-selectors, Web routes, links and bundled callers together in the development
-release. Document the breaking change from
-`issue` to `task`. Avoid maintaining two writable interfaces. No automatic
+Upgrade Web and bundled callers together with the CLI. This is a breaking
+change within envelope version 2. Replace `issue` with `task`, `--issue` with
+`--task`, `issue:UUID` with `task:UUID` and `project add-issue` with
+`project add-task`. Use `task_id`, `task_revision`, `task_update` and
+`tasks` in public JSON and evidence. Never mix old and new keys. There is
+no writable CLI alias. Keep [legacy draft files](../guides/worktree-drafts.md#start-a-file)
+in place. No automatic
 conversion of live workspaces or support for obsolete pre-MVP stores is
 part of this design. See [release scope](https://github.com/mols3131d/hive/issues/15).

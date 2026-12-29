@@ -87,7 +87,7 @@ fn validate_request<'a>(
             || args.invocation_id.is_some())
     {
         return Err(invalid(
-            "Use --list-handoffs with --issue and without body selections or --invocation-id.",
+            "Use --list-handoffs with --task and without body selections or --invocation-id.",
         ));
     }
     if args.include_artifact.len() > crate::cli::MAX_CONTEXT_ARTIFACTS {
@@ -109,7 +109,7 @@ fn validate_request<'a>(
     if !artifacts.is_empty() && args.issue.is_none() {
         return Err(HiveError::new(
             ErrorCode::Unauthorized,
-            "Explicit Artifact body disclosure requires an exact Issue selection.",
+            "Explicit Artifact body disclosure requires an exact Task selection.",
         ));
     }
     if !artifacts.is_empty() && args.evidence_file.is_none() {
@@ -133,7 +133,7 @@ fn validate_request<'a>(
     if args.area.is_none() && project.is_none() && args.issue.is_none() {
         return Err(HiveError::new(
             ErrorCode::AmbiguousScope,
-            "Select an Area, Project, or Issue explicitly.",
+            "Select an Area, Project, or Task explicitly.",
         ));
     }
     let budget = match args.budget.as_deref() {

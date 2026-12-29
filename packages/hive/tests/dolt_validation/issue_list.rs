@@ -10,7 +10,7 @@ fn lists_exact_committed_issue_scopes_with_stable_pages() {
     let mut writer = fixture.connect(ADMIN);
     let run = |options: &[&str], exit| {
         let before = storage_state(&mut fixture.connect(ADMIN));
-        let mut args = vec!["--json", "issue", "list"];
+        let mut args = vec!["--json", "task", "list"];
         let port = fixture.port.to_string();
         let workspace = id(1);
         args.extend([
@@ -27,7 +27,7 @@ fn lists_exact_committed_issue_scopes_with_stable_pages() {
         assert_eq!(output.status.code(), Some(exit), "{report}");
         assert!(output.stderr.is_empty(), "{report}");
         assert_eq!(report["schema_version"], 2);
-        assert_eq!(report["command"], "issue list");
+        assert_eq!(report["command"], "task list");
         assert_eq!(report["ok"], exit == 0);
         if exit == 0 {
             assert_eq!(report["context"]["workspace_id"], workspace);

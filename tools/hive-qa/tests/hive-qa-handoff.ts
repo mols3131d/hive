@@ -28,7 +28,7 @@ import {
 
 import {
   checkedOutput,
-  checkIssue,
+  checkTask,
   phaseEvidence,
   readPhase,
   requireOrder,
@@ -41,7 +41,7 @@ const { values, positionals } = parseArgs({
     base: { type: "string" },
     config: { type: "string" },
     "policy-root": { type: "string" },
-    issue: { type: "string" },
+    task: { type: "string" },
     "synthetic-writes": { type: "boolean" },
   },
 });
@@ -55,8 +55,8 @@ assert.equal(
   phase === "record",
   "Use --synthetic-writes only for record.",
 );
-if (phase === "start") assert.equal(values.issue, undefined);
-const selected = phase === "start" ? undefined : uuid(values.issue);
+if (phase === "start") assert.equal(values.task, undefined);
+const selected = phase === "start" ? undefined : uuid(values.task);
 const base = values.base ?? assert.fail("Supply --base on private WSL ext4.");
 const configPath =
   values.config ?? assert.fail("Supply --config with verified installations.");
@@ -145,7 +145,7 @@ function original(
 }
 
 async function start() {
-  // Reuse the managed SQL in an independent manual slot. Random Issue and
+  // Reuse the managed SQL in an independent manual slot. Random Task and
   // Artifact IDs stay out of sandbox metadata and the consumer directory.
   assert.ok(
     !info(
@@ -194,12 +194,12 @@ async function snapshot() {
   return { working: data.working_set, committed: data.committed_identity };
 }
 
-async function verifyHolder(issue: Product, decision: Product) {
-  const shown = await call("in-progress", ["issue", "show", issue.id]);
+async function verifyHolder(task: Product, decision: Product) {
+  const shown = await call("in-progress", ["task", "show", task.id]);
   const { db_commit, workspace_id } = shown.context;
-  const { claim_id, holder_ref, issue_revision } = decision.result;
+  const { claim_id, holder_ref, task_revision } = decision.result;
   assert.equal(decision.confirmed_commit, db_commit);
-  assert.equal(shown.data.issue.revision, issue_revision);
+  assert.equal(shown.data.task.revision, task_revision);
   assert.equal(shown.data.claim_id, claim_id);
   const request = decision.request_id;
   const invocation = randomUUID();
@@ -207,8 +207,8 @@ async function verifyHolder(issue: Product, decision: Product) {
   writeJson(file, {
     version: 1,
     workspace_id,
-    area_id: issue.area_id,
-    issue_id: issue.id,
+    area_id: task.area_id,
+    task_id: task.id,
     actor_ref: "coordinator",
     invocation_id: invocation,
     db_commit,
@@ -223,24 +223,24 @@ async function verifyHolder(issue: Product, decision: Product) {
     "--actor",
     "coordinator",
     "--area",
-    issue.area_id,
-    "--issue",
-    issue.id,
+    task.area_id,
+    "--task",
+    task.id,
     "--invocation-id",
     invocation,
     "--evidence-file",
     file,
   ]);
   assert.equal(receipt.context.db_commit, db_commit);
-  assert.equal(receipt.data.kind, "issue.claim");
+  assert.equal(receipt.data.kind, "task.claim");
   assert.equal(receipt.data.current_claim.claim_id, claim_id);
   assert.equal(receipt.data.current_claim.holder_ref, holder_ref);
 }
 
-async function record(issue: Product) {
+async function record(task: Product) {
   const area = qa.fixture.area;
   const holder = "synthetic-script";
-  let revision = issue.revision;
+  let revision = task.revision;
   // Only these fixed requests in the synthetic slot receive decisions.
   async function write(
     step: string,
@@ -300,18 +300,18 @@ async function record(issue: Product) {
     assert.equal(data.request_id, request);
     if (step === "claim") {
       assert.equal(data.result.holder_ref, holder);
-      await verifyHolder(issue, data);
+      await verifyHolder(task, data);
     }
-    if (args[0] === "issue") {
-      assert.equal(data.result.issue_id, issue.id);
-      revision = data.result.issue_revision;
+    if (args[0] === "task") {
+      assert.equal(data.result.task_id, task.id);
+      revision = data.result.task_revision;
     }
     return data.result;
   }
-  const match = () => ["--if-match", `${issue.id}=${revision}`];
+  const match = () => ["--if-match", `${task.id}=${revision}`];
   const { claim_id: claim } = await write(
     "claim",
-    ["issue", "claim", issue.id, ...match(), "--holder", holder],
+    ["task", "claim", task.id, ...match(), "--holder", holder],
     "coordinator",
   );
   const body = `Checked the synthetic sample count. Sample ${randomUUID()}.`;
@@ -354,9 +354,9 @@ async function record(issue: Product) {
     await write(
       `note-${qa.index}`,
       [
-        "issue",
+        "task",
         "note",
-        issue.id,
+        task.id,
         ...match(),
         "--claim",
         claim,
@@ -373,9 +373,9 @@ async function record(issue: Product) {
   const released = await write(
     "release",
     [
-      "issue",
+      "task",
       "release",
-      issue.id,
+      task.id,
       ...match(),
       "--claim",
       claim,
@@ -396,9 +396,9 @@ async function record(issue: Product) {
   );
   assert.equal(released.former_claim_id, claim);
   assert.equal(released.former_holder_ref, holder);
-  const shown = await call("released", ["issue", "show", issue.id]);
-  assert.equal(shown.data.issue.status, "todo");
-  assert.equal(shown.data.issue.revision, revision);
+  const shown = await call("released", ["task", "show", task.id]);
+  assert.equal(shown.data.task.status, "todo");
+  assert.equal(shown.data.task.revision, revision);
   assert.equal(shown.data.claim_id, undefined);
   return { next, artifact, revision, body };
 }
@@ -417,7 +417,7 @@ async function cleanHead(dir: string) {
 }
 
 async function inspect(
-  issue: Product,
+  task: Product,
   scope: Product,
   assets: string,
   replay?: { dir: string; resume: boolean },
@@ -439,16 +439,16 @@ async function inspect(
     actor,
     "--project",
     scope.project_id,
-    "--issue",
-    issue.id,
+    "--task",
+    task.id,
   ];
   const match = (result: Product) => {
     assert.equal(result.context.db_commit, scope.dolt_commit);
     assert.equal(result.context.policy_revision, scope.policy_revision);
     assert.equal(result.context.asset_commit, assets);
     assert.deepEqual(result.context.scope, {
-      issue_id: issue.id,
-      area_id: issue.area_id,
+      task_id: task.id,
+      area_id: task.area_id,
       project_id: scope.project_id,
     });
   };
@@ -461,7 +461,7 @@ async function inspect(
   assert.equal(found.data.sections, undefined);
   const record = found.data.note;
   if (resume) {
-    assert.equal(record.kind, "issue_update");
+    assert.equal(record.kind, "task_update");
     assert.equal(record.revision, scope.dolt_commit);
     await resolve("missing-declaration", args, 7);
     const file = join(dir, "disclosure.json");
@@ -470,8 +470,8 @@ async function inspect(
     const handoff = {
       version: 1,
       workspace_id: scope.workspace_id,
-      area_id: issue.area_id,
-      issue_id: issue.id,
+      area_id: task.area_id,
+      task_id: task.id,
       actor_ref: actor,
       invocation_id: invocation,
       db_commit: scope.dolt_commit,
@@ -493,8 +493,8 @@ async function inspect(
   assert.equal(section("identity"), undefined);
   assert.deepEqual(section("directives"), []);
   assert.equal(section("project").id, scope.project_id);
-  assert.ok(equal(section("issue").record, issue));
-  assert.equal(section("issue").claimed, false);
+  assert.ok(equal(section("task").record, task));
+  assert.equal(section("task").claimed, false);
   const handoff = section("handoff");
   if (resume) {
     assert.equal(handoff.source_kind, record.kind);
@@ -507,7 +507,7 @@ async function inspect(
   return {
     workspace_id: scope.workspace_id,
     ...result.context.scope,
-    revision: issue.revision,
+    revision: task.revision,
     db_commit: scope.dolt_commit,
     claimed: false,
     actor,
@@ -529,29 +529,29 @@ async function run() {
   const scope = (await call("scope", scopeArgs)).data;
   assert.equal(await cleanHead(policy), scope.policy_revision);
   const assets = await cleanHead(join(qa.workspace, "assets"));
-  const ready = await call("ready", ["issue", "ready"]);
+  const ready = await call("ready", ["task", "ready"]);
   assert.equal(ready.data.items.length, 1);
-  const issueId = uuid(ready.data.items[0].id);
-  if (selected) assert.equal(issueId, selected);
-  const shown = await call("assigned", ["issue", "show", issueId]);
-  const issue = shown.data.issue;
-  checkIssue(shown, {
+  const taskId = uuid(ready.data.items[0].id);
+  if (selected) assert.equal(taskId, selected);
+  const shown = await call("assigned", ["task", "show", taskId]);
+  const task = shown.data.task;
+  checkTask(shown, {
     workspace_id: qa.meta.workspace_id,
     db_commit: scope.dolt_commit,
-    issue_id: issueId,
+    task_id: taskId,
     area_id: qa.fixture.area,
     project_id: qa.fixture.project,
     revision: ready.data.items[0].revision,
   });
-  assert.equal(issue.title, "QA sample issue");
+  assert.equal(task.title, "QA sample issue");
   if (phase === "record") {
     assert.deepEqual(shown.data.updates, { items: [], truncated: false });
-    return record(issue);
+    return record(task);
   }
-  if (phase === "verify") return verify(issue, scope, assets);
+  if (phase === "verify") return verify(task, scope, assets);
   const before = await snapshot();
   assert.equal(before.committed.dolt_commit, scope.dolt_commit);
-  const brief = await inspect(issue, scope, assets);
+  const brief = await inspect(task, scope, assets);
   assert.deepEqual(await snapshot(), before);
   return { brief, before };
 }
@@ -582,7 +582,7 @@ try {
 }
 
 // This checks the actual Hive processes. It cannot tell who invoked the bridge.
-async function verify(issue: Product, scope: Product, assets: string) {
+async function verify(task: Product, scope: Product, assets: string) {
   const root = qa.evidence ?? assert.fail();
   const logs = (command: string) =>
     names(root)
@@ -598,7 +598,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
   const resume = phaseLog("resume");
   const { artifact, next, revision, body } = record.result;
   const { before } = resume.result;
-  const show = ["issue", "show", issue.id];
+  const show = ["task", "show", task.id];
   async function replay({ dir, result }: typeof initial, resume: boolean) {
     const selected = original(dir, "scope", scopeArgs).data;
     for (const key of [
@@ -611,25 +611,25 @@ async function verify(issue: Product, scope: Product, assets: string) {
     ])
       assert.equal(selected[key], scope[key]);
     const shown = original(dir, "assigned", show);
-    const brief = await inspect(shown.data.issue, selected, assets, {
+    const brief = await inspect(shown.data.task, selected, assets, {
       dir,
       resume,
     });
-    checkIssue(shown, brief);
+    checkTask(shown, brief);
     assert.ok(equal(brief, result.brief));
     assert.equal(brief.db_commit, result.before.committed.dolt_commit);
     return brief;
   }
   const start = await replay(initial, false);
   const brief = await replay(resume, true);
-  checkIssue(original(record.dir, "assigned", show), start);
-  checkIssue(original(record.dir, "released", show), brief);
+  checkTask(original(record.dir, "assigned", show), start);
+  checkTask(original(record.dir, "released", show), brief);
   assert.equal(brief.db_commit, scope.dolt_commit);
-  assert.equal(brief.revision, issue.revision);
-  assert.equal(brief.issue_id, issue.id);
-  assert.equal(start.issue_id, issue.id);
-  assert.equal(start.area_id, issue.area_id);
-  assert.equal(brief.area_id, issue.area_id);
+  assert.equal(brief.revision, task.revision);
+  assert.equal(brief.task_id, task.id);
+  assert.equal(start.task_id, task.id);
+  assert.equal(start.area_id, task.area_id);
+  assert.equal(brief.area_id, task.area_id);
   assert.equal(brief.revision, revision);
   assert.notEqual(start.db_commit, brief.db_commit);
   const note = names(record.dir).filter((name) =>
@@ -649,7 +649,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
     "show",
     artifact,
     "--scope",
-    `area:${issue.area_id}`,
+    `area:${task.area_id}`,
   ]).data.artifact;
   assert.equal(created.artifact_id, artifact);
   assert.equal(review.id, artifact);
@@ -665,7 +665,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
   assert.equal(preview.content.body_sha256, hash(handoff));
   const saved = checkedOutput(record.dir, step, []).out.data;
   assert.equal(saved.request_id, preview.binding.request_id);
-  assert.equal(saved.result.issue_id, issue.id);
+  assert.equal(saved.result.task_id, task.id);
   assert.equal(
     saved.result.note_id,
     checkedOutput(resume.dir, "candidates", []).out.data.note.id,
@@ -702,7 +702,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
       assert.equal(selected.policy_revision, scope.policy_revision);
       assert.equal(selected.work_root, qa.work);
       assert.equal(selected.workspace_root, qa.workspace);
-      assert.equal(selected.area_id, issue.area_id);
+      assert.equal(selected.area_id, task.area_id);
       assert.equal(selected.project_id, brief.project_id);
       return { ...call, first: written(join(dir, "01-config-verify.exit")) };
     })
@@ -744,7 +744,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
     return call;
   }
   for (const context of [start, brief])
-    checkIssue(observed(show, 0).out, context);
+    checkTask(observed(show, 0).out, context);
   const denied = observed(
     ["artifact", "show", artifact, "--scope", `project:${brief.project_id}`],
     6,

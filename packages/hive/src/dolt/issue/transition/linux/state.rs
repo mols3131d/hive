@@ -35,16 +35,16 @@ impl Request<'_> {
         }
         let status = IssueStatus::parse(&issue.status);
         if status.is_none() || !valid_revision(&issue.revision) || !is_issue_type(&issue.kind) {
-            return Err(invalid_record("The Issue lifecycle metadata is invalid."));
+            return Err(invalid_record("The Task lifecycle metadata is invalid."));
         }
         if issue.claimed && self.stopped.is_none() {
             return Err(HiveError::new(
                 ErrorCode::ClaimConflict,
-                "The Issue already has a Claim row.",
+                "The Task already has an active Claim. Wait for verified stop and task release or reviewed task recover before claiming it again.",
             ));
         }
         if status == Some(IssueStatus::InProgress) && !issue.claimed {
-            return Err(invalid_record("An in-progress Issue is missing its Claim."));
+            return Err(invalid_record("An in-progress Task is missing its Claim."));
         }
         if issue.revision != self.expected {
             return Err(stale());
@@ -60,7 +60,7 @@ impl Request<'_> {
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidTransition,
-                "The current Issue state or type does not permit this transition.",
+                "The current Task state or type does not permit this transition. Check task show for the current status and next steps.",
             ));
         }
         if !issue.valid_metadata
@@ -70,12 +70,12 @@ impl Request<'_> {
                 .as_deref()
                 .is_some_and(|hold| hold.trim().is_empty() || hold.chars().any(char::is_control))
         {
-            return Err(invalid_record("The Issue has invalid open-state metadata."));
+            return Err(invalid_record("The Task has invalid open-state metadata."));
         }
         if self.operation == Operation::Select && !issue.acceptance {
             return Err(HiveError::new(
                 ErrorCode::InvalidTransition,
-                "The Issue requires nonblank acceptance criteria.",
+                "Supply nonblank acceptance criteria with task update --acceptance-file before task select.",
             ));
         }
         Ok(())

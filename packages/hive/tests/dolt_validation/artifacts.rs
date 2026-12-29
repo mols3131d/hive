@@ -220,7 +220,7 @@ fn reads_artifact_metadata_and_gates_committed_bodies_by_exact_scope() {
         .unwrap();
     let scopes: Vec<_> = LINKS
         .iter()
-        .zip(["area", "project", "issue", "resource"])
+        .zip(["area", "project", "task", "resource"])
         .map(|((table, endpoint), kind)| {
             insert_link(&mut writer, table, &cross, &id(*endpoint));
             format!("{kind}:{}", id(*endpoint))

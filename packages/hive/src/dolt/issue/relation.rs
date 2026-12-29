@@ -87,7 +87,7 @@ impl Grant {
 pub(in crate::dolt) fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleRevision,
-        "An expected Issue revision is stale.",
+        "An expected Task revision is stale.",
     )
 }
 
@@ -235,7 +235,7 @@ pub(in crate::dolt) fn bind_revisions<'a>(
     revisions: &[String],
     endpoints: impl IntoIterator<Item = &'a mut Endpoint>,
 ) -> Result<(), HiveError> {
-    let invalid_matches = || invalid("Supply exactly one --if-match ISSUE=REV for each endpoint.");
+    let invalid_matches = || invalid("Supply exactly one --if-match TASK=REV for each endpoint.");
     let mut count = 0;
     for endpoint in endpoints {
         let mut matching = revisions
@@ -248,7 +248,7 @@ pub(in crate::dolt) fn bind_revisions<'a>(
         }
         endpoint.expected_issue_revision = revision.to_owned();
         if !endpoint.valid() {
-            return Err(invalid("Supply exact Issue and Area UUIDv7s."));
+            return Err(invalid("Supply exact Task and Area UUIDv7s."));
         }
         count += 1;
     }

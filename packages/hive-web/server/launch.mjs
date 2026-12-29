@@ -265,12 +265,12 @@ async function main() {
       let result;
       if (action === "project" && !second)
         result = await hive.members(record.data, commit.data);
-      else if (action === "issue" && !second)
-        result = await hive.issue(record.data, commit.data);
+      else if (action === "task" && !second)
+        result = await hive.task(record.data, commit.data);
       else if (action === "reports" && !second)
         result = await hive.reports(record.data, commit.data);
       else if (action === "label" && !second)
-        result = await hive.labeledIssues(record.data, commit.data);
+        result = await hive.labeledTasks(record.data, commit.data);
       else if (action === "report" && artifact.success) {
         const scopes = additionalScopes.safeParse(parameters.getAll("scope"));
         if (!scopes.success) {

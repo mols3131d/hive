@@ -88,8 +88,8 @@ impl<'a> Request<'a> {
         });
         let mut content = json!({});
         let effect = match self.operation {
-            Operation::Select => "Move the backlog Issue to todo.",
-            Operation::Claim => "Move the todo Issue to in-progress and create an exclusive Claim.",
+            Operation::Select => "Move the backlog Task to todo.",
+            Operation::Claim => "Move the todo Task to in-progress and create an exclusive Claim.",
             Operation::Release | Operation::Submit => {
                 let stopped = self.stopped.ok_or_else(workflow::unverified)?;
                 self.verify_observation(stopped, observe_time()?)?;
@@ -102,7 +102,7 @@ impl<'a> Request<'a> {
                     "result_evidence_ref": self.result_evidence_ref,
                 });
                 if self.operation == Operation::Release {
-                    "Remove the stopped Claim, record the reason and return the Issue to todo."
+                    "Remove the stopped Claim, record the reason and return the Task to todo."
                 } else {
                     "Remove the stopped Claim and submit the result for review."
                 }
@@ -112,7 +112,7 @@ impl<'a> Request<'a> {
                 scope["review"] = json!(self.review_decision(args)?);
                 // Authorization is outside the v1 receipt fingerprint.
                 content["approval_sha256"] = json!(digest(args.approval.as_bytes()));
-                "Accept the exact submission and close the Issue as done. The issuer must be the independent reviewer and authorization must match --approval."
+                "Accept the exact submission and close the Task as done. The issuer must be the independent reviewer and authorization must match --approval."
             }
             _ => return Err(invalid("This transition requires --evidence-file.")),
         };

@@ -71,7 +71,7 @@ pub(super) fn exercise(
         .unwrap();
         let report = run(
             &[
-                "issue",
+                "task",
                 action,
                 issue,
                 "--area",
@@ -95,7 +95,7 @@ pub(super) fn exercise(
             ],
             exit,
         );
-        assert_eq!(report["command"], format!("issue {action}"));
+        assert_eq!(report["command"], format!("task {action}"));
         assert_eq!(report["schema_version"], 2);
         assert!(!report.to_string().contains("Synthetic decision"));
         report
@@ -197,7 +197,7 @@ pub(super) fn exercise(
     let result = &closed["data"]["result"];
     assert_eq!(result["status"], "cancelled");
     assert!(result.get("claim_id").is_none());
-    let cancel_revision = result["issue_revision"].as_str().unwrap();
+    let cancel_revision = result["task_revision"].as_str().unwrap();
     let transition = result["transition_id"].as_str().unwrap();
     let receipt = stored_receipt(&mut reader, &request);
     assert_eq!(receipt.4, before);
@@ -329,7 +329,7 @@ pub(super) fn exercise(
         fields,
         (
             "todo".into(),
-            reopened_result["issue_revision"].as_str().unwrap().into(),
+            reopened_result["task_revision"].as_str().unwrap().into(),
             true,
             old_contents,
             0
@@ -356,7 +356,7 @@ pub(super) fn exercise(
         json!({
             "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
             "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
-            "workspace_id": workspace, "actor_ref": ACTOR, "area_id": area, "issue_id": cancelled,
+            "workspace_id": workspace, "actor_ref": ACTOR, "area_id": area, "task_id": cancelled,
             "operations": ["inspect_operation_receipt"],
             "record": {"kind": "operation_receipt", "id": request, "revision": head},
             "invocation_id": invocation, "db_commit": head, "valid_from": "2000-01-01T00:00:00Z",
@@ -372,7 +372,7 @@ pub(super) fn exercise(
             &request,
             "--area",
             &area,
-            "--issue",
+            "--task",
             &cancelled,
             "--actor",
             ACTOR,

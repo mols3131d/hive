@@ -44,7 +44,7 @@ For a **new, existing empty directory** only, run `"$hive" --json workspace doct
 
 ## Before work on an existing workspace
 
-Use the operator shell inside the intended work root. Reuse the independently approved `ws`, `id`, `db` and `port` from the current registration and launch, and the [Context inputs](cli-verification.md#resume-from-the-work-root-and-issue). Confirm the canonical absolute paths, exact lowercase Area, Project and Issue UUIDv7s, actor, reviewed policy checkout and clean asset commit with the owner. Never derive the expected target from an unchecked default or a rehearsal fixture.
+Use the operator shell inside the intended work root. Reuse the independently approved `ws`, `id`, `db` and `port` from the current registration and launch, and the [Context inputs](cli-verification.md#resume-from-the-work-root-and-task). Confirm the canonical absolute paths, exact lowercase Area, Project and Task UUIDv7s, actor, reviewed policy checkout and clean asset commit with the owner. Never derive the expected target from an unchecked default or a rehearsal fixture.
 
 ```bash
 cd "$work_root" || exit 1
@@ -52,7 +52,7 @@ readiness=(
   "$hive" --json workspace readiness
   --work-root "$work_root" --workspace "$ws" --workspace-id "$id"
   --database "$db" --port "$port"
-  --area "$area_id" --project "$project_id" --issue "$issue_id"
+  --area "$area_id" --project "$project_id" --task "$task_id"
   --policy-root "$policy_root" --asset-commit "$asset_commit"
   --actor "$actor"
 )
@@ -69,16 +69,16 @@ The report omits paths, identifiers, launch nonces, credentials, bodies and refe
 
 Inspect the v2 `workspace readiness` envelope. A successful observation is in `data`. A failed observation exits nonzero with the report in `context`. The UTC `observed_at` is the instant used for Directive applicability under the lifecycle lock. It is null when no guarded observation survives. A parse error, denial or interruption can leave no report. Without `--json`, inspect the same check rows on stdout for success or stderr for failure.
 
-| Check         | What a pass establishes                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `selection`   | Saved work root, workspace path, descriptor UUID and scope match the assertions                                                                                  |
-| `runtime`     | Registration, process, store lock, listener and authenticated database identity belong to one owned launch                                                       |
-| `pending`     | No unresolved request marker is present                                                                                                                          |
-| `working_set` | The selected main HEAD matches the snapshot with clean staged and working changes                                                                                |
-| `validation`  | The committed workspace validator reports no violations                                                                                                          |
-| `context`     | The exact Issue belongs to the Area and Project, and reference discovery succeeds with the pinned policy, selected assets and applicable receipts                |
-| `issue_ready` | The exact `todo` feature, task or bug has no ready-query blockers. The Issue and its completed prerequisites pass Claim metadata checks. Epics cannot be claimed |
-| `stability`   | The selected root and scope, clean HEAD, launch and pending state survive final checks under the shared lifecycle lock                                           |
+| Check         | What a pass establishes                                                                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `selection`   | Saved work root, workspace path, descriptor UUID and scope match the assertions                                                                                 |
+| `runtime`     | Registration, process, store lock, listener and authenticated database identity belong to one owned launch                                                      |
+| `pending`     | No unresolved request marker is present                                                                                                                         |
+| `working_set` | The selected main HEAD matches the snapshot with clean staged and working changes                                                                               |
+| `validation`  | The committed workspace validator reports no violations                                                                                                         |
+| `context`     | The exact Task belongs to the Area and Project, and reference discovery succeeds with the pinned policy, selected assets and applicable receipts                |
+| `task_ready`  | The exact `todo` feature, task or bug has no ready-query blockers. The Task and its completed prerequisites pass Claim metadata checks. Epics cannot be claimed |
+| `stability`   | The selected root and scope, clean HEAD, launch and pending state survive final checks under the shared lifecycle lock                                          |
 
 A successful `workspace status` or authenticated `workspace doctor` can still report unknown state or unverified ownership. Inspect these separately if needed. A stopped runtime and wrong port can both yield `AUTHORITY_UNVERIFIED`. Keep the cause unverified without further evidence. An independently confirmed stop is a blocker. Separate reads can match across a same-port restart, including the commit. An empty ready page or a UUID in another title proves nothing about the target.
 
@@ -95,7 +95,7 @@ import sys
 
 required = {
     "selection": "matched", "runtime": "owned", "pending": "absent", "working_set": "clean",
-    "validation": "valid", "context": "verified", "issue_ready": "ready", "stability": "rechecked",
+    "validation": "valid", "context": "verified", "task_ready": "ready", "stability": "rechecked",
 }
 
 def unique(pairs):

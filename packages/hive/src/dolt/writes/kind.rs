@@ -70,20 +70,20 @@ impl Kind {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Note => "Issue note",
-            Self::Create => "Issue create",
-            Self::Update => "Issue update",
-            Self::Linked(op) => op.name(),
+            Self::Note => "Task note",
+            Self::Create => "Task create",
+            Self::Update => "Task update",
+            Self::Linked(op) => super::public::operation(op.name()),
             Self::ArtifactCreate => "Artifact create",
             Self::ArtifactUpdate => "Artifact update",
             Self::AreaCreate => "Area create",
             Self::ProjectCreate => "Project create",
-            Self::ProjectAddIssue => "Project add-issue",
+            Self::ProjectAddIssue => "Project add-task",
             Self::ProjectSetSlug => "Project set-slug",
-            Self::DependencyAdd | Self::DependencyRemove => "Issue dependency",
+            Self::DependencyAdd | Self::DependencyRemove => "Task dependency",
             Self::BotRegister => "Bot register",
             Self::BotRetire => "Bot retire",
-            Self::SetParent => "Issue set-parent",
+            Self::SetParent => "Task set-parent",
             Self::Transition(operation) => operation.label(),
         }
     }
@@ -117,6 +117,7 @@ impl Kind {
             Self::Create => &[
                 ("issues", "INSERT"),
                 ("workspace_counters", "UPDATE"),
+                ("task_schemas", "INSERT"),
                 ("operation_receipts", "INSERT"),
             ],
             Self::ArtifactCreate if area.is_some() => &[

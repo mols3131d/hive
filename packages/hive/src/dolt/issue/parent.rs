@@ -16,7 +16,7 @@ pub(crate) fn write(
         let _ = (common, args);
         Err(DoltFailure::without_context(crate::error::HiveError::new(
             crate::error::ErrorCode::NotImplemented,
-            "Issue parent edits require a verified Linux workspace runtime.",
+            "Task parent edits require a verified Linux workspace runtime.",
         )))
     }
 }

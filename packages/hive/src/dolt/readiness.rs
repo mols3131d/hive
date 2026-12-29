@@ -79,15 +79,15 @@ impl Check {
             ),
             Context => (
                 "context",
-                "Exact Issue, owning Area, Project membership and approved reference access",
+                "Exact Task, owning Area, Project membership and approved reference access",
                 "Pinned policy and assets, Context discovery and applicable Directive receipts",
                 "Confirm the pins, membership, actor and applicable receipts with the owner.",
             ),
             Ready => (
-                "issue_ready",
-                "The exact Issue is a to-do feature, task or bug with no blockers",
-                "Issue metadata and the ready query at the selected commit",
-                "Check this Issue and its blockers with the coordinator.",
+                "task_ready",
+                "The exact Task is a to-do feature, task or bug with no blockers",
+                "Task metadata and the ready query at the selected commit",
+                "Check this Task and its blockers with the coordinator.",
             ),
             Stability => (
                 "stability",

@@ -1020,7 +1020,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         "fixture-actor",
         "--bot",
         &bot,
-        "--issue",
+        "--task",
         "#4",
     ];
     let conversation = fixture_root.join("conversation.md");
@@ -1176,17 +1176,12 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
             "version": 1, "evidence_id": "fixture-current-secret-marker", "revision": "grant-r1",
             "source_ref": "fixture-current-source", "issuer_ref": "fixture-current-issuer",
             "workspace_id": workspace, "actor_ref": "fixture-actor", "bot_id": bot, "area_id": area,
-            "issue_id": issue, "operations": [operation], "record": {"kind": kind, "id": record, "revision": revision},
+            "task_id": issue, "operations": [operation], "record": {"kind": kind, "id": record, "revision": revision},
             "invocation_id": invocation, "db_commit": commit, "valid_from": "2000-01-01T00:00:00Z",
             "expires_at": "2099-01-01T00:00:00Z", "withdrawn": false,
         })
     };
-    evidence["handoff"] = declaration(
-        "issue_update",
-        "read_handoff_body",
-        handoff.as_str(),
-        commit,
-    );
+    evidence["handoff"] = declaration("task_update", "read_handoff_body", handoff.as_str(), commit);
     evidence["artifacts"] = serde_json::json!([declaration(
         "artifact",
         "disclose_artifact_body",
@@ -1272,7 +1267,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
             &workspace,
             "--area",
             area_id,
-            "--issue",
+            "--task",
             issue_id,
             "--actor",
             actor,
@@ -1332,9 +1327,16 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let report = operation(&request, &area, &issue, "fixture-holder", Some(&proof), 0);
     assert_eq!(
         report["context"]["scope"],
-        serde_json::json!({"area_id": area, "issue_id": issue})
+        serde_json::json!({"area_id": area, "task_id": issue})
     );
-    assert_eq!(report["data"]["result"], note_result);
+    assert_eq!(report["data"]["kind"], "task.note");
+    assert_eq!(
+        report["data"]["result"],
+        serde_json::json!({
+            "version": 1, "area_id": area, "task_id": issue, "note_id": note,
+            "task_revision": revision,
+        })
+    );
     assert_eq!(report["data"]["base_commit"], note_base);
     assert_eq!(report["data"]["confirmed_commit"], note_commit);
     assert_eq!(report["data"]["outcome"], "confirmed");
@@ -1346,7 +1348,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let wrong_actor = operation(&request, &area, &issue, "fixture-other", Some(&proof), 6);
     assert_eq!(wrong_actor["error"]["code"], "UNAUTHORIZED");
     let mut out_of_scope = proof.clone();
-    out_of_scope["issue_id"] = id(13).into();
+    out_of_scope["task_id"] = id(13).into();
     let wrong_issue = operation(
         &request,
         &area,
@@ -1535,7 +1537,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         &missing,
         "--area",
         &area,
-        "--issue",
+        "--task",
         &issue,
         "--actor",
         "fixture-holder",
@@ -1569,20 +1571,25 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         if let Some(change) = change {
             let fixture = cleanup.fixture.as_ref().expect("armed runtime fixture");
             let db = root.join("db");
+            let commit_sql = |sql: &str| {
+                fixture.local_at(&db, &["sql"], Some(sql));
+                fixture.local_at(&db, &["add", "."], None);
+                fixture.local_at(
+                    &db,
+                    &[
+                        "commit",
+                        "-m",
+                        "Synthetic retained-history or ancestry change",
+                    ],
+                    None,
+                );
+            };
             match change {
-                OfflineFixtureEdit::CommitSql(sql) => {
-                    fixture.local_at(&db, &["sql"], Some(sql));
-                    fixture.local_at(&db, &["add", "."], None);
-                    fixture.local_at(
-                        &db,
-                        &[
-                            "commit",
-                            "-m",
-                            "Synthetic retained-history or ancestry change",
-                        ],
-                        None,
-                    );
+                OfflineFixtureEdit::Upgrade => {
+                    commit_sql(&task_schemas::migration_sql(4));
+                    write_task_descriptor(&root, &policy_pin);
                 }
+                OfflineFixtureEdit::CommitSql(sql) => commit_sql(sql),
                 OfflineFixtureEdit::RestoreHead(commit) => {
                     fixture.local_at(&db, &["reset", "--hard", commit], None);
                 }
@@ -1614,7 +1621,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         &dolt,
     );
     let invoke_transition = |args: &[&str]| {
-        if args.first() != Some(&"issue") {
+        if args.first() != Some(&"task") {
             return invoke(args);
         }
         let mut configured = Vec::new();
@@ -1637,7 +1644,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         let output = invoke_transition(args).unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(output.status.code(), Some(exit), "{args:?}: {report}");
-        if args.first() == Some(&"issue") && exit == 0 {
+        if args.first() == Some(&"task") && exit == 0 {
             let explicit = run(args, 0);
             assert_eq!(explicit["data"]["outcome"], "replayed");
             for field in [
@@ -1677,7 +1684,19 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     assert!(cleanup.finish(), "Verified runtime fixture stop failed");
 }
 
+fn write_task_descriptor(root: &Path, policy: &str) {
+    fs::write(
+        root.join("hive-workspace.yml"),
+        format!(
+            "version: 2\nworkspace_id: {}\nschema_version: 4\npolicy_revision: {policy}\n",
+            id(1)
+        ),
+    )
+    .unwrap();
+}
+
 enum OfflineFixtureEdit<'a> {
+    Upgrade,
     CommitSql(&'a str),
     RestoreHead(&'a str),
 }
@@ -1716,10 +1735,10 @@ fn issue_note_writer_fixture(
         let evidence = serde_json::json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": "issue.note", "workspace_id": workspace,
+                "version": 1, "operation": "task.note", "workspace_id": workspace,
                 "request_id": request, "fingerprint": digest(payload.to_string().as_bytes()),
-                "actor_ref": actor, "bot_id": null, "area_id": area, "issue_id": issue,
-                "expected_issue_revision": expected, "claim_id": claim,
+                "actor_ref": actor, "bot_id": null, "area_id": area, "task_id": issue,
+                "expected_task_revision": expected, "claim_id": claim,
                 "authorization_ref": "fixture-write-authorization",
                 "evidence_id": "fixture-write-evidence", "revision": "r1",
                 "source_ref": "fixture-write-source", "issuer_ref": "fixture-write-issuer",
@@ -1731,7 +1750,7 @@ fn issue_note_writer_fixture(
         fs::write(&decision_path, evidence.to_string()).unwrap();
         let report = run(
             &[
-                "issue",
+                "task",
                 "note",
                 &issue,
                 "--kind",
@@ -1759,7 +1778,7 @@ fn issue_note_writer_fixture(
             ],
             exit,
         );
-        assert_eq!(report["command"], "issue note");
+        assert_eq!(report["command"], "task note");
         assert!(!report.to_string().contains("fixture-write-authorization"));
         report
     };
@@ -1779,7 +1798,12 @@ fn issue_note_writer_fixture(
     assert_eq!(blocked["error"]["code"], "COMMIT_UNCERTAIN");
     assert_eq!(
         blocked["error"]["message"],
-        "The pending Issue note outcome could not be established."
+        concat!(
+            "The pending Task note outcome could not be established. ",
+            "Preserve the original request ID and inputs. ",
+            "Verify the outcome before retrying the identical request. ",
+            "Use hive operation show where supported."
+        )
     );
     assert_eq!(
         fs::read(&marker).unwrap(),
@@ -1792,7 +1816,7 @@ fn issue_note_writer_fixture(
     assert_eq!(holder["error"]["code"], "CLAIM_MISMATCH");
     let body = "Synthetic progress\r\nλ\n";
     let written = note(&id(60), "fixture-holder", revision, body, 0);
-    let scope = serde_json::json!({"area_id": area, "issue_id": issue});
+    let scope = serde_json::json!({"area_id": area, "task_id": issue});
     assert_eq!(written["data"]["outcome"], "confirmed");
     assert_eq!(written["context"]["scope"], scope);
     assert!(!written.to_string().contains("Synthetic progress"));
@@ -1841,7 +1865,7 @@ fn issue_note_writer_fixture(
         )
         .unwrap()
         .unwrap();
-    assert_eq!(written["data"]["result"]["issue_revision"], actual.0);
+    assert_eq!(written["data"]["result"]["task_revision"], actual.0);
     assert_eq!(actual.1, body.as_bytes());
     assert_eq!(written["data"]["base_commit"], actual.2);
     // Compare with the committed base so other fixture receipts can coexist.
@@ -1901,9 +1925,7 @@ fn issue_note_writer_fixture(
     ))), None);
     let mut reader = connect("reader");
     let archived_base = storage_state(&mut reader);
-    let current_revision = written["data"]["result"]["issue_revision"]
-        .as_str()
-        .unwrap();
+    let current_revision = written["data"]["result"]["task_revision"].as_str().unwrap();
     let archived = note(&id(64), "fixture-holder", current_revision, body, 4);
     assert_eq!(archived["error"]["code"], "INVALID_TRANSITION");
     let archived_replay = note(&id(60), "fixture-holder", revision, body, 0);
@@ -1950,7 +1972,7 @@ fn issue_note_writer_fixture(
         let legacy = note(&id(65), "fixture-holder", current_revision, body, 7);
         assert_eq!(legacy["error"]["code"], "RUNTIME_UNAVAILABLE");
         let message = legacy["error"]["message"].as_str().unwrap();
-        assert!(message.contains("lacks the required Issue note writer grants"));
+        assert!(message.contains("lacks the required Task note writer grants"));
         assert!(message.contains("workspace stop") && message.contains("workspace start"));
         assert!(!message.contains("writer_") && !message.contains(&launch_nonce(state)));
         assert!(!marker.exists());
@@ -2349,7 +2371,7 @@ impl IssueDecision<'_> {
     pub(super) fn create(&self, title: &str, body: Option<&str>, expiry_hours: i64) -> Value {
         let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         let payload = serde_json::json!([
-            1,
+            3,
             "issue.create",
             self.workspace,
             self.area,
@@ -2357,12 +2379,18 @@ impl IssueDecision<'_> {
             "task",
             title,
             body.map(|value| digest(value.as_bytes())),
+            null,
+            [
+                "hivetask-rpi-lite",
+                ["plan.md", "result.md"],
+                ["hivetask-rpi-lite"]
+            ],
         ]);
         let now = fixture_now();
         serde_json::json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": "issue.create", "workspace_id": self.workspace,
+                "version": 1, "operation": "task.create", "workspace_id": self.workspace,
                 "request_id": self.request, "fingerprint": digest(payload.to_string().as_bytes()),
                 "actor_ref": self.actor, "area_id": self.area,
                 "authorization_ref": "fixture-create-authorization",
@@ -2390,15 +2418,22 @@ impl IssueDecision<'_> {
         ]);
         let fingerprint = format!("{:x}", Sha256::digest(payload.to_string()));
         serde_json::json!({"decision": "allow", "evidence": {
-            "version": 1, "operation": kind, "workspace_id": self.workspace,
-            "area_id": self.area, "issue_id": issue, "actor_ref": self.actor,
-            "request_id": self.request, "expected_issue_revision": rev, "fingerprint": fingerprint,
+            "version": 1, "operation": format!("task.{action}"), "workspace_id": self.workspace,
+            "area_id": self.area, "task_id": issue, "actor_ref": self.actor,
+            "request_id": self.request, "expected_task_revision": rev, "fingerprint": fingerprint,
             "authorization_ref": "fixture-decision", "evidence_id": "fixture-evidence",
             "revision": "r1", "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
             "valid_from": "2000-01-01T00:00:00Z", "expires_at": "2099-01-01T00:00:00Z",
             "withdrawn": false
         }})
     }
+}
+
+fn lite_schema() -> Value {
+    serde_json::json!({
+        "name": "hivetask-rpi-lite", "artifacts": ["plan.md", "result.md"],
+        "skills": ["hivetask-rpi-lite"]
+    })
 }
 
 fn issue_create_writer_fixture(
@@ -2418,8 +2453,10 @@ fn issue_create_writer_fixture(
     let marker = state.join("pending-request.json");
     let invoke_create = |request: &str, area: &str, title: &str, body: Option<&str>, exit| {
         let mut args = vec![
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--workspace-id",
             &workspace,
             "--database",
@@ -2444,7 +2481,7 @@ fn issue_create_writer_fixture(
             args.extend(["--file", body_path.to_str().unwrap()]);
         }
         let report = run(&args, exit);
-        assert_eq!(report["command"], "issue create");
+        assert_eq!(report["command"], "task create");
         assert!(!report.to_string().contains("fixture-create-authorization"));
         report
     };
@@ -2465,8 +2502,23 @@ fn issue_create_writer_fixture(
     let body = "Synthetic Issue body\r\nλ\n";
     let request = id(80);
     let connect = |role: &str| connect_owned(state, port, role);
-    if let Some(baseline) = std::env::var_os("HIVE_ISSUE_CREATE_BASELINE_BIN") {
-        restart(None, Some(&baseline));
+    // On schema 1, storage eligibility must fail before any writer or pending work.
+    let mut reader = connect("reader");
+    let before = storage_state(&mut reader);
+    let incompatible = create(&request, &area, title, Some(body), 1, 4);
+    assert_eq!(incompatible["error"]["code"], "SCHEMA_INCOMPATIBLE");
+    let guidance = incompatible["error"]["message"].as_str().unwrap();
+    assert!(
+        guidance.contains("migrate-project-slugs") && guidance.contains("migrate-task-schemas")
+    );
+    assert_eq!(storage_state(&mut reader), before);
+    assert!(!marker.exists());
+    drop(reader);
+
+    // A schema-4-compatible previous binary lacks only the new Task schema grant.
+    let baseline = std::env::var_os("HIVE_ISSUE_CREATE_BASELINE_BIN");
+    restart(Some(OfflineFixtureEdit::Upgrade), baseline.as_deref());
+    if baseline.is_some() {
         let mut reader = connect("reader");
         let before = storage_state(&mut reader);
         let mut observer = connect("writer");
@@ -2488,12 +2540,9 @@ fn issue_create_writer_fixture(
         drop(observer);
         let legacy = create(&request, &area, title, Some(body), 1, 7);
         assert_eq!(legacy["error"]["code"], "RUNTIME_UNAVAILABLE");
-        assert!(
-            legacy["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("workspace stop")
-        );
+        let message = legacy["error"]["message"].as_str().unwrap();
+        assert!(message.contains("Task create writer grants"), "{message}");
+        assert!(message.contains("workspace stop") && message.contains("workspace start"));
         assert_eq!(storage_state(&mut reader), before);
         assert!(!marker.exists());
         drop(reader);
@@ -2515,11 +2564,11 @@ fn issue_create_writer_fixture(
     assert_eq!(created["data"]["base_commit"], before.0);
     assert_eq!(result["area_id"], area);
     assert_eq!(result["number"], 5);
-    let issue = result["issue_id"].as_str().unwrap();
-    let scope = serde_json::json!({"area_id": area, "issue_id": issue});
+    let issue = result["task_id"].as_str().unwrap();
+    let scope = serde_json::json!({"area_id": area, "task_id": issue});
     assert_eq!(created["context"]["scope"], scope);
     assert_eq!(&issue[14..15], "7");
-    assert_eq!(&result["issue_revision"].as_str().unwrap()[14..15], "7");
+    assert_eq!(&result["task_revision"].as_str().unwrap()[14..15], "7");
     assert!(!created.to_string().contains("Synthetic Issue body"));
     assert!(!marker.exists());
 
@@ -2540,14 +2589,27 @@ fn issue_create_writer_fixture(
         (
             area.clone(),
             5,
-            result["issue_revision"].as_str().unwrap().to_owned(),
+            result["task_revision"].as_str().unwrap().to_owned(),
             "backlog".to_owned(),
             title.to_owned(),
             body.as_bytes().to_owned(),
             6
         )
     );
+    let schema: String = reader
+        .exec_first(
+            "SELECT schema_json FROM task_schemas WHERE issue_id = ?",
+            (issue,),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&schema).unwrap(),
+        lite_schema()
+    );
     let missing_ack = stored_receipt(&mut reader, &request);
+    assert_eq!(missing_ack.0, "issue.create");
+    assert_eq!(created["data"]["kind"], "task.create");
     let saved_decision = fs::read(&decision_path).unwrap();
     let new_request = random_uuid();
     let refused = invoke_create(&new_request, &area, title, Some(body), 7);
@@ -2604,15 +2666,26 @@ fn issue_create_writer_fixture(
             "operation_receipts",
             "project_issues",
             "projects",
+            "task_artifacts",
+            "task_schemas",
         ]
     );
-    let direct_grants = "SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
-        WHERE TABLE_SCHEMA = 'db' AND TABLE_NAME = 'artifact_issues'";
-    assert_eq!(
-        current.query::<String, _>(direct_grants).unwrap(),
-        ["INSERT"]
-    );
-    assert!(reader.query::<String, _>(direct_grants).unwrap().is_empty());
+    for table in ["artifact_issues", "task_schemas"] {
+        let direct_grants = "SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
+            WHERE TABLE_SCHEMA = 'db' AND TABLE_NAME = ?";
+        assert_eq!(
+            current
+                .exec::<String, _, _>(direct_grants, (table,))
+                .unwrap(),
+            ["INSERT"]
+        );
+        assert!(
+            reader
+                .exec::<String, _, _>(direct_grants, (table,))
+                .unwrap()
+                .is_empty()
+        );
+    }
     let mut prior = connect("writer");
     prior.query_drop("START TRANSACTION").unwrap();
     let session: u64 = prior
@@ -2652,7 +2725,7 @@ fn issue_create_writer_fixture(
     .unwrap();
     let stale_cancel = run(
         &[
-            "issue",
+            "task",
             "cancel",
             issue,
             "--workspace-id",
@@ -2707,7 +2780,7 @@ fn issue_create_writer_fixture(
     assert_eq!(storage_state(&mut reader), after);
     let second = create(&id(81), &area, title, None, 1, 0);
     assert_eq!(second["data"]["result"]["number"], 6);
-    let second_id = second["data"]["result"]["issue_id"].as_str().unwrap();
+    let second_id = second["data"]["result"]["task_id"].as_str().unwrap();
     let no_body: bool = reader
         .exec_first("SELECT body IS NULL FROM issues WHERE id = ?", (second_id,))
         .unwrap()
@@ -2729,7 +2802,7 @@ fn issue_create_writer_fixture(
         "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
         "workspace_id": workspace, "actor_ref": actor, "bot_id": null,
-        "area_id": area, "issue_id": issue, "operations": ["inspect_operation_receipt"],
+        "area_id": area, "task_id": issue, "operations": ["inspect_operation_receipt"],
         "record": {"kind": "operation_receipt", "id": request, "revision": observed_commit},
         "invocation_id": invocation, "db_commit": observed_commit,
         "valid_from": fixture_timestamp(now - time::Duration::seconds(10)),
@@ -2750,7 +2823,7 @@ fn issue_create_writer_fixture(
             &workspace,
             "--area",
             &area,
-            "--issue",
+            "--task",
             issue,
             "--actor",
             actor,
@@ -2777,7 +2850,8 @@ fn issue_create_writer_fixture(
         format!("UPDATE issues SET area_id = '{other_area}' WHERE id = '{issue}'"),
         // A bad receipt base would fail historical proof if it ran before the ownership check.
         format!(
-            "DELETE FROM issues WHERE id = '{issue}';
+            "DELETE FROM task_schemas WHERE issue_id = '{issue}';
+             DELETE FROM issues WHERE id = '{issue}';
              UPDATE operation_receipts SET base_commit = '{observed_commit}'
                  WHERE request_id = '{request}'"
         ),
@@ -2812,7 +2886,10 @@ fn issue_create_writer_fixture(
             "INVALID_RECORD",
         ),
         (
-            format!("DELETE FROM issues WHERE id = '{second_id}'"),
+            format!(
+                "DELETE FROM task_schemas WHERE issue_id = '{second_id}';
+                     DELETE FROM issues WHERE id = '{second_id}'"
+            ),
             id(82),
             "INVALID_RECORD",
         ),
@@ -2886,11 +2963,17 @@ fn issue_create_writer_fixture(
     assert_eq!(definitions.len(), tables.len());
     restart(
         Some(OfflineFixtureEdit::CommitSql(&format!(
-            "{drops}
+            "DROP TABLE task_artifacts;
+         DROP TABLE task_schemas;
+         {drops}
          CALL DOLT_COMMIT('-Am', 'Synthetic Issue table drop');
          {}
+         {}
+         {}
          UPDATE workspace_counters SET next_value = 6 WHERE name = 'issue_number';",
-            definitions.join("\n")
+            definitions.join("\n"),
+            include_str!("../../assets/schema/dolt/0003_task_schemas.sql"),
+            include_str!("../../assets/schema/dolt/0004_task_artifacts.sql")
         ))),
         None,
     );
@@ -2928,7 +3011,7 @@ fn issue_create_writer_fixture(
     assert_eq!(rejected["error"]["code"], "INVALID_RECORD");
     assert_eq!(
         rejected["error"]["message"],
-        "Retained Issue number history could not be verified."
+        "Retained Task number history could not be verified."
     );
     assert_eq!(storage_state(&mut reader), recreated);
     assert!(!marker.exists());
@@ -3006,6 +3089,12 @@ fn stopped_create_recovery_fixture(
     ).unwrap();
     writer
         .exec_drop(
+            "INSERT INTO task_schemas VALUES (?, ?)",
+            (&issue, lite_schema().to_string()),
+        )
+        .unwrap();
+    writer
+        .exec_drop(
             "INSERT INTO operation_receipts
          SELECT ?, kind, fingerprint, actor_ref, authorization_ref, workflow_evidence_json,
                 base_commit, result_json, created_at
@@ -3022,16 +3111,17 @@ fn stopped_create_recovery_fixture(
 
     let mut reader = connect("reader");
     assert_eq!(storage_state(&mut reader), committed_db);
-    let effects: (u64, u64, u64) = reader
+    let effects: (u64, u64, u64, u64) = reader
         .exec_first(
             "SELECT next_value, (SELECT COUNT(*) FROM issues WHERE id = ?),
+                    (SELECT COUNT(*) FROM task_schemas WHERE issue_id = ?),
                     (SELECT COUNT(*) FROM operation_receipts WHERE request_id = ?)
              FROM workspace_counters WHERE name = 'issue_number'",
-            (&issue, &request),
+            (&issue, &issue, &request),
         )
         .unwrap()
         .unwrap();
-    assert_eq!(effects, (next, 0, 0));
+    assert_eq!(effects, (next, 0, 0, 0));
     let session: u64 = reader
         .query_first("SELECT CONNECTION_ID()")
         .unwrap()

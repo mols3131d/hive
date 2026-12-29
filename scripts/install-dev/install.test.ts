@@ -99,7 +99,7 @@ test("install and refresh a snapshot without changing ordinary hive or caller sc
   assert.equal(basename(first), "hive-dev");
   for (const value of [root, command, selection, first, "first"])
     assert.ok(output.includes(value));
-  const args = ["issue", "ready", "a * b"];
+  const args = ["task", "ready", "a * b"];
   assert.equal(run("hive"), "regular");
   assert.deepEqual(JSON.parse(run("hive-dev", args)), { args, cwd: project });
   assert.deepEqual(

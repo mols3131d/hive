@@ -333,6 +333,12 @@ fn start(
                 &run.path.join("privileges.db"),
             ))
             .arg("sql");
+        let schema_grant = if workspace.storage_schema_version() >= crate::dolt::TASK_SCHEMA_VERSION
+        {
+            format!("GRANT INSERT ON db.task_schemas TO '{writer_user}'@'127.0.0.1';")
+        } else {
+            String::new()
+        };
         let artifact_grant =
             if workspace.storage_schema_version() >= crate::dolt::TASK_ARTIFACT_VERSION {
                 format!("GRANT INSERT ON db.task_artifacts TO '{writer_user}'@'127.0.0.1';")
@@ -357,6 +363,7 @@ fn start(
              GRANT INSERT, DELETE ON db.issue_dependencies TO '{writer_user}'@'127.0.0.1';
              GRANT INSERT, UPDATE ON db.bots TO '{writer_user}'@'127.0.0.1';
              GRANT INSERT, DELETE ON db.issue_claims TO '{writer_user}'@'127.0.0.1';
+             {schema_grant}
              {artifact_grant}
              DROP USER 'root'@'localhost';"
         );

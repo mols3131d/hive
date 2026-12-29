@@ -34,13 +34,13 @@ pub(super) fn read_required(
     {
         return Err(HiveError::new(
             ErrorCode::StaleRevision,
-            "Resolve the handoff from the same committed Issue context.",
+            "Resolve the handoff from the same committed Task context.",
         ));
     }
     let remaining = work_budget
         .checked_sub(work.inline_bytes)
         .filter(|_| work_budget <= super::MAX_INLINE_BYTES)
-        .ok_or_else(|| limit("Required Issue text exceeds the remaining context budget."))?;
+        .ok_or_else(|| limit("Required Task text exceeds the remaining context budget. Inspect the saved definition with task show."))?;
 
     let Some((kind, id, revision)) = select_handoff(snapshot, work, request.input)? else {
         return Ok(None);
@@ -62,7 +62,8 @@ pub(super) fn read_required(
             record_id: &id,
             record_revision: &revision,
         },
-    )?;
+    )
+    .map_err(handoff_error)?;
     let body = match kind {
         RecordKind::IssueUpdate => {
             let rows = snapshot.exec_rows(
@@ -78,7 +79,7 @@ pub(super) fn read_required(
                 (remaining, &id, &id, &work.issue.id),
             )?;
             checked_body(rows, remaining)
-                .map_err(|error| error.context_limit_ref("issue_update", &id))?
+                .map_err(|error| error.context_limit_ref("task_update", &id))?
         }
         RecordKind::Artifact => {
             read_artifact_body(snapshot, scope, work, &id, &revision, remaining)
@@ -95,6 +96,19 @@ pub(super) fn read_required(
     }))
 }
 
+fn handoff_error(error: HiveError) -> HiveError {
+    #[cfg(target_os = "linux")]
+    if matches!(
+        error.code,
+        ErrorCode::AuthorityUnverified | ErrorCode::Unauthorized
+    ) {
+        let mut error = error;
+        error.add_hint("Use context resolve --task TASK --list-handoffs to inspect references. Obtain current authorization for the exact handoff and provide --evidence-file and --invocation-id.");
+        return error;
+    }
+    error
+}
+
 /// Discovery stops before body selection. A note and an Artifact can both
 /// be current, even when only one Artifact remains on a continuation page.
 #[cfg(target_os = "linux")]
@@ -109,11 +123,11 @@ pub(super) fn list_handoffs(
     use serde_json::json;
 
     let work = super::collect_work_metadata(snapshot, issue)
-        .map_err(|error| error.context_limit_ref("issue", issue.id()))?;
+        .map_err(|error| error.context_limit_ref("task", issue.id()))?;
     let stale = || {
         HiveError::new(
             ErrorCode::StaleCursor,
-            "Restart handoff discovery for this Issue and current snapshot.",
+            "Restart handoff discovery for this Task and current snapshot.",
         )
     };
     let offset = cursor
@@ -131,7 +145,7 @@ pub(super) fn list_handoffs(
     let next = offset + page.items.len() as u64;
     let note = work.handoff.as_ref().map(|entry| {
         json!({
-            "kind": "issue_update", "id": entry.id, "revision": snapshot.commit,
+            "kind": "task_update", "id": entry.id, "revision": snapshot.commit,
         })
     });
     let artifacts: Vec<_> = page
@@ -189,7 +203,7 @@ fn select_handoff(
         return selected.map(Some).ok_or_else(|| {
             HiveError::new(
                 ErrorCode::Unauthorized,
-                "No eligible current handoff matches the supplied declaration.",
+                "No eligible current handoff matches the supplied declaration. Run context resolve --task TASK --list-handoffs and obtain fresh evidence for the exact ID and revision.",
             )
         });
     }
@@ -200,7 +214,7 @@ fn select_handoff(
         (None, [(id, revision)]) => Ok(Some((RecordKind::Artifact, id.clone(), revision.clone()))),
         _ => Err(HiveError::new(
             ErrorCode::AmbiguousScope,
-            "Multiple handoff sources are current candidates. An exact handoff selection is required.",
+            "Multiple handoff sources are current candidates. Run context resolve --task TASK --list-handoffs and select one authorized handoff with --evidence-file and --invocation-id.",
         )),
     }
 }
@@ -381,6 +395,16 @@ fn checked_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_handoff_evidence_preserves_refusal_and_shows_discovery() {
+        let error = handoff_error(workflow::unverified());
+        assert!(matches!(error.code, ErrorCode::AuthorityUnverified));
+        assert!(error.to_string().contains("--list-handoffs"));
+        assert!(error.to_string().contains("--evidence-file"));
+        assert!(error.to_string().contains("--invocation-id"));
+    }
 
     #[test]
     fn accepts_exact_utf8_boundary_and_rejects_missing_provenance_or_body() {

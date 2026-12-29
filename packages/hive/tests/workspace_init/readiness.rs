@@ -9,7 +9,7 @@ const CHECKS: [&str; 8] = [
     "working_set",
     "validation",
     "context",
-    "issue_ready",
+    "task_ready",
     "stability",
 ];
 const ACTOR: &str = "private-actor-canary";
@@ -38,7 +38,7 @@ fn args<'a>(
         AREA,
         "--project",
         PROJECT,
-        "--issue",
+        "--task",
         ISSUE,
         "--policy-root",
         path(policy),
@@ -123,7 +123,7 @@ fn readiness_rejects_missing_assertions_and_agent_calls_before_selection() {
         AREA,
         "--actor",
         ACTOR,
-        "--issue",
+        "--task",
         ISSUE,
         "--policy-root",
         path(&root),
@@ -268,7 +268,7 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
             result
         };
         let start = contents();
-        let ready = device.hive(&device.repo, &["issue", "ready"], 0);
+        let ready = device.hive(&device.repo, &["task", "ready"], 0);
         assert_eq!(ready["context"]["db_commit"], before["data"]["dolt_commit"]);
         assert!(ready["data"]["next_cursor"].is_null());
         let listed: std::collections::BTreeSet<_> = ready["data"]["items"]
@@ -284,14 +284,14 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
         let first = observe(&args, 0, "pass", None);
         for id in [EPIC, BACKLOG, OTHER_AREA] {
             observe(
-                &replace(&args, "--issue", id),
+                &replace(&args, "--task", id),
                 4,
                 "blocked",
-                Some("issue_ready"),
+                Some("task_ready"),
             );
         }
         for id in [FEATURE, BUG] {
-            observe(&replace(&args, "--issue", id), 0, "pass", None);
+            observe(&replace(&args, "--task", id), 0, "pass", None);
         }
         let text = device
             .command(&device.binary, &device.repo)
@@ -301,7 +301,7 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
         assert!(text.status.success() && text.stderr.is_empty());
         let text = String::from_utf8(text.stdout).unwrap();
         private(&text);
-        assert!(text.contains("local_only") && text.contains("issue_ready"));
+        assert!(text.contains("local_only") && text.contains("task_ready"));
         let failed = replace(&args, "--project", ABSENT);
         let text = device
             .command(&device.binary, &device.repo)
@@ -317,12 +317,12 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
             ("--workspace", path(&device.repo)),
             ("--area", ABSENT),
             ("--project", ABSENT),
-            ("--issue", "#1"),
+            ("--task", "#1"),
         ] {
             observe(&replace(&args, flag, value), 2, "fail", Some("selection"));
         }
         observe(
-            &replace(&args, "--issue", ABSENT),
+            &replace(&args, "--task", ABSENT),
             3,
             "fail",
             Some("context"),
@@ -334,7 +334,7 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
             Some("context"),
         );
         observe(
-            &replace(&args, "--issue", PARENT),
+            &replace(&args, "--task", PARENT),
             2,
             "fail",
             Some("context"),
@@ -577,11 +577,11 @@ fn readiness_refuses_unclaimable_issue_metadata() {
         let id = config["data"]["workspace_id"].as_str().unwrap();
         let assets = asset_commit(device, root);
         let request = args(device, root, id, policy, assets.trim());
-        let positive = device.hive(&device.repo, &replace(&request, "--issue", FEATURE), 0);
+        let positive = device.hive(&device.repo, &replace(&request, "--task", FEATURE), 0);
         check(&positive["data"], "pass", None);
         for issue in [ISSUE, BUG, bad_revision, bad_reviewer] {
-            let result = device.hive(&device.repo, &replace(&request, "--issue", issue), 4);
-            check(&result["context"], "fail", Some("issue_ready"));
+            let result = device.hive(&device.repo, &replace(&request, "--task", issue), 4);
+            check(&result["context"], "fail", Some("task_ready"));
             assert_eq!(result["error"]["code"], "INVALID_RECORD");
         }
     });

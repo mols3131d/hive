@@ -11,14 +11,14 @@ fn draft_current_scope_and_conflicts_survive_an_invalid_receipt_base() {
     let alternate = d.fixture.0.join("alternate.json");
     let (issue, id, approved, next) = with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
-        let issue = File::open(&d, cwd, &["new", "issue", "--title", "Initial"]);
+        let issue = File::new_lite_task(&d, cwd, "Initial");
         issue.edit(|_| {}, "Other payload");
-        let other = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
+        let other = issue.decision(&d, &status(&d, cwd, AGENT), "task.create", "allow");
         fs::rename(other.split_once('=').unwrap().1, &alternate).unwrap();
         issue.edit(|_| {}, "Original payload");
-        let approved = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
+        let approved = issue.decision(&d, &status(&d, cwd, AGENT), "task.create", "allow");
         let saved = apply(&d, cwd, AGENT, &[&approved], 0);
-        let id = text(&saved[0]["result"]["issue_id"]).to_owned();
+        let id = text(&saved[0]["result"]["task_id"]).to_owned();
         let fresh = File::open(&d, cwd, &["new", "artifact", "--title", "Independent"]);
         let next = fresh.decision(&d, &status(&d, cwd, AGENT), "artifact.create", "allow");
         (issue, id, approved, next)
@@ -34,7 +34,8 @@ fn draft_current_scope_and_conflicts_survive_an_invalid_receipt_base() {
         assert_eq!(retry[1]["outcome"], "not_attempted");
     });
     d.sql(&root, &format!(
-        "DELETE FROM issues WHERE id = '{id}';
+        "DELETE FROM task_schemas WHERE issue_id = '{id}';
+         DELETE FROM issues WHERE id = '{id}';
          CALL DOLT_COMMIT('-am','Remove the created Issue','--author','Synthetic <fixture@example.invalid>');"
     ));
     let state = || {
@@ -178,8 +179,8 @@ fn check_receipts(change: &str) {
             requests.push(approved);
             saved[0]["result"].clone()
         };
-        let issue = File::open(&d, cwd, &["new", "issue", "--title", "Initial"]);
-        // Exercise the v2 fingerprint with v1 result and evidence schemas.
+        let issue = File::new_lite_task(&d, cwd, "Initial");
+        // Exercise the v3 fingerprint with v1 result and evidence schemas.
         issue.edit(
             |h| h["acceptance_criteria"] = json!("Compare both totals"),
             "",
@@ -188,7 +189,7 @@ fn check_receipts(change: &str) {
         // request conflict even if the original result is unreadable.
         let original = fs::read(&issue.path).unwrap();
         issue.edit(|_| {}, "Another payload");
-        let other = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
+        let other = issue.decision(&d, &status(&d, cwd, AGENT), "task.create", "allow");
         fs::rename(other.split_once('=').unwrap().1, &alternate).unwrap();
         issue.edit(|h| h["area_id"] = json!(OTHER_AREA), "");
         let review = d.hive(
@@ -196,13 +197,13 @@ fn check_receipts(change: &str) {
             &["draft", "status", "--actor", ACTOR, "--area", OTHER_AREA],
             0,
         );
-        let other = issue.decision(&d, &review, "issue.create", "allow");
+        let other = issue.decision(&d, &review, "task.create", "allow");
         fs::rename(other.split_once('=').unwrap().1, &other_area).unwrap();
         fs::write(&issue.path, original).unwrap();
-        commit(&issue, "issue.create");
-        let update = File::open(&d, cwd, &["edit", "issue", ISSUE]);
+        commit(&issue, "task.create");
+        let update = File::open(&d, cwd, &["edit", "task", ISSUE]);
         update.edit(|_| {}, "Updated Issue body");
-        commit(&update, "issue.update");
+        commit(&update, "task.update");
         let artifact = File::open(&d, cwd, &["new", "artifact", "--title", "Initial"]);
         let created = commit(&artifact, "artifact.create");
         let edit = File::open(
@@ -221,10 +222,10 @@ fn check_receipts(change: &str) {
                 "--title",
                 "Evidence",
                 "--scope",
-                &format!("issue:{ISSUE}"),
+                &format!("task:{ISSUE}"),
             ],
         );
-        commit(&linked, "artifact.create-for-issue");
+        commit(&linked, "artifact.create-for-task");
 
         let batch: Vec<_> = requests.iter().map(String::as_str).collect();
         let replay = apply(&d, cwd, AGENT, &batch, 0);
@@ -345,29 +346,51 @@ fn draft_replays_ordinary_issue_and_artifact_creates() {
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
     let cwd = &d.repo;
-    let binary = std::env::var_os("HIVE_PREVIOUS_TEST_BIN")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| d.binary.clone());
+    let previous = std::env::var_os("HIVE_PREVIOUS_TEST_BIN").map(|bin| Device {
+        binary: bin.into(),
+        ..d.clone()
+    });
+    let writer = previous.as_ref().unwrap_or(&d);
     let body = d.fixture.0.join("ordinary.md");
     fs::write(&body, "Synthetic body\n").unwrap();
     with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
         for (record, flag, kind, operation) in [
-            ("issue", "--type", "task", "issue.create"),
+            ("task", "--type", "task", "task.create"),
             ("artifact", "--kind", "report", "artifact.create"),
         ] {
-            let file = File::open(&d, cwd, &["new", record, "--title", "Ordinary"]);
+            let legacy = previous.is_some() && record == "task";
+            let schema = if record == "task" && !legacy {
+                &["--builtin", "hivetask-rpi-lite"][..]
+            } else {
+                &[]
+            };
+            // Use the prior CLI to produce both the v1 draft and its original binding.
+            let source = if legacy { writer } else { &d };
+            let domain = if legacy { "issue" } else { record };
+            let file = File::open(
+                source,
+                cwd,
+                &[&["new", domain, "--title", "Ordinary"][..], schema].concat(),
+            );
             file.edit(|_| {}, "Synthetic body\n");
-            let review = status(&d, cwd, AGENT);
-            let approved = file.decision(&d, &review, operation, "allow");
-            let denied = file.decision(&d, &review, operation, "deny");
+            if legacy {
+                let current = status(&d, cwd, AGENT);
+                let item = file.item(&current);
+                assert_eq!(item["state"], "blocked");
+                assert_eq!(item["error"]["code"], "INVALID_ARGUMENT");
+                assert!(item.get("request").is_none());
+            }
+            let review = status(source, cwd, AGENT);
+            let original = if legacy { "issue.create" } else { operation };
+            let approved = file.decision(source, &review, original, "allow");
+            let denied = file.decision(source, &review, original, "deny");
             let (_, evidence) = approved.split_once('=').unwrap();
-            let output = d
-                .command(&binary, cwd)
+            let output = writer
+                .command(&writer.binary, cwd)
+                .args(["--json", domain, "create"])
+                .args(schema)
                 .args([
-                    "--json",
-                    record,
-                    "create",
                     flag,
                     kind,
                     "--title",
@@ -385,6 +408,18 @@ fn draft_replays_ordinary_issue_and_artifact_creates() {
                 .unwrap();
             let confirmed = response(output, 0);
             assert_eq!(confirmed["data"]["outcome"], "confirmed");
+            if legacy {
+                // Current decisions use Task vocabulary and the unchanged historical fingerprint.
+                let recorded = status(&d, cwd, AGENT);
+                assert_eq!(file.item(&recorded)["state"], "recorded");
+                for decision in [&approved, &denied] {
+                    let (_, path) = decision.split_once('=').unwrap();
+                    let mut input: Value =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    input["evidence"]["operation"] = json!(operation);
+                    fs::write(path, input.to_string()).unwrap();
+                }
+            }
             let rejected = apply(&d, cwd, AGENT, &[&denied], 7);
             assert_eq!(rejected[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
             let replay = apply(&d, cwd, AGENT, &[&approved], 0);
@@ -393,7 +428,16 @@ fn draft_replays_ordinary_issue_and_artifact_creates() {
                 replay[0]["confirmed_commit"],
                 confirmed["data"]["confirmed_commit"]
             );
-            assert_eq!(replay[0]["result"], confirmed["data"]["result"]);
+            let result = &confirmed["data"]["result"];
+            if legacy {
+                assert_eq!(
+                    replay[0]["result"],
+                    json!({"version":result["version"], "area_id":result["area_id"],
+                    "task_id":result["issue_id"],"task_revision":result["issue_revision"],"number":result["number"]})
+                );
+            } else {
+                assert_eq!(replay[0]["result"], *result);
+            }
         }
     });
 }

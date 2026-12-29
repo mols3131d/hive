@@ -23,7 +23,7 @@ export async function manualHive(
   const flags: Record<string, string[]> = {
     "area show": [],
     "project show": [],
-    "issue show": [],
+    "task show": [],
     "artifact list": [],
     "artifact show": ["--scope"],
     "artifact create": [
@@ -41,7 +41,7 @@ export async function manualHive(
   const allowed = flags[pair.join(" ")];
   if (!allowed)
     throw new QAError(
-      "This QA entry point supports Area/Project/Issue show and Artifact list/show/create.",
+      "This QA entry point supports Area/Project/Task show and Artifact list/show/create.",
     );
   const forwarded = [];
   for (let index = 2; index < argv.length; index++) {

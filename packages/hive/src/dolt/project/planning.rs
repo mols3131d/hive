@@ -331,7 +331,7 @@ pub(in crate::dolt) fn write_resolved(
                 fingerprint: intent.fingerprint(workspace_id, &args.actor),
                 scope: json!({"membership": null}),
                 content: json!({"name": create.name}),
-                effect: "Create one active Project without a slug or Issue membership.",
+                effect: "Create one active Project without a slug or Task membership.",
             };
             plan(
                 workspace,
@@ -514,6 +514,6 @@ fn guard_slug_assignment(
 fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleRevision,
-        "The selected Project or Issue revision changed.",
+        "The selected Project or Task revision changed.",
     )
 }

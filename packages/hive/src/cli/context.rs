@@ -26,9 +26,10 @@ pub(crate) struct ContextResolveArgs {
     pub(crate) bot: Option<String>,
     #[arg(long, value_name = "UUID")]
     pub(crate) area: Option<String>,
-    #[arg(long, value_name = "UUID-OR-#NUMBER")]
+    /// Read a Task by UUID or quoted number such as '#42', including its saved schema and documents.
+    #[arg(long = "task", value_name = "UUID-OR-#NUMBER")]
     pub(crate) issue: Option<String>,
-    /// Inspect current Issue handoff references without resolving bodies.
+    /// Inspect current Task handoff references without resolving bodies.
     #[arg(long)]
     pub(crate) list_handoffs: bool,
     /// Exact UUIDv7 of an Artifact body to include. Repeat up to 25 times.

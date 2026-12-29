@@ -149,16 +149,16 @@ impl<'a> Query<'a> {
 
         let status = args.status.as_deref();
         if status.is_some_and(|value| IssueStatus::parse(value).is_none()) {
-            return Err(invalid("Use a canonical Issue status."));
+            return Err(invalid("Use a canonical Task status."));
         }
         let kind = args.kind.as_deref();
         if kind.is_some_and(|value| !is_issue_type(value)) {
-            return Err(invalid("Use a canonical Issue type."));
+            return Err(invalid("Use a canonical Task type."));
         }
         let priority = match args.priority.as_deref() {
             None => None,
             Some(value @ ("0" | "1" | "2" | "3")) => Some(value.as_bytes()[0] - b'0'),
-            Some(_) => return Err(invalid("Use an Issue priority between 0 and 3.")),
+            Some(_) => return Err(invalid("Use a Task priority between 0 and 3.")),
         };
         let label = args.label.as_deref();
         if label.is_some_and(|value| !is_canonical_label_name(value)) {
@@ -231,7 +231,7 @@ fn list_page(
                 let blockers = reasons.remove(&row.0).ok_or_else(|| {
                     HiveError::new(
                         ErrorCode::InvalidRecord,
-                        "Committed Issue metadata is missing.",
+                        "Committed Task metadata is missing.",
                     )
                 })?;
                 if blockers.is_empty() == (view == IssueView::Ready) {
@@ -345,7 +345,7 @@ fn validate_summaries(rows: &[SummaryRow]) -> Result<(), HiveError> {
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "A selected Issue has invalid summary fields at the verified Dolt commit.",
+                "A selected Task has invalid summary fields at the verified Dolt commit.",
             ));
         }
     }
@@ -426,6 +426,6 @@ fn cursor_offset(cursor: &str, binding: &Value, view: IssueView) -> Result<u64, 
     }
     Err(HiveError::new(
         ErrorCode::StaleCursor,
-        "The Issue list cursor is invalid for the selected workspace, commit, scope, or query.",
+        "The Task list cursor is invalid for the selected workspace, commit, scope, or query. Restart the list without --cursor.",
     ))
 }

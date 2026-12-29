@@ -9,7 +9,7 @@ use crate::dolt::{
     DoltTarget, Snapshot,
     context_evidence::read_evidence_bytes,
     is_uuid, is_uuid_v7, read_error,
-    receipt_history::{HistoricalReceipt, valid_sha256},
+    receipt_history::{HistoricalReceipt, valid_sha256, verify_delta},
     records::is_issue_type,
     scope::{require_active_area, require_active_area_at},
     workflow,
@@ -19,10 +19,11 @@ use crate::dolt::{
     },
 };
 use crate::error::pending_commit_uncertain;
+use crate::task_schema::TaskSchema;
 
 pub(in crate::dolt) const KIND: &str = "issue.create";
 const MAX_BODY_BYTES: usize = 256 * 1024;
-const ARCHIVED_AREA: &str = "Issue creation requires active Area ancestry.";
+const ARCHIVED_AREA: &str = "Task creation requires active Area ancestry.";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +165,8 @@ pub(in crate::dolt) struct Input<'a> {
     pub(in crate::dolt) kind: &'a str,
     pub(in crate::dolt) title: &'a str,
     pub(in crate::dolt) body: Option<TextInput<'a>>,
+    // Only a historical draft replay may omit the schema.
+    pub(in crate::dolt) schema: Option<&'a TaskSchema>,
     pub(in crate::dolt) acceptance: Option<&'a str>,
 }
 
@@ -176,6 +179,7 @@ struct Create<'a> {
     workspace: &'a str,
     body: Option<&'a str>,
     acceptance: Option<&'a str>,
+    schema: Option<&'a TaskSchema>,
     fingerprint: String,
     decision: CreateProof,
 }
@@ -201,7 +205,13 @@ pub(in crate::dolt) fn write_resolved(
     args: &IssueCreateArgs,
     area: &str,
 ) -> Result<DoltSuccess, HiveError> {
+    let schema = TaskSchema::resolve(
+        args.schema.builtin.as_deref(),
+        args.schema.schema_file.as_deref(),
+        &args.schema.skills,
+    )?;
     Input {
+        schema: Some(&schema),
         area,
         actor: &args.actor,
         request_id: &args.request_id,
@@ -213,6 +223,16 @@ pub(in crate::dolt) fn write_resolved(
     .write(workspace, target, &args.review)
 }
 
+pub(in crate::dolt) fn require_storage(version: u32) -> Result<(), HiveError> {
+    if version < crate::dolt::TASK_SCHEMA_VERSION {
+        return Err(HiveError::new(
+            ErrorCode::SchemaIncompatible,
+            "Task creation requires storage schema 3. Stop the workspace, run hive workspace migrate-project-slugs if on schema 1, then hive workspace migrate-task-schemas.",
+        ));
+    }
+    Ok(())
+}
+
 impl Input<'_> {
     pub(in crate::dolt) fn write(
         self,
@@ -220,6 +240,13 @@ impl Input<'_> {
         target: crate::workspace::runtime::RuntimeTarget<'_>,
         review: &WriteReview,
     ) -> Result<DoltSuccess, HiveError> {
+        if let Some(schema) = self.schema {
+            require_storage(workspace.storage_schema_version())?;
+            schema.validate_selection()?;
+            if review.preview {
+                schema.require_enabled()?;
+            }
+        }
         let area = self.area;
         if !is_uuid_v7(area) || !is_uuid(self.request_id) || !workflow::valid_ref(self.actor) {
             return Err(invalid(
@@ -228,7 +255,7 @@ impl Input<'_> {
         }
         if !valid_title(self.title) {
             return Err(invalid(
-                "Supply a nonblank Issue title of at most 255 characters without control characters.",
+                "Supply a nonblank Task title of at most 255 characters without control characters.",
             ));
         }
         let body = self.body.map(|input| input.read(read_body)).transpose()?;
@@ -238,7 +265,7 @@ impl Input<'_> {
             || acceptance.is_some_and(|text| !crate::dolt::issue::update::valid_text(text))
         {
             return Err(invalid(
-                "Supply a supported Issue type and nonblank acceptance criteria when present.",
+                "Supply a supported Task type and nonblank acceptance criteria when present.",
             ));
         }
         let bytes =
@@ -246,12 +273,15 @@ impl Input<'_> {
         if bytes > MAX_BODY_BYTES {
             return Err(HiveError::new(
                 ErrorCode::ContextLimit,
-                "The Issue body exceeds the supported byte limit.",
+                "The Task body exceeds the supported byte limit.",
             ));
         }
         let body_sha256 = body.map(|text| digest(text.as_bytes()));
         let mut content =
             json!({"type": self.kind, "title": self.title, "body_sha256": body_sha256});
+        if let Some(schema) = self.schema {
+            content["schema"] = json!(schema);
+        }
         if let Some(text) = acceptance {
             content["acceptance_sha256"] = json!(digest(text.as_bytes()));
         }
@@ -267,10 +297,11 @@ impl Input<'_> {
                 self.title,
                 body_sha256.as_deref(),
                 acceptance,
+                self.schema,
             ),
             scope: json!({"area_id": area}),
             content,
-            effect: "Allocate one Issue number and create a backlog Issue in the selected Area.",
+            effect: "Allocate one Task number and create a backlog Task in the selected Area.",
         }
         .run_routine(workspace, target, review, |fingerprint, decision| {
             let create = Create {
@@ -282,6 +313,7 @@ impl Input<'_> {
                 workspace: workspace.workspace_id(),
                 body,
                 acceptance,
+                schema: self.schema,
                 fingerprint,
                 decision,
             };
@@ -293,15 +325,16 @@ impl Input<'_> {
 fn read_body(path: &std::path::Path) -> Result<String, HiveError> {
     let bytes = read_evidence_bytes(path, MAX_BODY_BYTES).map_err(|error| {
         let message = if matches!(error.code, ErrorCode::ContextLimit) {
-            "The Issue body exceeds the supported byte limit."
+            "The Task body exceeds the supported byte limit."
         } else {
-            "Could not read the explicit regular Issue body file."
+            "Could not read the explicit regular Task body file."
         };
         HiveError::new(error.code, message)
     })?;
-    String::from_utf8(bytes).map_err(|_| invalid("The Issue body must be UTF-8."))
+    String::from_utf8(bytes).map_err(|_| invalid("The Task body must be UTF-8."))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fingerprint(
     workspace: &str,
     area: &str,
@@ -310,11 +343,24 @@ fn fingerprint(
     title: &str,
     body_sha256: Option<&str>,
     acceptance: Option<&str>,
+    schema: Option<&TaskSchema>,
 ) -> String {
-    // Keep all ordinary creates byte-compatible with existing evidence.
-    let payload = match acceptance {
-        None => json!([1, KIND, workspace, area, actor, kind, title, body_sha256]),
-        Some(text) => json!([
+    // The first two encodings remain verifiable after a storage upgrade.
+    let payload = match (schema, acceptance) {
+        (Some(schema), _) => json!([
+            3,
+            KIND,
+            workspace,
+            area,
+            actor,
+            kind,
+            title,
+            body_sha256,
+            acceptance.map(|text| digest(text.as_bytes())),
+            [&schema.name, &schema.artifacts, &schema.skills]
+        ]),
+        (None, None) => json!([1, KIND, workspace, area, actor, kind, title, body_sha256]),
+        (None, Some(text)) => json!([
             2,
             KIND,
             workspace,
@@ -384,6 +430,10 @@ impl Mutation for Create<'_> {
     }
 
     fn guard(&self, db: &mut Transaction<'_>, snapshot: &mut Snapshot) -> Result<u64, HiveError> {
+        require_storage(snapshot.storage_schema_version)?;
+        self.schema
+            .ok_or_else(|| invalid("Start a new Task draft with --builtin or --schema-file."))?
+            .require_enabled()?;
         require_active_area(db, self.area, ARCHIVED_AREA)?;
         let next: Option<u64> = db.query_first(
             "SELECT next_value FROM workspace_counters WHERE CAST(name AS BINARY) = 'issue_number'",
@@ -394,7 +444,7 @@ impl Mutation for Create<'_> {
         if number.checked_add(1).is_none() {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The Issue number counter is exhausted.",
+                "The Task number counter is exhausted.",
             ));
         }
 
@@ -430,7 +480,7 @@ impl Mutation for Create<'_> {
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "Retained Issue number history could not be verified.",
+                "Retained Task number history could not be verified.",
             ));
         }
         Ok(number)
@@ -464,6 +514,12 @@ impl Mutation for Create<'_> {
              VALUES (?, ?, ?, ?, ?, ?, ?, 'backlog', ?, ?, ?)",
             (&result.issue_id, number, self.area, self.title, self.body, self.acceptance, self.kind, &result.issue_revision, sql_time, sql_time),
         ).map_err(read_error)?;
+        let schema = self.schema.ok_or_else(workflow::unverified)?;
+        db.exec_drop(
+            "INSERT INTO task_schemas (issue_id, schema_json) VALUES (?, ?)",
+            (&result.issue_id, writes::encode(schema, Kind::Create)?),
+        )
+        .map_err(read_error)?;
         let encoded = writes::encode(&result, Kind::Create)?;
         Ok(StagedMutation {
             record_id: result.issue_id,
@@ -475,7 +531,7 @@ impl Mutation for Create<'_> {
 fn invalid_counter() -> HiveError {
     HiveError::new(
         ErrorCode::InvalidRecord,
-        "The exact Issue number counter is missing, invalid or stale.",
+        "The exact Task number counter is missing, invalid or stale.",
     )
 }
 
@@ -602,17 +658,77 @@ pub(in crate::dolt) fn verify_effect(
         || acceptance
             .as_deref()
             .is_some_and(|text| !crate::dolt::issue::update::valid_text(text))
-        || fingerprint(
-            &snapshot.workspace_id,
+    {
+        return Err(workflow::unverified());
+    }
+    let workspace = snapshot.workspace_id.clone();
+    let matches = |schema: Option<&TaskSchema>| {
+        fingerprint(
+            &workspace,
             area,
             &receipt.actor_ref,
             kind,
             title,
             body_sha256.as_deref(),
             acceptance.as_deref(),
-        ) != receipt.fingerprint
-    {
-        return Err(workflow::unverified());
+            schema,
+        ) == receipt.fingerprint
+    };
+    let mut delta = vec![("issues", 1, 0, 0), ("operation_receipts", 1, 0, 0)];
+    // Old introductions may predate the table itself. The exact delta also
+    // excludes attaching any schema under an old, schema-less fingerprint.
+    if !matches(None) {
+        let (schema, _) =
+            crate::dolt::artifact::named::schema(snapshot, introduced, &result.issue_id)?
+                .ok_or_else(workflow::unverified)?;
+        if !matches(Some(&schema))
+            || crate::dolt::artifact::named::schema(snapshot, base, &result.issue_id)?.is_some()
+        {
+            return Err(workflow::unverified());
+        }
+        delta.push(("task_schemas", 1, 0, 0));
     }
+    delta.push(("workspace_counters", 0, 0, 1));
+    verify_delta(&mut snapshot.connection, base, introduced, &delta)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creation_proofs_preserve_both_historical_encodings() {
+        let fingerprint_for = |criteria, schema| {
+            fingerprint("w", "a", "actor", "task", "title", None, criteria, schema)
+        };
+        assert_eq!(
+            fingerprint_for(None, None),
+            digest(br#"[1,"issue.create","w","a","actor","task","title",null]"#)
+        );
+        let accepted = digest(b"criteria");
+        assert_eq!(
+            fingerprint_for(Some("criteria"), None),
+            digest(
+                format!(r#"[2,"issue.create","w","a","actor","task","title",null,"{accepted}"]"#)
+                    .as_bytes()
+            )
+        );
+        let schema = TaskSchema::from_snapshot(
+            br#"{"name":"audit","artifacts":["a.md"],"skills":["one","two"]}"#,
+        )
+        .unwrap();
+        assert_eq!(fingerprint_for(Some("criteria"), Some(&schema)),
+            digest(format!(r#"[3,"issue.create","w","a","actor","task","title",null,"{accepted}",["audit",["a.md"],["one","two"]]]"#).as_bytes()));
+    }
+
+    #[test]
+    fn pre_snapshot_workspaces_need_explicit_migration() {
+        for version in [1, 2] {
+            let error = require_storage(version).unwrap_err();
+            assert!(matches!(error.code, ErrorCode::SchemaIncompatible));
+            assert!(error.to_string().contains("migrate-task-schemas"));
+        }
+        require_storage(3).unwrap();
+    }
 }

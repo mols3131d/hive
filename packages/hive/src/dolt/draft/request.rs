@@ -60,6 +60,7 @@ impl Draft {
                 title: &h.title,
                 body: Some(body),
                 acceptance: criteria,
+                schema: h.schema.as_ref(),
             }
             .write(workspace, target, &review),
             (Record::Issue, Some(base)) => issue::update::Input {

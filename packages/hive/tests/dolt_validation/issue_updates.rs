@@ -74,27 +74,27 @@ fn rejects_noncanonical_issue_update_ids_kinds_and_transition_json() {
             ("INVALID_ID", "issue_updates", &[]),
             ("INVALID_ID", "issue_updates", &[&bad_owner_ref]),
             (
-                "INVALID_ISSUE_UPDATE_KIND",
+                "INVALID_TASK_UPDATE_KIND",
                 "issue_updates",
                 &[&bad_transition_kind],
             ),
             (
-                "INVALID_ISSUE_UPDATE_KIND",
+                "INVALID_TASK_UPDATE_KIND",
                 "issue_updates",
                 &[&bad_progress_kind],
             ),
             (
-                "INVALID_ISSUE_UPDATE_TRANSITION",
+                "INVALID_TASK_UPDATE_TRANSITION",
                 "issue_updates",
                 &[&bad_json],
             ),
             (
-                "INVALID_ISSUE_UPDATE_TRANSITION",
+                "INVALID_TASK_UPDATE_TRANSITION",
                 "issue_updates",
                 &[&array_json],
             ),
             (
-                "INVALID_ISSUE_UPDATE_TRANSITION",
+                "INVALID_TASK_UPDATE_TRANSITION",
                 "issue_updates",
                 &[&null_json],
             ),

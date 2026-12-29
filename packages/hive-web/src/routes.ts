@@ -1,4 +1,4 @@
-export type View = "home" | "areas" | "projects" | "issues" | "artifacts";
+export type View = "home" | "areas" | "projects" | "tasks" | "artifacts";
 
 export function link(
   path: View | `${View}/${string}`,
@@ -17,7 +17,7 @@ export function readRoute(hash: string) {
   const view: View =
     screen === "areas" ||
     screen === "projects" ||
-    screen === "issues" ||
+    screen === "tasks" ||
     screen === "artifacts"
       ? screen
       : "home";
@@ -30,14 +30,14 @@ export function readRoute(hash: string) {
 
 export function returnLink(candidate: string | null, fallback: string) {
   return candidate &&
-    /^#\/(?:home|areas|projects|issues|artifacts)(?:[/?]|$)/.test(candidate)
+    /^#\/(?:home|areas|projects|tasks|artifacts)(?:[/?]|$)/.test(candidate)
     ? candidate
     : fallback;
 }
 
 export type Position = { scroll: number; id: string };
 
-// Keep only the return path (Artifact → Issue → list) in this history entry.
+// Keep only the return path (Artifact → Task → list) in this history entry.
 export function returnPositions(
   hash: string,
   positions: Map<string, Position>,

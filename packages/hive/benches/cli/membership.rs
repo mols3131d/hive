@@ -52,10 +52,10 @@ pub(super) fn sample(number: usize) -> Value {
         cmd
     };
     let actor = "fixture-planner";
-    let kind = "project.add-issue";
+    // Receipts retain the storage operation across public CLI renames.
     let payload = json!([
         1,
-        kind,
+        "project.add-issue",
         workspace_id,
         actor,
         project,
@@ -68,17 +68,17 @@ pub(super) fn sample(number: usize) -> Value {
         "decision": "allow",
         "evidence": {
             "version": 1,
-            "operation": kind,
+            "operation": "project.add-task",
             "workspace_id": workspace_id,
             "request_id": request,
             "fingerprint": format!("{:x}", Sha256::digest(payload.to_string().as_bytes())),
             "actor_ref": actor,
             "membership": {
                 "project_id": project,
-                "issue_id": issue,
+                "task_id": issue,
                 "area_id": area,
                 "expected_project_revision": revision,
-                "expected_issue_revision": revision
+                "expected_task_revision": revision
             },
             "authorization_ref": "fixture-authorization",
             "evidence_id": "fixture-evidence",
@@ -96,7 +96,7 @@ pub(super) fn sample(number: usize) -> Value {
     let add = || {
         hive(&[
             "project",
-            "add-issue",
+            "add-task",
             &project,
             &issue,
             "--area",
@@ -134,7 +134,7 @@ pub(super) fn sample(number: usize) -> Value {
         let (first, write_us) = measure(add());
         assert_eq!(first["data"]["outcome"], "confirmed");
         assert_eq!(first["data"]["result"]["project_id"], project);
-        assert_eq!(first["data"]["result"]["membership"]["issue_id"], issue);
+        assert_eq!(first["data"]["result"]["membership"]["task_id"], issue);
         let (second, replay_us) = measure(add());
         assert_eq!(second["data"]["outcome"], "replayed");
         for key in ["confirmed_commit", "result"] {
@@ -144,8 +144,8 @@ pub(super) fn sample(number: usize) -> Value {
             json!({
                 "sample": number,
                 "workspace_status_us": status_us,
-                "project_add_issue_us": write_us,
-                "project_add_issue_replay_us": replay_us
+                "project_add_task_us": write_us,
+                "project_add_task_replay_us": replay_us
             }),
             first,
         )
@@ -167,7 +167,7 @@ pub(super) fn sample(number: usize) -> Value {
     assert_eq!(result["membership"]["area_id"], area);
     for (name, value) in [
         ("Project", &result["project_revision"]),
-        ("Issue", &result["membership"]["issue_revision"]),
+        ("Task", &result["membership"]["task_revision"]),
     ] {
         assert!(
             value
@@ -202,7 +202,7 @@ pub(super) fn sample(number: usize) -> Value {
             "issue_id": issue,
             "area_id": area,
             "project_revision": result["project_revision"],
-            "issue_revision": result["membership"]["issue_revision"],
+            "issue_revision": result["membership"]["task_revision"],
         }]),
         "committed membership and revisions at {head}"
     );

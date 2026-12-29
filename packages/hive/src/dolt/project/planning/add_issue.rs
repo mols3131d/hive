@@ -17,7 +17,7 @@ pub(in crate::dolt) const GRANTS: &[(&str, &str)] = &[
     ("project_issues", "INSERT"),
     ("operation_receipts", "INSERT"),
 ];
-const ARCHIVED_AREA: &str = "Project membership requires active ancestry for the Issue's Area.";
+const ARCHIVED_AREA: &str = "Project membership requires active ancestry for the Task's Area.";
 
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -93,7 +93,7 @@ pub(super) fn write(
     args: &ProjectAddIssueArgs,
 ) -> Result<DoltSuccess, HiveError> {
     let revision_error =
-        || invalid("Supply exactly one --if-match PROJECT=REV and one --if-match ISSUE=REV.");
+        || invalid("Supply exactly one --if-match PROJECT=REV and one --if-match TASK=REV.");
     let [first, second] = args.if_match.as_slice() else {
         return Err(revision_error());
     };
@@ -116,7 +116,7 @@ pub(super) fn write(
     };
     if !scope.valid() {
         return Err(invalid(
-            "Supply distinct exact Project and Issue UUIDv7s, an owning Area UUIDv7, and valid revisions.",
+            "Supply distinct exact Project and Task UUIDv7s, an owning Area UUIDv7, and valid revisions.",
         ));
     }
     let request = &args.request;
@@ -128,7 +128,7 @@ pub(super) fn write(
         fingerprint: scope.fingerprint(workspace_id, &request.actor),
         scope: json!({"membership": scope}),
         content: json!({}),
-        effect: "Add one direct membership and advance both Project and Issue revisions.",
+        effect: "Add one direct membership and advance both Project and Task revisions.",
     };
     plan(
         workspace,
@@ -267,7 +267,7 @@ impl Mutation for AddIssue<'_> {
         if existing.is_some() {
             return Err(HiveError::new(
                 ErrorCode::AlreadyExists,
-                "The Issue is already a direct member of the Project.",
+                "The Task is already a direct member of the Project.",
             ));
         }
         Ok(())

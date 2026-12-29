@@ -187,7 +187,7 @@ pub(crate) fn verify_transfer_history(
     revision: &str,
 ) -> Result<usize, HiveError> {
     let invalid =
-        || unverified("Retained receipts, Issue numbers or counter history could not be verified.");
+        || unverified("Retained receipts, Task numbers or counter history could not be verified.");
     if !is_commit_hash(revision) {
         return Err(invalid());
     }

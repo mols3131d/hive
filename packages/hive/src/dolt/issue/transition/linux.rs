@@ -90,11 +90,11 @@ impl Operation {
 
     pub(in crate::dolt) fn label(self) -> &'static str {
         match self {
-            Self::Select => "Issue select",
-            Self::Claim => "Issue claim",
-            Self::Cancel => "Issue cancel",
-            Self::Reopen => "Issue reopen",
-            _ => self.name(),
+            Self::Select => "Task select",
+            Self::Claim => "Task claim",
+            Self::Cancel => "Task cancel",
+            Self::Reopen => "Task reopen",
+            _ => writes::public::operation(self.name()),
         }
     }
 
@@ -233,7 +233,7 @@ impl Mutation for Transition<'_> {
         match (owners.as_slice(), self.area_source) {
             ([owner], _) if owner == self.request.area => Ok(()),
             ([_], Some(source)) => Err(invalid(
-                "The selected Area must match the Issue's owning Area.",
+                "The selected Area must match the Task's owning Area.",
             )
             .with_input("area", source)),
             _ => Err(workflow::unverified()),
@@ -383,7 +383,7 @@ pub(in crate::dolt) fn verify_effect(
 fn claim_mismatch() -> HiveError {
     HiveError::new(
         ErrorCode::ClaimConflict,
-        "The exact current Claim and holder do not match.",
+        "The exact current Claim and holder do not match. Check task show and verify the original holder with operation show before acting on a stop.",
     )
 }
 
@@ -394,6 +394,6 @@ fn invalid_record(message: &'static str) -> HiveError {
 fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleRevision,
-        "The expected Issue revision is stale.",
+        "The expected Task revision is stale.",
     )
 }

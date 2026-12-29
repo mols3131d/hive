@@ -26,8 +26,8 @@ pub(crate) struct ReadinessArgs {
     /// Expected owning Area UUIDv7 in the saved work-root scope.
     #[arg(long, value_name = "UUID")]
     pub(crate) area: String,
-    /// Exact Issue UUIDv7 to check for readiness and Project membership.
-    #[arg(long, value_name = "UUID")]
+    /// Exact Task UUIDv7 to check for readiness and Project membership.
+    #[arg(long = "task", value_name = "UUID")]
     pub(crate) issue: String,
     /// Reviewed system checkout at the workspace policy pin.
     #[arg(long, value_name = "PATH")]
@@ -66,7 +66,7 @@ pub(crate) enum WorkspaceAction {
         #[command(flatten)]
         endpoint: DoltTargetArgs,
     },
-    /// Check local prerequisites for one Issue without starting work.
+    /// Check local prerequisites for one Task without starting work.
     ///
     /// Run inside --work-root. Supply --workspace, --workspace-id and --project
     /// to confirm the saved selection. A pass covers only this observation.

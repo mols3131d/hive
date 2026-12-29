@@ -133,7 +133,17 @@ impl Diagnostics {
         self.items.push(RecordDiagnostic {
             code,
             severity: "error",
-            table,
+            table: match table {
+                "issues" => "tasks",
+                "issue_updates" => "task_updates",
+                "issue_dependencies" => "task_dependencies",
+                "issue_labels" => "task_labels",
+                "issue_claims" => "task_claims",
+                "issue_resources" => "task_resources",
+                "artifact_issues" => "artifact_tasks",
+                "project_issues" => "project_tasks",
+                _ => table,
+            },
             record_ids,
             message,
         });
@@ -277,7 +287,7 @@ fn read_work_graph(snapshot: &mut RecordReader<'_>) -> Result<WorkGraph, HiveErr
                     id,
                     area_id,
                     parent_id,
-                    number: parse_unsigned(&number, "issues.number")?,
+                    number: parse_unsigned(&number, "tasks.number")?,
                     kind,
                     status: IssueStatus::parse(&status),
                     closure_fields_present: [closed_at, closed_by, resolution],
@@ -321,7 +331,7 @@ impl WorkGraph {
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The stored Issue graph or lifecycle state is invalid.",
+                "The stored Task graph or lifecycle state is invalid.",
             ));
         }
         Ok(())
@@ -348,7 +358,7 @@ pub(super) fn check_dependency_edit(
             if graph.dependencies.len() == super::MAX_ROWS_PER_TABLE {
                 return Err(HiveError::new(
                     ErrorCode::ContextLimit,
-                    "Adding the dependency exceeds the Issue graph limit.",
+                    "Adding the dependency exceeds the Task graph limit.",
                 ));
             }
             graph.dependencies.push(DependencyRow {
@@ -360,7 +370,7 @@ pub(super) fn check_dependency_edit(
             if graph.require_valid().is_err() {
                 return Err(HiveError::new(
                     ErrorCode::InvalidTransition,
-                    "The dependency violates the Issue prerequisite or completion graph.",
+                    "The dependency violates the Task prerequisite or completion graph.",
                 ));
             }
         }
@@ -401,7 +411,7 @@ pub(super) fn check_parent_edit(
         .ok_or_else(|| {
             HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The Issue is absent from the parent graph.",
+                "The Task is absent from the parent graph.",
             )
         })?;
     if graph.issues[index].parent_id.as_deref() != old_parent {
@@ -432,7 +442,7 @@ pub(super) fn check_parent_edit(
     issue.parent_id = new_parent.map(str::to_owned);
     if graph.require_valid().is_err() {
         return Err(invalid_transition(
-            "The parent edit violates the Issue hierarchy or completion graph.",
+            "The parent edit violates the Task hierarchy or completion graph.",
         ));
     }
     Ok(())
@@ -455,7 +465,7 @@ pub(super) fn check_issue_reconciliation(
         .ok_or_else(|| {
             HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The Issue is absent from the work graph.",
+                "The Task is absent from the work graph.",
             )
         })?;
     let dependents: BTreeSet<_> = graph
@@ -470,7 +480,7 @@ pub(super) fn check_issue_reconciliation(
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidTransition,
-                "The parent Issue in review or done requires prior reconciliation.",
+                "The parent Task in review or done requires prior reconciliation.",
             ));
         }
         if dependents.contains(row.id.as_str())
@@ -480,7 +490,7 @@ pub(super) fn check_issue_reconciliation(
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidTransition,
-                "A dependent Issue in progress, review or done requires prior reconciliation.",
+                "A dependent Task in progress, review or done requires prior reconciliation.",
             ));
         }
     }
@@ -517,10 +527,10 @@ pub(super) fn validate(
     if !matches!(counters.as_slice(), [(name, next_value)] if name == "issue_number" && *next_value > highest_number)
     {
         diagnostics.add(
-            "INVALID_ISSUE_COUNTER",
+            "INVALID_TASK_COUNTER",
             "workspace_counters",
             &[],
-            "The issue_number counter must exist and be greater than zero and every stored Issue number.",
+            "The Task number counter must exist and be greater than zero and every stored Task number.",
         );
     }
     let area_ids = areas.iter().map(|area| area.id.as_str()).collect();
@@ -625,7 +635,7 @@ fn validate_rows(
                 "MISSING_REFERENCE",
                 "issue_claims",
                 &[issue_id, claim_id],
-                "The claimed Issue is missing.",
+                "The claimed Task is missing.",
             );
         }
         if !claimed_issues.insert(issue_id.as_str()) {
@@ -633,7 +643,7 @@ fn validate_rows(
                 "INVALID_CLAIM_STATE",
                 "issue_claims",
                 &[issue_id, claim_id],
-                "An Issue may have at most one active Claim.",
+                "A Task may have at most one active Claim.",
             );
         }
     }
@@ -653,10 +663,10 @@ fn validate_rows(
         diagnostics.check_id("issues", id, &[]);
         if *number == 0 || !numbers.insert(*number) {
             diagnostics.add(
-                "INVALID_ISSUE_NUMBER",
+                "INVALID_TASK_NUMBER",
                 "issues",
                 &[id],
-                "Issue numbers must be positive and unique within the workspace.",
+                "Task numbers must be positive and unique within the workspace.",
             );
         }
         if !area_ids.contains(area_id.as_str()) {
@@ -679,7 +689,7 @@ fn validate_rows(
                         "UNRESOLVED_CHILD",
                         "issues",
                         &[parent_id, id],
-                        "A done Issue or an epic in review requires terminal children.",
+                        "A done Task or an epic in review requires terminal children.",
                     );
                 }
             } else {
@@ -687,34 +697,34 @@ fn validate_rows(
                     "MISSING_REFERENCE",
                     "issues",
                     &[id, parent_id],
-                    "The parent Issue is missing.",
+                    "The parent Task is missing.",
                 );
             }
         }
         // SQL CHECK comparisons can accept other spellings under a case-insensitive collation.
         if !is_issue_type(kind) {
             diagnostics.add(
-                "INVALID_ISSUE_TYPE",
+                "INVALID_TASK_TYPE",
                 "issues",
                 &[id],
-                "Use a canonical lowercase Issue type.",
+                "Use a canonical lowercase Task type.",
             );
         }
         let Some(status) = status else {
             diagnostics.add(
-                "INVALID_ISSUE_STATUS",
+                "INVALID_TASK_STATUS",
                 "issues",
                 &[id],
-                "Use a canonical lowercase Issue status.",
+                "Use a canonical lowercase Task status.",
             );
             continue;
         };
         if *closure_fields_present != [status.is_terminal(); 3] {
             diagnostics.add(
-                "INVALID_ISSUE_CLOSURE",
+                "INVALID_TASK_CLOSURE",
                 "issues",
                 &[id],
-                "Done and cancelled Issues require all closure fields. Other statuses require them to be unset.",
+                "Done and cancelled Tasks require all closure fields. Other statuses require them to be unset.",
             );
         }
         let in_progress = *status == IssueStatus::InProgress;
@@ -724,7 +734,7 @@ fn validate_rows(
                 "INVALID_CLAIM_STATE",
                 "issues",
                 &[id],
-                "An active Claim is required exactly when a non-epic Issue is in progress.",
+                "An active Claim is required exactly when a non-epic Task is in progress.",
             );
         }
     }
@@ -751,7 +761,7 @@ fn validate_rows(
                     "UNMET_PREREQUISITE",
                     "issue_dependencies",
                     &[issue_id, prerequisite_id],
-                    "An Issue in progress, in review, or done requires done prerequisites.",
+                    "A Task in progress, in review, or done requires done prerequisites.",
                 );
             }
         } else {
@@ -768,10 +778,10 @@ fn validate_rows(
     let prerequisite_cycle = prerequisites.cycle();
     if let Some(cycle) = &parent_cycle {
         diagnostics.add(
-            "ISSUE_PARENT_CYCLE",
+            "TASK_PARENT_CYCLE",
             "issues",
             cycle,
-            "Issue parentage contains a cycle.",
+            "Task parentage contains a cycle.",
         );
     }
     if let Some(cycle) = &prerequisite_cycle {
@@ -779,7 +789,7 @@ fn validate_rows(
             "PREREQUISITE_CYCLE",
             "issue_dependencies",
             cycle,
-            "Issue prerequisites contain a cycle.",
+            "Task prerequisites contain a cycle.",
         );
     }
     if parent_cycle.is_none() && prerequisite_cycle.is_none() {
@@ -849,13 +859,13 @@ mod tests {
             (
                 IssueStatus::Done,
                 [true, true, false],
-                Some("INVALID_ISSUE_CLOSURE"),
+                Some("INVALID_TASK_CLOSURE"),
             ),
             (IssueStatus::Todo, [false; 3], None),
             (
                 IssueStatus::Todo,
                 [true, false, false],
-                Some("INVALID_ISSUE_CLOSURE"),
+                Some("INVALID_TASK_CLOSURE"),
             ),
         ] {
             issue.status = Some(status);

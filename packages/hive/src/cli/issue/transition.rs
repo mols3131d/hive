@@ -48,7 +48,8 @@ impl IssueTransitionCommand {
 
 #[derive(Args)]
 pub(crate) struct IssueTransitionArgs {
-    /// Exact Issue UUIDv7.
+    /// Exact Task UUIDv7.
+    #[arg(value_name = "TASK")]
     pub(crate) issue: String,
     /// Exact owning Area UUIDv7 (defaults to the selected workspace’s work-root Area).
     #[arg(long)]
@@ -56,7 +57,7 @@ pub(crate) struct IssueTransitionArgs {
     /// Operator-selected actor reference.
     #[arg(long)]
     pub(crate) actor: String,
-    /// Expected Issue revision as ISSUE=REV.
+    /// Expected Task revision as TASK=REV.
     #[arg(long)]
     pub(crate) if_match: String,
     /// Exact request UUID.

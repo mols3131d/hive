@@ -27,16 +27,16 @@ fn write_review_errors_preserve_output_flags_and_literal_values() {
     };
     for input in [
         "area create --decision invalid",
-        "issue create --decision invalid",
+        "task create --builtin hivetask-rpi-lite --decision invalid",
         "project create --decision invalid",
         "artifact create --decision invalid --review-id id",
         "artifact update id --request-id one --request-id two",
         "area create --decision invalid --unknown=literal",
         "project create --decision invalid --unknown=literal",
-        "issue create --preview --unknown=literal",
+        "task create --builtin hivetask-rpi-lite --preview --unknown=literal",
         "artifact create --preview extra",
         "artifact update id --preview --unknown=literal",
-        "issue cancel i --actor a --request-id r --if-match i=v --reason reason --preview",
+        "task cancel i --actor a --request-id r --if-match i=v --reason reason --preview",
         "area create --name n --slug s --actor a --request-id r --preview --review-id stale",
         "area create --name n --slug s --actor a --request-id r --evidence-file file --review-id stale --issuer-ref issuer",
     ] {
@@ -51,7 +51,7 @@ fn write_review_errors_preserve_output_flags_and_literal_values() {
         assert_eq!(report["command"], args[..2].join(" "));
         assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
     }
-    for domain in ["area", "project", "issue", "artifact"] {
+    for domain in ["area", "project", "task", "artifact"] {
         for literal in ["--review-id=--json", "--unknown=--json", "-- --json"] {
             let input = format!("{domain} create --decision invalid {literal}");
             let output = run(&input.split_whitespace().collect::<Vec<_>>());
@@ -73,10 +73,13 @@ struct Trial {
 
 impl Trial {
     fn start() -> Self {
-        let fixture = Fixture::initialize(&empty_seed_sql(CASE_INSENSITIVE));
+        let seed = empty_seed_sql(CASE_INSENSITIVE) + &task_schemas::migration_sql(4);
+        let fixture = Fixture::initialize(&seed);
         fs::create_dir(fixture.root.join("work")).unwrap();
         let state = fixture.root.join("state/hive/workspaces").join(id(1));
-        register_fixture(&fixture, &fixture.root.join("workspace"), &state);
+        let workspace = fixture.root.join("workspace");
+        register_fixture(&fixture, &workspace, &state);
+        write_task_descriptor(&workspace, &"a".repeat(40));
         let port = TcpListener::bind((HOST, 0))
             .unwrap()
             .local_addr()
@@ -414,7 +417,17 @@ impl Trial {
         if exit == 0 {
             assert_eq!(report["data"]["outcome"], "confirmed");
             let receipt = stored_receipt(&mut reader, request);
-            assert_eq!(receipt.0, binding["operation"]);
+            let public = args[..2].join(".");
+            assert_eq!(binding["operation"], public);
+            assert_eq!(report["data"]["kind"], public);
+            assert_eq!(report["data"]["request_id"], request);
+            // The receipt retains the historical operation used by the fingerprint.
+            let stored = match (args[0], args[1]) {
+                ("task", action) => format!("issue.{action}"),
+                ("project", "add-task") => "project.add-issue".to_owned(),
+                _ => public,
+            };
+            assert_eq!(receipt.0, stored);
             assert_eq!(receipt.1, binding["actor_ref"]);
             assert_eq!(receipt.2, binding["fingerprint"]);
             assert_eq!(receipt.4, before.0);
@@ -437,7 +450,7 @@ impl Trial {
 }
 
 fn expected(id: &str, result: &Value) -> String {
-    format!("{id}={}", result["issue_revision"].as_str().unwrap())
+    format!("{id}={}", result["task_revision"].as_str().unwrap())
 }
 
 #[test]
@@ -490,8 +503,10 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     );
     let create_request = id(102);
     let create = [
-        "issue",
+        "task",
         "create",
+        "--builtin",
+        "hivetask-rpi-lite",
         "--type",
         "task",
         "--title",
@@ -519,6 +534,8 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     ]
     .concat();
     assert_eq!(trial.preview(&explicit), preview);
+    assert_eq!(preview["request"]["binding"]["operation"], "task.create");
+    assert_eq!(preview["request"]["content"]["schema"], lite_schema());
     assert_eq!(
         preview["request"]["content"].get("body_sha256"),
         Some(&Value::Null)
@@ -528,12 +545,12 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     let empty = trial.preview(&[&configured[..], &["--file", "input.md"]].concat());
     assert_ne!(empty["review_id"], preview["review_id"]);
     let issue = trial.allow(&explicit, &preview, "operator", 0);
-    let issue_id = issue["issue_id"].as_str().unwrap();
+    let issue_id = issue["task_id"].as_str().unwrap();
 
     let update_request = id(103);
     let initial = expected(issue_id, &issue);
     let update = [
-        "issue",
+        "task",
         "update",
         issue_id,
         "--work-root",
@@ -559,7 +576,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     fs::write(&file, criteria).unwrap();
     let edited = trial.allow(&update, &preview, "operator", 0);
     let selected = trial.confirm(&[
-        "issue",
+        "task",
         "select",
         issue_id,
         "--area",
@@ -578,7 +595,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     let link = id(105);
     let membership = [
         "project",
-        "add-issue",
+        "add-task",
         project_id,
         issue_id,
         "--area",
@@ -630,7 +647,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     trial.read_artifact(brief_id, area_id, "Revised brief");
 
     let first = trial.confirm(&[
-        "issue",
+        "task",
         "claim",
         issue_id,
         "--work-root",
@@ -649,7 +666,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     for (kind, number) in [("progress", 107), ("handoff", 108)] {
         fs::write(&file, format!("Private {kind} body")).unwrap();
         let note = trial.confirm(&[
-            "issue",
+            "task",
             "note",
             issue_id,
             "--kind",
@@ -672,7 +689,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
 
     let release_request = id(109);
     let release = [
-        "issue",
+        "task",
         "release",
         issue_id,
         "--work-root",
@@ -708,7 +725,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     trial.allow(&changed, &preview, "operator", 7);
     let released = trial.allow(&stopped, &preview, "operator", 0);
     let second = trial.confirm(&[
-        "issue",
+        "task",
         "claim",
         issue_id,
         "--work-root",
@@ -726,7 +743,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     let result = trial.publish_artifact(&brief, 115, "second", "Report", "Private result body");
     let result_id = result["artifact_id"].as_str().unwrap();
     let submitted = trial.confirm(&[
-        "issue",
+        "task",
         "submit",
         issue_id,
         "--area",
@@ -757,7 +774,7 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     let accepted = id(112);
     let reviewed_at = observed_now();
     let accept = [
-        "issue",
+        "task",
         "accept",
         issue_id,
         "--work-root",
@@ -961,8 +978,10 @@ fn routine_agent_plans_twenty_one_writes_without_decisions() {
         &[
             AGENT,
             &[
-                "issue",
+                "task",
                 "create",
+                "--builtin",
+                "hivetask-rpi-lite",
                 "--area",
                 area_id,
                 "--type",
@@ -991,8 +1010,10 @@ fn routine_agent_plans_twenty_one_writes_without_decisions() {
         let issue = write(
             105 + 2 * n,
             &[
-                "issue",
+                "task",
                 "create",
+                "--builtin",
+                "hivetask-rpi-lite",
                 "--area",
                 area_id,
                 "--type",
@@ -1001,13 +1022,13 @@ fn routine_agent_plans_twenty_one_writes_without_decisions() {
                 &format!("Compare partition {n}"),
             ],
         );
-        let issue_id = issue["issue_id"].as_str().unwrap();
+        let issue_id = issue["task_id"].as_str().unwrap();
         let request = 106 + 2 * n;
         membership = write(
             request,
             &[
                 "project",
-                "add-issue",
+                "add-task",
                 project_id,
                 issue_id,
                 "--area",
@@ -1029,12 +1050,12 @@ fn routine_agent_plans_twenty_one_writes_without_decisions() {
                     "show",
                     &id(request),
                     "--planning",
-                    "project-add-issue",
+                    "project-add-task",
                     "--actor",
                     "planner",
                     "--area",
                     area_id,
-                    "--issue",
+                    "--task",
                     issue_id,
                     "--target-project",
                     project_id,
@@ -1109,20 +1130,29 @@ fn routine_coordination_handoff_and_independent_review() {
         lead(
             n,
             &[
-                "issue", "create", "--area", area_id, "--type", "task", "--title", title,
+                "task",
+                "create",
+                "--builtin",
+                "hivetask-rpi-lite",
+                "--area",
+                area_id,
+                "--type",
+                "task",
+                "--title",
+                title,
             ],
         )
     };
     let first = task(201, "Compare totals");
     let later = task(202, "Publish internal report");
-    let issue = first["issue_id"].as_str().unwrap();
-    let dependent = later["issue_id"].as_str().unwrap();
+    let issue = first["task_id"].as_str().unwrap();
+    let dependent = later["task_id"].as_str().unwrap();
     let edit = |action: &str, revision: &str, extra: &[&str], actor: &str, n, exit| {
         let result = trial.run(
             &[
                 AGENT,
                 &[
-                    "issue",
+                    "task",
                     action,
                     issue,
                     "--area",
@@ -1149,7 +1179,7 @@ fn routine_coordination_handoff_and_independent_review() {
     let links = lead(
         203,
         &[
-            "issue",
+            "task",
             "add-dependency",
             dependent,
             issue,
@@ -1255,7 +1285,7 @@ fn routine_coordination_handoff_and_independent_review() {
         211,
         0,
     );
-    // A replacement gets only the Area and Issue. Discover the handoff and
+    // A replacement gets only the Area and Task. Discover the handoff and
     // current revision in fresh CLI processes after removing the scratch file.
     fs::remove_file(&document).unwrap();
     let scope = format!("area:{area_id}");
@@ -1280,10 +1310,10 @@ fn routine_coordination_handoff_and_independent_review() {
         0,
     );
     assert_eq!(body["data"]["artifact"]["body"], next);
-    let shown = trial.run(&[AGENT, &["issue", "show", issue]].concat(), 0);
+    let shown = trial.run(&[AGENT, &["task", "show", issue]].concat(), 0);
     let fresh = format!(
         "{issue}={}",
-        shown["data"]["issue"]["revision"].as_str().unwrap()
+        shown["data"]["task"]["revision"].as_str().unwrap()
     );
     let replacement = edit("claim", &fresh, &["--holder", "second"], "second", 212, 0);
     assert_ne!(replacement["claim_id"], holder);
@@ -1375,7 +1405,16 @@ fn routine_relationship_removals_can_be_reversed() {
             "lead",
             n,
             &[
-                "issue", "create", "--area", area, "--type", kind, "--title", "Scope",
+                "task",
+                "create",
+                "--builtin",
+                "hivetask-rpi-lite",
+                "--area",
+                area,
+                "--type",
+                kind,
+                "--title",
+                "Scope",
             ],
         )
     };
@@ -1383,16 +1422,16 @@ fn routine_relationship_removals_can_be_reversed() {
     let dependency = create(303, own, "task");
     let parent = create(304, own, "epic");
     let remote = create(305, outside, "task");
-    let task = child["issue_id"].as_str().unwrap();
-    let required = dependency["issue_id"].as_str().unwrap();
-    let group = parent["issue_id"].as_str().unwrap();
-    let external = remote["issue_id"].as_str().unwrap();
+    let task = child["task_id"].as_str().unwrap();
+    let required = dependency["task_id"].as_str().unwrap();
+    let group = parent["task_id"].as_str().unwrap();
+    let external = remote["task_id"].as_str().unwrap();
     let before = storage_state(&mut reader);
     let refused = trial.run(
         &[
             AGENT,
             &[
-                "issue",
+                "task",
                 "add-dependency",
                 task,
                 external,
@@ -1417,11 +1456,11 @@ fn routine_relationship_removals_can_be_reversed() {
     assert_eq!(before, storage_state(&mut reader));
 
     let show =
-        |issue: &str| trial.run(&[AGENT, &["issue", "show", issue]].concat(), 0)["data"].clone();
+        |issue: &str| trial.run(&[AGENT, &["task", "show", issue]].concat(), 0)["data"].clone();
     let revision = |issue: &str| {
         format!(
             "{issue}={}",
-            show(issue)["issue"]["revision"].as_str().unwrap()
+            show(issue)["task"]["revision"].as_str().unwrap()
         )
     };
     let change = |n, action, endpoint, options: &[&str]| {
@@ -1430,7 +1469,7 @@ fn routine_relationship_removals_can_be_reversed() {
             n,
             &[
                 &[
-                    "issue",
+                    "task",
                     action,
                     task,
                     "--area",
@@ -1468,7 +1507,7 @@ fn routine_relationship_removals_can_be_reversed() {
         };
         let data = change(n, "set-parent", group, options);
         assert_eq!(
-            data["issue"]["parent_id"],
+            data["task"]["parent_id"],
             if clear { Value::Null } else { json!(group) }
         );
     }

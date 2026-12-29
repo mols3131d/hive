@@ -32,7 +32,7 @@ fn show_issue_with(
         args.push("--json");
     }
     args.extend([
-        "issue",
+        "task",
         "show",
         selector,
         "--workspace-id",
@@ -56,13 +56,13 @@ pub(super) fn check_issue_show(
     assert_eq!(
         storage_state(writer),
         before,
-        "issue show altered the Dolt state"
+        "task show altered the Dolt state"
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(exit), "{report}");
     assert!(output.stderr.is_empty(), "{report}");
     assert_eq!(report["schema_version"], 2);
-    assert_eq!(report["command"], "issue show");
+    assert_eq!(report["command"], "task show");
     assert_eq!(report["ok"], exit == 0);
     report
 }
@@ -184,23 +184,30 @@ fn reads_issue_detail_and_bounded_relation_ids_across_collations_without_leaking
         assert_eq!(by_uuid, by_number);
         assert_eq!(by_uuid["context"]["workspace_id"], id(1));
         assert_eq!(by_uuid["context"]["db_commit"], before.0);
-        assert_eq!(by_uuid["context"]["scope"], "issue");
+        assert_eq!(by_uuid["context"]["scope"], "task");
 
         let data = &by_uuid["data"];
-        assert_eq!(data["issue"]["id"], id(11));
-        assert_eq!(data["issue"]["number"], 2);
-        assert_eq!(data["issue"]["area_id"], id(3));
-        assert_eq!(data["issue"]["parent_id"], id(10));
-        assert_eq!(data["issue"]["title"], "Child");
-        assert_eq!(data["issue"]["body"], "Target issue body");
+        assert!(data.get("issue").is_none());
+        for field in ["schema", "documents"] {
+            assert!(
+                data["task"].get(field).is_none(),
+                "{field} on a legacy record"
+            );
+        }
+        assert_eq!(data["task"]["id"], id(11));
+        assert_eq!(data["task"]["number"], 2);
+        assert_eq!(data["task"]["area_id"], id(3));
+        assert_eq!(data["task"]["parent_id"], id(10));
+        assert_eq!(data["task"]["title"], "Child");
+        assert_eq!(data["task"]["body"], "Target issue body");
         assert_eq!(
-            data["issue"]["acceptance_criteria"],
+            data["task"]["acceptance_criteria"],
             "Target acceptance criteria"
         );
-        assert_eq!(data["issue"]["type"], "task");
-        assert_eq!(data["issue"]["status"], "in-progress");
-        assert_eq!(data["issue"]["priority"], 1);
-        assert_eq!(data["issue"]["hold_reason"], "Target hold reason");
+        assert_eq!(data["task"]["type"], "task");
+        assert_eq!(data["task"]["status"], "in-progress");
+        assert_eq!(data["task"]["priority"], 1);
+        assert_eq!(data["task"]["hold_reason"], "Target hold reason");
         assert_eq!(data["claim_id"], id(14));
         assert_eq!(data["children"]["items"], serde_json::json!([id(0x20)]));
         assert_eq!(data["children"]["truncated"], false);
@@ -220,7 +227,7 @@ fn reads_issue_detail_and_bounded_relation_ids_across_collations_without_leaking
         assert_eq!(text_out.status.code(), Some(0));
         assert!(text_out.stderr.is_empty());
         let text_stdout = String::from_utf8(text_out.stdout).unwrap();
-        assert!(text_stdout.contains("issue show"));
+        assert!(text_stdout.contains("task show"));
 
         let wire = by_uuid.to_string();
         for forbidden in [
@@ -257,10 +264,10 @@ fn reads_issue_detail_and_bounded_relation_ids_across_collations_without_leaking
         }
 
         let closed = check_issue_show(&fixture, "#3", 0, &mut admin);
-        assert_eq!(closed["data"]["issue"]["status"], "done");
-        assert_eq!(closed["data"]["issue"]["closed_by_ref"], "fixture-reviewer");
-        assert_eq!(closed["data"]["issue"]["resolution_note"], "Accepted");
-        assert!(closed["data"]["issue"].get("closed_at").is_some());
+        assert_eq!(closed["data"]["task"]["status"], "done");
+        assert_eq!(closed["data"]["task"]["closed_by_ref"], "fixture-reviewer");
+        assert_eq!(closed["data"]["task"]["resolution_note"], "Accepted");
+        assert!(closed["data"]["task"].get("closed_at").is_some());
         assert!(closed["data"].get("claim_id").is_none());
         assert_eq!(storage_state(&mut admin), before);
     }
@@ -308,13 +315,13 @@ fn reads_only_committed_snapshot_and_isolates_working_and_staged_changes() {
 
     commit(&mut admin);
     let committed = check_issue_show(&fixture, &id(10), 0, &mut admin);
-    assert_eq!(committed["data"]["issue"]["title"], "Dirty title");
+    assert_eq!(committed["data"]["task"]["title"], "Dirty title");
     assert_ne!(
         committed["context"]["db_commit"],
         baseline["context"]["db_commit"]
     );
     assert_eq!(
-        check_issue_show(&fixture, "#99", 0, &mut admin)["data"]["issue"]["id"],
+        check_issue_show(&fixture, "#99", 0, &mut admin)["data"]["task"]["id"],
         uncommitted_id
     );
 }
@@ -421,7 +428,7 @@ fn bounds_relation_ids_and_reports_typed_limit_missing_and_invalid_diagnostics()
     assert_eq!(invalid_rec["error"]["code"], "CONSTRAINT_VIOLATION");
     assert_eq!(
         invalid_rec["error"]["details"]["diagnostics"][0]["code"],
-        "INVALID_ISSUE_TYPE"
+        "INVALID_TASK_TYPE"
     );
     assert!(!invalid_rec.to_string().contains("FEATURE"));
 }

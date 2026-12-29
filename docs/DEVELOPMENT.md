@@ -43,7 +43,7 @@ npm run preview -w hive-web -- --port 4173 --strictPort
 
 Open the loopback URL printed by Vite in a browser. The demo uses synthetic
 records and keeps changes in that browser's storage. It can create Areas and
-Projects, add an existing Issue to a Project and open linked Markdown.
+Projects, add an existing Task to a Project and open linked Markdown.
 
 Start a registered Hive workspace as in the
 [WSL2 runbook](guides/wsl2.md#start-inspect-and-stop). Build Hive from this
@@ -59,7 +59,7 @@ npm run start -w hive-web -- \
 Open `http://127.0.0.1:4174` in a browser, including an IDE or ADE integrated
 browser. The launcher starts in read-only mode. Add `--actor YOUR-OPERATOR-REF`
 with Linux `flock` available to enable direct Area creation, Project creation, and adding an existing
-Issue to a Project. Use a trusted single-user environment because local
+Task to a Project. Use a trusted single-user environment because local
 processes can reach the loopback port. Use a disposable workspace to try
 the workflow. `--port` selects another loopback port.
 
@@ -239,7 +239,7 @@ HIVE_DOLT_BIN=/absolute/path/to/dolt HIVE_BENCH_SAMPLES=5 \
 
 Each sample starts a fresh synthetic workspace. With Dolt running, the harness
 times three separate Hive processes in order: workspace status, a new
-`project add-issue`, and replay of the same request. It checks the status,
+`project add-task`, and replay of the same request. It checks the status,
 membership, outcomes and original commit before emitting one JSON row. Values
 are elapsed microseconds from process launch through output collection. Fixture
 setup, server startup, JSON assertions and cleanup are outside the intervals.

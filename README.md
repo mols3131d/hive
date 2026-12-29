@@ -5,5 +5,5 @@
 > [!WARNING]
 > Hive is unreleased and available only for Hive developer dogfooding. See the [MVP acceptance criteria](https://github.com/mols3131d/hive-system/issues/15).
 
-- **Explore Hive.** Read the [product goals](docs/GOAL.md). For a developer trial, [get started on Ubuntu WSL2](docs/guides/getting-started.md#first-ready-issue).
+- **Explore Hive.** Read the [product goals](docs/GOAL.md). For a developer trial, [get started on Ubuntu WSL2](docs/guides/getting-started.md#first-ready-task).
 - **Develop Hive.** Follow the [development setup](docs/DEVELOPMENT.md#getting-started) to build, run and test Hive.

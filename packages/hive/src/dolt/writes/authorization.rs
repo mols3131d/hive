@@ -1,5 +1,7 @@
 //! Bind routine authority and explicit decisions to typed writes.
 
+mod input;
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -189,7 +191,7 @@ fn deserialize_object<'de, D: serde::Deserializer<'de>, E: Deserialize<'de>>(
 pub(in crate::dolt) fn read_decision<E: serde::de::DeserializeOwned>(
     path: &Path,
 ) -> Result<Decision<E>, HiveError> {
-    read_workflow_object(path)
+    input::decode(read_workflow_object(path)?)
 }
 
 pub(in crate::dolt) fn read_workflow_object<T: serde::de::DeserializeOwned>(

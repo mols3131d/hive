@@ -141,13 +141,18 @@ pub(crate) struct RecordDiagnostic {
 impl HiveError {
     #[cfg(target_os = "linux")]
     pub(crate) fn add_hint(&mut self, hint: &str) {
-        self.message.push(' ');
+        // A multiline diagnostic can end with a per-request outcome row.
+        self.message.push(if self.message.contains('\n') {
+            '\n'
+        } else {
+            ' '
+        });
         self.message.push_str(hint);
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn blocked(blockers: Vec<crate::dolt::issue::transition::Blocker>) -> Self {
-        let mut error = Self::new(ErrorCode::Blocked, "The Issue is blocked.");
+        let mut error = Self::new(ErrorCode::Blocked, "The Task is blocked.");
         error.details = Some(ErrorDetails::Blockers { blockers });
         error
     }

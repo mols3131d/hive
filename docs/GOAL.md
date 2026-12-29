@@ -55,11 +55,11 @@ identifies the execution currently responsible for a Task. A replacement can
 resume from progress notes, decisions, Artifacts, verification evidence and
 handoffs without the original session or access to its chat history.
 
-**Current implementation.** The CLI and storage still use `Issue` for a Task.
+**Current implementation.** The CLI and Web use Task. Storage retains the original Issue identity.
 The CLI can [preview Task schemas](architecture/tasks.md#choose-a-schema).
 It includes the [two workflow Skills](architecture/tasks.md#read-the-bundled-skills)
 and [returns saved definitions](architecture/tasks.md#inspect-a-handoff).
-Creating Tasks with a schema remains separate work.
+New Tasks require an explicit schema. [Create a Task](guides/getting-started.md#plan-one-task) or [prepare a draft](guides/worktree-drafts.md).
 The CLI distinguishes [operator and agent calls](architecture/dolt-mvp-contract.md#callers-and-routine-work).
 Agents keep `--agent` on every call. An assignment grants no additional
 access to private records or authority to publish externally.

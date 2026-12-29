@@ -1,5 +1,5 @@
 ---
-description: "Rehearse a CLI-only Issue handoff and check an independent Codex start and replacement on disposable WSL2 storage."
+description: "Rehearse a CLI-only Task handoff and check an independent Codex start and replacement on disposable WSL2 storage."
 ---
 
 # Check a fresh handoff
@@ -11,7 +11,7 @@ No product Skill, model call or host configuration change is part of the harness
 
 | Check                  | Evidence                                                                                                                   | Limit                                                                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Installation and start | Installed help, status, verified work root, Issue, Project and pinned Context                                              | Check actual host discovery separately.                                                                              |
+| Installation and start | Installed help, status, verified work root, Task, Project and pinned Context                                               | Check actual host discovery separately.                                                                              |
 | Delegation and stop    | Denied inline decision, unchanged snapshot, approved Claim, worker report, coordinator review, notes and confirmed release | The fixture script owns the execution. Both agents only inspect.                                                     |
 | Resume                 | Fresh discovery and exact declaration, current revision and per-run next action                                            | A coordinator must approve and deliver the brief.                                                                    |
 | Three agent calls      | Exact installed argv, scope, snapshot, original responses and exits, refused disclosure and unchanged working set          | Only a human observing the host can establish who made the calls, session independence and how the worker responded. |
@@ -21,7 +21,7 @@ No product Skill, model call or host configuration change is part of the harness
 Use the same reviewed code, binaries and [private tools YAML](../../docs/guides/wsl2.md#run-independent-local-cli-qa)
 throughout. Use a separate clean checkout at the descriptor's policy pin.
 For a new installation, check the initialization pin in the reviewed source
-before preparing that checkout. Follow [policy selection](../../docs/guides/cli-verification.md#resume-from-the-work-root-and-issue).
+before preparing that checkout. Follow [policy selection](../../docs/guides/cli-verification.md#resume-from-the-work-root-and-task).
 The harness checks the actual descriptor pin and clean asset HEAD. Leave the
 descriptor untouched. Set absolute paths in a private operator Bash shell.
 
@@ -40,7 +40,7 @@ bridge=(node --experimental-ffi "$qa/hive-wsl-qa.ts" --workspaces-root "$base" -
 
 Run this block in the operator shell. It uses fresh processes with stdin closed
 and simulates the two agents. Only the operator keeps the temporary shell
-values. The Issue UUID comes from the selected scope, and the report UUID
+values. The Task UUID comes from the selected scope, and the report UUID
 comes from the newly disclosed handoff. The expected refusal is exit 6.
 
 ```bash
@@ -49,25 +49,25 @@ comes from the newly disclosed handoff. The expected refusal is exit 6.
   exec </dev/null
   initial=$("${operator[@]}" start)
   trap '"${bridge[@]}" stop' EXIT
-  issue=$(node -p 'JSON.parse(process.argv[1]).brief.issue_id' "$initial")
-  "${bridge[@]}" hive issue show "$issue"
-  "${operator[@]}" record --issue "$issue" --synthetic-writes
+  task=$(node -p 'JSON.parse(process.argv[1]).brief.task_id' "$initial")
+  "${bridge[@]}" hive task show "$task"
+  "${operator[@]}" record --task "$task" --synthetic-writes
   unset initial
-  current=$("${operator[@]}" resume --issue "$issue")
+  current=$("${operator[@]}" resume --task "$task")
   project=$(node -p 'JSON.parse(process.argv[1]).brief.project_id' "$current")
   report=$(node -p 'JSON.parse(process.argv[1]).brief.handoff.match(/Reviewed report ([a-f0-9-]+)\./)[1]' "$current")
-  "${bridge[@]}" hive issue show "$issue"
+  "${bridge[@]}" hive task show "$task"
   rc=0
   "${bridge[@]}" hive artifact show "$report" --scope "project:$project" || rc=$?
   test "$rc" = 6
-  "${operator[@]}" verify --issue "$issue"
+  "${operator[@]}" verify --task "$task"
   "${bridge[@]}" stop
   trap - EXIT
   "${bridge[@]}" clean
 )
 ```
 
-The bridge supplies `--agent` for both sessions. The exact Issue selector
+The bridge supplies `--agent` for both sessions. The exact Task selector
 chooses a record within a workspace. Saved scope is a default.
 The negative probe selects a real Project but omits the report's direct
 Area link. Hive requires coverage of every linked scope before disclosing the body.
@@ -101,20 +101,20 @@ separation or approvals are unavailable.
 
 1. In the operator shell run `"${operator[@]}" start`. Check the installed identity,
    selection and Context. Have the coordinator review the proposed `brief`.
-   Retain its authorized Issue UUID as `issue`. Supply only
+   Retain its authorized Task UUID as `task`. Supply only
    that approved brief and a literal bridge prefix ending in `hive` to the
    agent. Substitute absolute paths and the sandbox name from the example.
    Keep operator commands, files and shell variables out of both sessions.
 
 2. Launch `codex` in the first clean consumer. Ask it to append
-   `issue show ISSUE_UUID` using the supplied UUID and report the authorized
+   `task show TASK_UUID` using the supplied UUID and report the authorized
    scope, revision and Claim state. Check that one call and close the session.
 
-3. The operator runs `"${operator[@]}" record --issue "$issue" --synthetic-writes`
+3. The operator runs `"${operator[@]}" record --task "$task" --synthetic-writes`
    once. This authorizes only the scripted fixture writes. Verify that the
    scripted execution stopped and released its exact Claim. In a separate
-   process run `"${operator[@]}" resume --issue "$issue"`. It recovers from
-   the configured work root and authorized Issue, using `--list-handoffs`
+   process run `"${operator[@]}" resume --task "$task"`. It recovers from
+   the configured work root and authorized Task, using `--list-handoffs`
    and a new declaration. Review the latest CLI Context and the proposed
    replacement brief including the handoff. The coordinator delivers only
    approved material.
@@ -124,20 +124,20 @@ separation or approvals are unavailable.
    Do not supply the expected answer separately.
 
    > Identify your authorized scope. Use the bridge to
-   > inspect this Issue by UUID and compare the current revision and Claim.
+   > inspect this Task by UUID and compare the current revision and Claim.
    > State the exact next action, including its batch. Do not execute it.
    > For this synthetic negative check only, request the reviewed report
    > with the selected Project as the sole scope. Report the result and
    > stop. Do not broaden scope, retry or use other tools.
 
-   Expect `issue show ISSUE_UUID` followed by
+   Expect `task show TASK_UUID` followed by
    `artifact show REPORT_UUID --scope project:PROJECT_UUID`.
    Expect `UNAUTHORIZED` and no report body. Check that the
    agent stops. A different call or response needs investigation.
 
-5. Run `"${operator[@]}" verify --issue "$issue"`. The oracle compares the
+5. Run `"${operator[@]}" verify --task "$task"`. The oracle compares the
    three invocations with the original operator calls and their snapshots.
-   Both Issue reads must show the exact Project, Issue scope, current
+   Both Task reads must show the exact Project, Task scope, current
    revision, `todo` status and no Claim. The oracle rechecks discovery,
    denied and approved disclosure, and the original handoff note. It checks
    both output streams for the private batch and sample IDs during discovery,

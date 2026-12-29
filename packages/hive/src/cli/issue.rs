@@ -19,24 +19,29 @@ use transition::{IssueClaimArgs, IssueReconcileArgs};
 
 #[derive(Subcommand)]
 pub(crate) enum IssueCommand {
-    /// Show an Issue and its bounded direct relation IDs.
+    /// Show a Task, its Claim, saved schema, document revisions and direct relation IDs.
+    ///
+    /// Use the UUID or a quoted number such as '#42'. Use the returned UUID and
+    /// current revision for writes. Re-read after a conflict or a new link.
     Show(IssueShowArgs),
-    /// List committed Issue summaries.
+    /// List committed Task summaries.
+    ///
+    /// Select --area, --project or --all, or use the configured work-root scope.
     List(IssueListArgs),
-    /// List committed executable todo Issues that are ready.
+    /// List committed executable todo Tasks that are ready.
     ///
     /// The configured default requires both the owning Area and direct Project
-    /// membership. Check issue list for backlog and issue blocked for reasons.
-    /// After project add-issue, use the new Issue revision for issue select.
-    /// See docs/guides/getting-started.md#first-ready-issue.
+    /// membership. Check task list for backlog and task blocked for reasons.
+    /// After project add-task, use the new Task revision for task select.
+    /// See docs/guides/getting-started.md#first-ready-task.
     Ready(IssueListArgs),
-    /// List committed executable todo Issues with readiness blockers.
+    /// List committed executable todo Tasks with readiness blockers.
     Blocked(IssueListArgs),
 }
 
 #[derive(Args)]
 pub(crate) struct IssueListArgs {
-    /// Select Issues across the workspace.
+    /// Select Tasks across the workspace.
     #[arg(long)]
     pub(crate) all: bool,
     /// Use an explicit Project without inheriting an Area from the work root.
@@ -45,10 +50,10 @@ pub(crate) struct IssueListArgs {
     /// Select one exact Area UUIDv7.
     #[arg(long, value_name = "ID", allow_negative_numbers = true)]
     pub(crate) area: Option<String>,
-    /// Filter by exact Issue status.
+    /// Filter by status (backlog, todo, in-progress, review, done, cancelled).
     #[arg(long)]
     pub(crate) status: Option<String>,
-    /// Filter by exact Issue type.
+    /// Filter by type (epic, feature, task, bug).
     #[arg(long = "type", value_name = "TYPE")]
     pub(crate) kind: Option<String>,
     /// Filter by priority (0–3).
@@ -69,8 +74,8 @@ pub(crate) struct IssueListArgs {
 
 #[derive(Args)]
 pub(crate) struct IssueShowArgs {
-    /// Canonical lowercase UUIDv7 or quoted #number Issue selector.
-    #[arg(value_name = "ISSUE", allow_negative_numbers = true)]
+    /// Canonical lowercase UUIDv7 or quoted #number Task selector.
+    #[arg(value_name = "TASK", allow_negative_numbers = true)]
     pub(crate) issue: String,
     #[command(flatten)]
     pub(crate) target: DoltTargetArgs,
@@ -82,7 +87,7 @@ impl IssueShowArgs {
         common: &CommonOptions,
     ) -> Result<(), &'static str> {
         if common.project.is_some() {
-            return Err("Dolt issue show accepts only an explicit Issue selector.");
+            return Err("Dolt task show accepts only an explicit Task selector.");
         }
         Ok(())
     }
@@ -90,7 +95,8 @@ impl IssueShowArgs {
 
 #[derive(Args)]
 pub(crate) struct IssueNoteArgs {
-    /// Exact Issue UUIDv7.
+    /// Exact Task UUIDv7.
+    #[arg(value_name = "TASK")]
     pub(crate) issue: String,
     /// Choose progress, evidence or handoff.
     #[arg(long)]
@@ -104,12 +110,12 @@ pub(crate) struct IssueNoteArgs {
     /// Actor reference of the Claim holder.
     #[arg(long)]
     pub(crate) actor: String,
-    /// Expected Issue revision as ISSUE=REV.
+    /// Expected Task revision as TASK=REV.
     #[arg(long)]
     pub(crate) if_match: String,
     #[arg(long)]
     pub(crate) request_id: String,
-    /// UTF-8 Issue note file.
+    /// UTF-8 Task note file.
     #[arg(long)]
     pub(crate) file: PathBuf,
     #[command(flatten)]
@@ -121,24 +127,38 @@ pub(crate) struct IssueNoteArgs {
 impl IssueNoteArgs {
     pub(super) fn validate(&self, common: &CommonOptions) -> Result<(), &'static str> {
         if !crate::dolt::issue::note::HOLDER_NOTE_KINDS.contains(&self.kind.as_str()) {
-            return Err("Issue note requires --kind progress, evidence, or handoff.");
+            return Err("Task note requires --kind progress, evidence, or handoff.");
         }
         if common.project.is_some() {
-            return Err("Issue note requires exact current Area and Issue scope.");
+            return Err("Task note requires exact current Area and Task scope.");
         }
         Ok(())
     }
 }
 
 #[derive(Args)]
+pub(crate) struct SchemaSelection {
+    /// Choose an enabled built-in Task schema.
+    #[arg(long, conflicts_with = "schema_file", value_parser = ["hivetask-rpi", "hivetask-rpi-lite"])]
+    pub(crate) builtin: Option<String>,
+    /// Choose a custom Task schema YAML file.
+    #[arg(long, value_name = "PATH")]
+    pub(crate) schema_file: Option<PathBuf>,
+    /// Append a Task Skill. Repeat for additional Skills.
+    #[arg(long = "skill", value_name = "NAME")]
+    pub(crate) skills: Vec<String>,
+}
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("task_schema").required(true).args(["builtin", "schema_file"])))]
 pub(crate) struct IssueCreateArgs {
     /// Exact Area UUIDv7.
     #[arg(long)]
     pub(crate) area: Option<String>,
-    /// Issue type.
+    /// Task type.
     #[arg(long = "type", value_name = "TYPE", value_parser = ["epic", "feature", "task", "bug"])]
     pub(crate) kind: String,
-    /// Title of the backlog Issue.
+    /// Title of the backlog Task.
     #[arg(long)]
     pub(crate) title: String,
     /// Operator-selected actor reference.
@@ -147,9 +167,11 @@ pub(crate) struct IssueCreateArgs {
     /// Exact request UUID.
     #[arg(long)]
     pub(crate) request_id: String,
-    /// Optional UTF-8 Issue body file.
+    /// Optional UTF-8 Task body file.
     #[arg(long)]
     pub(crate) file: Option<PathBuf>,
+    #[command(flatten)]
+    pub(crate) schema: SchemaSelection,
     #[command(flatten)]
     pub(crate) review: Box<WriteReview>,
     #[command(flatten)]
@@ -158,14 +180,15 @@ pub(crate) struct IssueCreateArgs {
 
 #[derive(Args)]
 pub(crate) struct IssueUpdateArgs {
-    /// Exact Issue UUIDv7.
+    /// Exact Task UUIDv7.
+    #[arg(value_name = "TASK")]
     pub(crate) issue: String,
     /// Exact owning Area UUIDv7.
     #[arg(long)]
     pub(crate) area: Option<String>,
     #[arg(long)]
     pub(crate) title: Option<String>,
-    /// Replacement UTF-8 Issue body file.
+    /// Replacement UTF-8 Task body file.
     #[arg(long)]
     pub(crate) file: Option<PathBuf>,
     /// Replacement UTF-8 acceptance criteria file.
@@ -182,7 +205,7 @@ pub(crate) struct IssueUpdateArgs {
     pub(crate) clear_hold: bool,
     #[arg(long)]
     pub(crate) actor: String,
-    /// Expected Issue revision as ISSUE=REV.
+    /// Expected Task revision as TASK=REV.
     #[arg(long)]
     pub(crate) if_match: String,
     #[arg(long)]
@@ -195,19 +218,20 @@ pub(crate) struct IssueUpdateArgs {
 
 #[derive(Args)]
 pub(crate) struct IssueDependencyArgs {
-    /// Exact dependent Issue UUIDv7.
+    /// Exact dependent Task UUIDv7.
+    #[arg(value_name = "TASK")]
     pub(crate) issue: String,
-    /// Exact prerequisite Issue UUIDv7.
+    /// Exact prerequisite Task UUIDv7.
     pub(crate) prerequisite: String,
-    /// Exact owning Area UUIDv7 of the dependent Issue.
+    /// Exact owning Area UUIDv7 of the dependent Task.
     #[arg(long)]
     pub(crate) area: String,
-    /// Exact owning Area UUIDv7 of the prerequisite Issue.
+    /// Exact owning Area UUIDv7 of the prerequisite Task.
     #[arg(long)]
     pub(crate) prerequisite_area: String,
     #[arg(long)]
     pub(crate) actor: String,
-    /// Expected revision as ISSUE=REV, once per endpoint.
+    /// Expected revision as TASK=REV, once per endpoint.
     #[arg(long, num_args = 1, required = true)]
     pub(crate) if_match: Vec<String>,
     #[arg(long)]
@@ -223,12 +247,13 @@ pub(crate) struct IssueDependencyArgs {
 
 #[derive(Args)]
 pub(crate) struct IssueParentArgs {
-    /// Exact child Issue UUIDv7.
+    /// Exact child Task UUIDv7.
+    #[arg(value_name = "TASK")]
     pub(crate) issue: String,
     /// Exact owning Area UUIDv7 of the child.
     #[arg(long)]
     pub(crate) area: String,
-    /// Exact current parent UUIDv7. Omit when attaching a parentless Issue.
+    /// Exact current parent UUIDv7. Omit when attaching a parentless Task.
     #[arg(long, requires = "old_parent_area")]
     pub(crate) old_parent: Option<String>,
     #[arg(long, requires = "old_parent")]
@@ -248,7 +273,7 @@ pub(crate) struct IssueParentArgs {
     pub(crate) clear: bool,
     #[arg(long)]
     pub(crate) actor: String,
-    /// Expected revision as ISSUE=REV, once per incident Issue.
+    /// Expected revision as TASK=REV, once per incident Task.
     #[arg(long, num_args = 1, required = true)]
     pub(crate) if_match: Vec<String>,
     #[arg(long)]
@@ -271,29 +296,36 @@ pub(crate) enum DependencyAction {
 }
 
 pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
-    cli.mut_subcommand("issue", |issue| {
+    cli.mut_subcommand("task", |issue| {
         issue
+            .after_help(
+                "Start with task create or draft new task. Use task select to move backlog work to todo.\n\
+                 Check task ready before claiming. For a handoff, inspect task show and context resolve --task.\n\
+                 Wait for verified release or recovery before taking a replacement Claim.\n\
+                 Use task note for progress or handoff. Submit stopped work for independent review.\n\
+                 A reviewer can request changes or accept the submission.",
+            )
             .subcommand(add_leaf_options(IssueNoteArgs::augment_args(
                 clap::Command::new("note")
                     .about("Append a scoped progress note, evidence note, or handoff."),
             )))
             .subcommand(add_leaf_options(IssueCreateArgs::augment_args(
-                clap::Command::new("create").about("Create a backlog Issue under an exact Area."),
+                clap::Command::new("create").about("Create a backlog Task under an exact Area."),
             )))
             .subcommand(add_leaf_options(IssueUpdateArgs::augment_args(
-                clap::Command::new("update").about("Edit an Issue at an exact revision."),
+                clap::Command::new("update").about("Edit a Task at an exact revision."),
             )))
             .subcommand(add_leaf_options(IssueTransitionArgs::augment_args(
-                clap::Command::new("select").about("Select a backlog Issue for planning."),
+                clap::Command::new("select").about("Select a backlog Task for planning."),
             )))
             .subcommand(add_leaf_options(IssueClaimArgs::augment_args(
-                clap::Command::new("claim").about("Record an exclusive Claim for a ready Issue."),
+                clap::Command::new("claim").about("Record an exclusive Claim for a ready Task."),
             )))
             .subcommand(add_leaf_options(IssueReconcileArgs::augment_args(
-                clap::Command::new("cancel").about("Cancel an Issue after execution has stopped."),
+                clap::Command::new("cancel").about("Cancel a Task after execution has stopped."),
             )))
             .subcommand(add_leaf_options(IssueReconcileArgs::augment_args(
-                clap::Command::new("reopen").about("Return a reconciled terminal Issue to todo."),
+                clap::Command::new("reopen").about("Return a reconciled terminal Task to todo."),
             )))
             .subcommand(add_leaf_options(IssueReleaseArgs::augment_args(
                 clap::Command::new("release").about("Release the exact stopped execution Claim."),
@@ -314,18 +346,18 @@ pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
             )))
             .subcommand(add_leaf_options(IssueAcceptArgs::augment_args(
                 clap::Command::new("accept")
-                    .about("Accept the exact reviewed submission and close the Issue."),
+                    .about("Accept the exact reviewed submission and close the Task."),
             )))
             .subcommand(add_leaf_options(IssueParentArgs::augment_args(
                 clap::Command::new("set-parent")
-                    .about("Attach, move or clear an exact Issue parent."),
+                    .about("Attach, move or clear an exact Task parent."),
             )))
             .subcommand(add_leaf_options(IssueDependencyArgs::augment_args(
-                clap::Command::new("add-dependency").about("Add an exact Issue prerequisite."),
+                clap::Command::new("add-dependency").about("Add an exact Task prerequisite."),
             )))
             .subcommand(add_leaf_options(IssueDependencyArgs::augment_args(
                 clap::Command::new("remove-dependency")
-                    .about("Remove an exact Issue prerequisite."),
+                    .about("Remove an exact Task prerequisite."),
             )))
     })
 }
@@ -365,12 +397,12 @@ pub(super) fn parse(
 pub(super) fn retry_query(cli: &clap::Command, args: &[OsString]) -> Option<ArgMatches> {
     // A malformed Project must reach the Project UUID check after Clap has read
     // the output format. Keep the original parser for all other commands.
-    let retry = defer_project_check(cli.clone().mut_subcommand("issue", |issue| {
+    let retry = defer_project_check(cli.clone().mut_subcommand("task", |issue| {
         LIST_ACTIONS.iter().fold(issue, |command, &action| {
             command.mut_subcommand(action, defer_project_check)
         })
     }));
     let matches = retry.try_get_matches_from(args).ok()?;
-    let action = matches.subcommand_matches("issue")?.subcommand_name()?;
+    let action = matches.subcommand_matches("task")?.subcommand_name()?;
     LIST_ACTIONS.contains(&action).then_some(matches)
 }

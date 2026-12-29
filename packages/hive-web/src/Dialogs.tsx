@@ -9,9 +9,9 @@ import {
 } from "react";
 import { readMessage, useLiveRead } from "./live";
 import { type HiveSession, membersSchema } from "./live-contract";
-import { areaPath, type Board, type Issue, projectLabel } from "./model";
+import { areaPath, type Board, projectLabel, type Task } from "./model";
 
-export type DialogKind = "area" | "project" | "add-issue";
+export type DialogKind = "area" | "project" | "add-task";
 
 type SubmitResult = string | undefined | Promise<string | undefined>;
 
@@ -19,13 +19,13 @@ type DialogProps = {
   kind: DialogKind;
   board: Board;
   session: HiveSession | null;
-  issues: Issue[];
+  tasks: Task[];
   selectedProject: string;
   selectedArea?: string;
   onClose: () => void;
   onArea: (name: string, slug: string, parentId: string | null) => SubmitResult;
   onProject: (name: string) => SubmitResult;
-  onAdd: (projectId: string, issueId: number) => SubmitResult;
+  onAdd: (projectId: string, taskId: number) => SubmitResult;
 };
 
 function Modal({
@@ -73,7 +73,7 @@ export function TaskDialog({
   kind,
   board,
   session,
-  issues,
+  tasks,
   selectedProject,
   selectedArea,
   onClose,
@@ -98,29 +98,29 @@ export function TaskDialog({
   const projectId = projects.find((entry) => entry.id === project)?.id;
   const membership = useLiveRead(
     session,
-    kind === "add-issue" && projectId ? `project/${projectId}` : null,
+    kind === "add-task" && projectId ? `project/${projectId}` : null,
     membersSchema,
   );
   const members = board.memberships[project] ?? [];
   const searching = filter.trim().toLocaleLowerCase();
-  const options = issues.filter(
-    (issue) =>
+  const options = tasks.filter(
+    (task) =>
       (session
         ? membership?.data &&
-          issue.recordId &&
-          !membership.data.issues.includes(issue.recordId)
-        : !members.includes(issue.id)) &&
-      (!area || issue.areaId === area) &&
+          task.recordId &&
+          !membership.data.tasks.includes(task.recordId)
+        : !members.includes(task.id)) &&
+      (!area || task.areaId === area) &&
       (!searching ||
-        `#${issue.id} ${issue.title}`.toLocaleLowerCase().includes(searching)),
+        `#${task.id} ${task.title}`.toLocaleLowerCase().includes(searching)),
   );
-  const selected = options.find((issue) => String(issue.id) === candidate);
+  const selected = options.find((task) => String(task.id) === candidate);
   const heading =
     kind === "area"
       ? "Area 만들기"
       : kind === "project"
         ? "Project 만들기"
-        : "기존 Issue 추가";
+        : "기존 Task 추가";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,7 +141,7 @@ export function TaskDialog({
           ? onProject(name)
           : project && selected
             ? onAdd(project, selected.id)
-            : "대상 Project와 Issue를 선택해 주세요.");
+            : "대상 Project와 Task를 선택해 주세요.");
       if (failure) setError(failure);
     } finally {
       submitLock.current = false;
@@ -158,7 +158,7 @@ export function TaskDialog({
             event.preventDefault();
         }}
       >
-        {kind === "add-issue" ? (
+        {kind === "add-task" ? (
           <>
             <label>
               대상 Project
@@ -198,7 +198,7 @@ export function TaskDialog({
                   </select>
                 </label>
                 <label>
-                  기존 Issue 찾기
+                  기존 Task 찾기
                   <input
                     type="search"
                     placeholder="예: #19 또는 집계"
@@ -210,7 +210,7 @@ export function TaskDialog({
                   />
                 </label>
                 <fieldset className="picker">
-                  <legend>Issue 선택</legend>
+                  <legend>Task 선택</legend>
                   {session && !membership?.data ? (
                     <p
                       className="empty"
@@ -218,31 +218,31 @@ export function TaskDialog({
                     >
                       {membership?.error
                         ? readMessage(membership.error)
-                        : "소속 Issue를 불러오는 중입니다."}
+                        : "소속 Task를 불러오는 중입니다."}
                     </p>
                   ) : options.length ? (
-                    options.map((issue) => (
-                      <label className="pick-row" key={issue.id}>
+                    options.map((task) => (
+                      <label className="pick-row" key={task.id}>
                         <input
                           type="radio"
-                          name="issue"
-                          value={issue.id}
-                          checked={String(issue.id) === candidate}
+                          name="task"
+                          value={task.id}
+                          checked={String(task.id) === candidate}
                           onChange={(event) => setCandidate(event.target.value)}
                         />
                         <span>
                           <b>
-                            #{issue.id} {issue.title}
+                            #{task.id} {task.title}
                           </b>
                           <small>
-                            소유 Area · {areaPath(board, issue.areaId)}
+                            소유 Area · {areaPath(board, task.areaId)}
                           </small>
                         </span>
                       </label>
                     ))
                   ) : (
                     <p className="muted">
-                      이 조건에서 추가할 수 있는 Issue가 없습니다.
+                      이 조건에서 추가할 수 있는 Task가 없습니다.
                     </p>
                   )}
                 </fieldset>
@@ -307,13 +307,13 @@ export function TaskDialog({
           <button
             type="submit"
             disabled={
-              submitting || (kind === "add-issue" && (!project || !selected))
+              submitting || (kind === "add-task" && (!project || !selected))
             }
             className="button primary"
           >
             {submitting
               ? "저장 중"
-              : kind === "add-issue"
+              : kind === "add-task"
                 ? "Project에 추가"
                 : "만들기"}
           </button>

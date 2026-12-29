@@ -29,7 +29,7 @@ pub(crate) fn write(
         let _ = (common, args);
         Err(DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,
-            "Issue note requires a verified Linux workspace runtime.",
+            "Task note requires a verified Linux workspace runtime.",
         )))
     }
 }

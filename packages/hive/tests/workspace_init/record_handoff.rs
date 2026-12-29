@@ -64,10 +64,10 @@ impl<'a> Session<'a> {
         );
         let assets = Path::new(text(&config["workspace_root"])).join("assets");
         assert_eq!(git(&assets, &["status", "--porcelain"]), "");
-        let shown = device.hive(&device.repo, &["issue", "show", selector], 0);
+        let shown = device.hive(&device.repo, &["task", "show", selector], 0);
         assert_eq!(shown["context"]["db_commit"], config["dolt_commit"]);
         assert_eq!(shown["context"]["workspace_id"], config["workspace_id"]);
-        let issue = &shown["data"]["issue"];
+        let issue = &shown["data"]["task"];
         Self {
             device,
             workspace: text(&config["workspace_id"]).to_owned(),
@@ -83,7 +83,7 @@ impl<'a> Session<'a> {
     }
 
     fn show(&self) -> Value {
-        self.run(&["issue", "show", &self.issue], 0)
+        self.run(&["task", "show", &self.issue], 0)
     }
 
     fn context(&self, actor: &str, extra: &[&str], exit: i32) -> Value {
@@ -98,7 +98,7 @@ impl<'a> Session<'a> {
                     path(self.policy),
                     "--asset-commit",
                     &self.assets,
-                    "--issue",
+                    "--task",
                     &self.issue,
                 ][..],
                 extra,
@@ -117,7 +117,7 @@ impl<'a> Session<'a> {
         assert_eq!(found["context"]["workspace_id"], self.workspace);
         assert_eq!(
             found["context"]["scope"],
-            json!({"issue_id": self.issue, "area_id": self.area, "project_id": null})
+            json!({"task_id": self.issue, "area_id": self.area, "project_id": null})
         );
         assert_eq!(found["context"]["asset_commit"], self.assets);
         assert!(!found.to_string().contains(NEXT));
@@ -130,7 +130,7 @@ impl<'a> Session<'a> {
     fn evidence(&self, actor: &str) -> Value {
         json!({
             "version": 1, "workspace_id": self.workspace, "actor_ref": actor,
-            "area_id": self.area, "issue_id": self.issue, "evidence_id": uuid(),
+            "area_id": self.area, "task_id": self.issue, "evidence_id": uuid(),
             "revision": "r1", "source_ref": "fixture-source", "issuer_ref": "fixture-operator",
             "valid_from": "2020-01-01T00:00:00Z", "expires_at": "2099-01-01T00:00:00Z", "withdrawn": false,
         })
@@ -146,17 +146,17 @@ impl<'a> Session<'a> {
 
     fn write(&self, action: &str, args: &[&str], mut e: Value, payload: Value, exit: i32) -> Value {
         let request = uuid();
-        e["operation"] = json!(format!("issue.{action}"));
+        e["operation"] = json!(format!("task.{action}"));
         e["authorization_ref"] = json!("fixture-decision");
         e["fingerprint"] = json!(digest(&payload.to_string()));
         e["request_id"] = json!(request);
-        let expected = format!("{}={}", self.issue, text(&e["expected_issue_revision"]));
+        let expected = format!("{}={}", self.issue, text(&e["expected_task_revision"]));
         self.with_evidence(json!({"decision":"allow", "evidence":e}), |file| {
             self.run(
                 &[
                     &[
                         "--agent",
-                        "issue",
+                        "task",
                         action,
                         &self.issue,
                         "--area",
@@ -181,7 +181,7 @@ impl<'a> Session<'a> {
     fn claim(&self, revision: &str, holder: &str, exit: i32) -> Value {
         let mut e = self.evidence(COORDINATOR);
         e["holder_ref"] = json!(holder);
-        e["expected_issue_revision"] = json!(revision);
+        e["expected_task_revision"] = json!(revision);
         self.write(
             "claim",
             &["--holder", holder],
@@ -213,7 +213,7 @@ impl<'a> Session<'a> {
         fs::write(&file, body).unwrap();
         let mut e = self.evidence(actor);
         e["claim_id"] = json!(claim);
-        e["expected_issue_revision"] = json!(rev);
+        e["expected_task_revision"] = json!(rev);
         let result = self.write(
             "note",
             &["--claim", claim, "--kind", kind, "--file", path(&file)],
@@ -256,13 +256,17 @@ impl<'a> Session<'a> {
         );
         let stop = json!({
             "version": 1, "kind": if verified {"execution_stopped"} else {"session_ended"},
-            "evidence_ref": "fixture-stop", "workspace_id": self.workspace, "issue_id": self.issue,
+            "evidence_ref": "fixture-stop", "workspace_id": self.workspace, "task_id": self.issue,
             "claim_id": claim, "holder_ref": ORIGINAL, "source_ref": "fixture-host-observation",
             "observed_at": observed,
         });
         e["holder_ref"] = json!(ORIGINAL);
-        e["expected_issue_revision"] = json!(rev);
+        e["expected_task_revision"] = json!(rev);
         e["stop"] = stop.clone();
+        // The proof hashes the persisted field name, even for public Task evidence.
+        let mut stored_stop = stop;
+        stored_stop.as_object_mut().unwrap().remove("task_id");
+        stored_stop["issue_id"] = json!(self.issue);
         self.write(
             "release",
             &[
@@ -284,7 +288,7 @@ impl<'a> Session<'a> {
                 self.issue,
                 ORIGINAL,
                 rev,
-                stop,
+                stored_stop,
                 digest(reason),
                 null
             ]),
@@ -328,7 +332,7 @@ impl<'a> Session<'a> {
                     "operation",
                     "show",
                     request,
-                    "--issue",
+                    "--task",
                     &self.issue,
                     "--area",
                     &self.area,
@@ -348,7 +352,7 @@ impl<'a> Session<'a> {
             report["context"]["db_commit"],
             found["context"]["db_commit"]
         );
-        assert_eq!(report["data"]["kind"], "issue.claim");
+        assert_eq!(report["data"]["kind"], "task.claim");
         let current = &report["data"]["current_claim"];
         assert_eq!(current["claim_id"], report["data"]["result"]["claim_id"]);
         assert_eq!(
@@ -361,9 +365,9 @@ impl<'a> Session<'a> {
 
 fn record(session: Session<'_>) -> String {
     let shown = session.show();
-    let claimed = session.claim(text(&shown["data"]["issue"]["revision"]), ORIGINAL, 0);
+    let claimed = session.claim(text(&shown["data"]["task"]["revision"]), ORIGINAL, 0);
     let claim = text(&claimed["data"]["result"]["claim_id"]);
-    let mut revision = claimed["data"]["result"]["issue_revision"].clone();
+    let mut revision = claimed["data"]["result"]["task_revision"].clone();
     for (kind, body) in [
         ("progress", "Collected both totals"),
         ("evidence", "Checked the fixture row count"),
@@ -373,14 +377,14 @@ fn record(session: Session<'_>) -> String {
     .chain(std::iter::repeat_n(("progress", "Unrelated update"), 26))
     {
         let note = session.note(ORIGINAL, claim, text(&revision), kind, body, 0);
-        revision = note["data"]["result"]["issue_revision"].clone();
+        revision = note["data"]["result"]["task_revision"].clone();
     }
     claim.to_owned()
 }
 
 fn verify_then_release(session: Session<'_>) {
     let shown = session.show();
-    let revision = text(&shown["data"]["issue"]["revision"]);
+    let revision = text(&shown["data"]["task"]["revision"]);
     let unavailable = session.context("fixture-other", &["--list-handoffs"], 0);
     assert_eq!(unavailable["data"]["claimed"], true);
     assert!(unavailable["data"]["claim_request_id"].is_null());
@@ -396,7 +400,7 @@ fn verify_then_release(session: Session<'_>) {
             request,
             "--area",
             &session.area,
-            "--issue",
+            "--task",
             &session.issue,
             "--actor",
             COORDINATOR,
@@ -429,7 +433,7 @@ fn verify_then_release(session: Session<'_>) {
         after["context"]["db_commit"],
         released["data"]["confirmed_commit"]
     );
-    assert_eq!(after["data"]["issue"]["status"], "todo");
+    assert_eq!(after["data"]["task"]["status"], "todo");
     assert!(after["data"].get("claim_id").is_none());
 }
 
@@ -442,7 +446,7 @@ fn resume(session: Session<'_>) -> Value {
     assert!(found["data"]["claim_request_id"].is_null());
     let note = &found["data"]["note"];
     assert_eq!(note["revision"], *commit);
-    assert_eq!(note["kind"], "issue_update");
+    assert_eq!(note["kind"], "task_update");
     assert_eq!(found["data"]["ambiguous"], false);
     assert_eq!(shown["data"]["updates"]["truncated"], true);
     let updates = shown["data"]["updates"]["items"].as_array().unwrap();
@@ -461,7 +465,7 @@ fn resume(session: Session<'_>) -> Value {
             "AUTHORITY_UNVERIFIED",
         ),
         ("actor_ref", json!("fixture-other"), 6, "UNAUTHORIZED"),
-        ("issue_id", json!(ABSENT), 6, "UNAUTHORIZED"),
+        ("task_id", json!(ABSENT), 6, "UNAUTHORIZED"),
     ] {
         let mut denied = session.declaration(&found, note, "read_handoff_body");
         denied[key] = value;
@@ -477,17 +481,17 @@ fn resume(session: Session<'_>) -> Value {
             found["context"]["db_commit"]
         );
         let handoff = section(&result, "handoff");
-        assert_eq!(handoff["source_kind"], "issue_update");
+        assert_eq!(handoff["source_kind"], "task_update");
         assert_eq!(handoff["id"], note["id"]);
         assert_eq!(handoff["body"], NEXT);
         assert_eq!(handoff["revision"], found["context"]["db_commit"]);
-        section(&result, "issue").clone()
+        section(&result, "task").clone()
     };
     let before = read(&found);
     assert_eq!(before["claimed"], false);
     assert_eq!(
         before["record"]["revision"],
-        shown["data"]["issue"]["revision"]
+        shown["data"]["task"]["revision"]
     );
     let claim = session.claim(text(&before["record"]["revision"]), REPLACEMENT, 0);
     let result = &claim["data"]["result"];
@@ -507,13 +511,10 @@ fn resume(session: Session<'_>) -> Value {
         claim["data"]["confirmed_commit"]
     );
     assert_eq!(latest["data"]["claim_id"], result["claim_id"]);
-    assert_eq!(
-        latest["data"]["issue"]["revision"],
-        result["issue_revision"]
-    );
+    assert_eq!(latest["data"]["task"]["revision"], result["task_revision"]);
     let after = read(&refreshed);
     assert_eq!(after["claimed"], true);
-    assert_eq!(after["record"]["revision"], result["issue_revision"]);
+    assert_eq!(after["record"]["revision"], result["task_revision"]);
     assert_eq!(
         session.current_claim(&refreshed),
         json!({"claim_id":result["claim_id"],"holder_ref":REPLACEMENT})
@@ -598,7 +599,7 @@ fn record_handoff_from_work_root_and_issue() {
         let latest = resume(open());
         assert_ne!(latest["data"]["claim_id"], original_claim);
         let session = open();
-        let revision = text(&latest["data"]["issue"]["revision"]);
+        let revision = text(&latest["data"]["task"]["revision"]);
         for id in [&original_claim[..], text(&latest["data"]["claim_id"])] {
             assert_eq!(
                 session.note(ORIGINAL, id, revision, "progress", "Stale execution", 5)["error"]["code"],
@@ -629,13 +630,13 @@ fn record_handoff_large_issue_keeps_discovery_separate_from_body_limits() {
         let open = || Session::open(device, policy, "#1");
         let session = open();
         let shown = session.show();
-        assert_eq!(text(&shown["data"]["issue"]["body"]).len(), 65_500);
-        let claim = session.claim(text(&shown["data"]["issue"]["revision"]), ORIGINAL, 0);
+        assert_eq!(text(&shown["data"]["task"]["body"]).len(), 65_500);
+        let claim = session.claim(text(&shown["data"]["task"]["revision"]), ORIGINAL, 0);
         let result = &claim["data"]["result"];
         let note = session.note(
             ORIGINAL,
             text(&result["claim_id"]),
-            text(&result["issue_revision"]),
+            text(&result["task_revision"]),
             "handoff",
             NEXT,
             0,
@@ -649,7 +650,7 @@ fn record_handoff_large_issue_keeps_discovery_separate_from_body_limits() {
             assert_eq!(
                 data,
                 &json!({
-                    "note": {"kind":"issue_update", "id":note["data"]["result"]["note_id"],
+                    "note": {"kind":"task_update", "id":note["data"]["result"]["note_id"],
                              "revision":found["context"]["db_commit"]},
                     "artifacts":[], "ambiguous":false, "omitted":0, "next_cursor":null,
                     "claimed":active, "claim_request_id":data["claim_request_id"],
@@ -678,8 +679,8 @@ fn record_handoff_large_issue_keeps_discovery_separate_from_body_limits() {
             // The Issue fits in 64 KiB on its own, but the handoff does not fit with it.
             let full = session.context(COORDINATOR, &["--budget", "65500"], 2);
             for (failure, kind, id) in [
-                (&full, "issue", session.issue.as_str()),
-                (&disclosure, "issue_update", text(&data["note"]["id"])),
+                (&full, "task", session.issue.as_str()),
+                (&disclosure, "task_update", text(&data["note"]["id"])),
             ] {
                 assert_eq!(failure["error"]["code"], "CONTEXT_LIMIT");
                 assert_eq!(failure["error"]["details"], json!({"kind":kind,"id":id}));
@@ -694,11 +695,11 @@ fn record_handoff_large_issue_keeps_discovery_separate_from_body_limits() {
                 assert_eq!(current["holder_ref"], ORIGINAL);
                 session.release(
                     text(&current["claim_id"]),
-                    text(&shown["data"]["issue"]["revision"]),
+                    text(&shown["data"]["task"]["revision"]),
                     true,
                 );
             } else {
-                assert_eq!(shown["data"]["issue"]["status"], "todo");
+                assert_eq!(shown["data"]["task"]["status"], "todo");
                 assert!(shown["data"].get("claim_id").is_none());
                 assert!(data["claim_request_id"].is_null());
             }
@@ -748,7 +749,7 @@ fn record_handoff_requires_explicit_selection_across_pages() {
             "--agent",
             "context",
             "resolve",
-            "--issue",
+            "--task",
             "#1",
             "--policy-root",
             path(policy),
@@ -892,13 +893,21 @@ fn record_handoff_preserves_task_schema_across_sessions() {
     fixture(&seed, |device, _, policy, _| {
         let session = Session::open(device, policy, "#1");
         let shown = session.show();
-        assert_eq!(shown["data"]["issue"]["schema"], schema);
+        assert_eq!(shown["data"]["task"]["schema"], schema);
+        let steps = &shown["data"]["task"]["next_steps"];
+        let actions = steps.as_array().unwrap();
+        assert!(
+            actions
+                .iter()
+                .any(|s| text(s).contains("config task-schema --snapshot"))
+        );
+        assert!(actions.iter().any(|s| text(s).contains("task claim")));
         assert!(!session.discover().to_string().contains("copy-review"));
         let denied = session.context(ORIGINAL, &["--area", OTHER_AREA], 2);
         assert_eq!(denied["error"]["code"], "INVALID_ARGUMENT");
         assert!(!denied.to_string().contains("copy-review"));
         let snapshot = device.fixture.0.join("schema.json");
-        fs::write(&snapshot, shown["data"]["issue"]["schema"].to_string()).unwrap();
+        fs::write(&snapshot, shown["data"]["task"]["schema"].to_string()).unwrap();
         let inspect = || {
             session.run(
                 &[
@@ -938,7 +947,7 @@ fn record_handoff_preserves_task_schema_across_sessions() {
                 "show",
                 linked,
                 "--scope",
-                &format!("issue:{ISSUE}"),
+                &format!("task:{ISSUE}"),
             ],
             0,
         );
@@ -950,13 +959,14 @@ fn record_handoff_preserves_task_schema_across_sessions() {
                 context["context"]["db_commit"],
                 shown["context"]["db_commit"]
             );
-            assert_eq!(section(&context, "issue")["record"]["schema"], schema);
+            assert_eq!(section(&context, "task")["record"]["schema"], schema);
+            assert_eq!(section(&context, "task")["record"]["next_steps"], *steps);
             let documents = json!([
                 {"name":"plan.md","state":"unwritten"},
                 {"name":"result.md","state":"bound","artifact_id":DOCUMENT,"revision":REV}
             ]);
-            assert_eq!(shown["data"]["issue"]["documents"], documents);
-            assert_eq!(section(&context, "issue")["record"]["documents"], documents);
+            assert_eq!(shown["data"]["task"]["documents"], documents);
+            assert_eq!(section(&context, "task")["record"]["documents"], documents);
             assert_eq!(context.to_string().matches("copy-review").count(), 1);
             let used = context["data"]["inline_bytes"].as_u64().unwrap();
             assert!(used >= schema.to_string().len() as u64);

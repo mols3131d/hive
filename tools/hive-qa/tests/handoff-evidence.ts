@@ -81,18 +81,18 @@ export function readPhase(dir: string, phase: string) {
   return { dir, result, first, end };
 }
 
-export function checkIssue(out: Product, brief: Product) {
+export function checkTask(out: Product, brief: Product) {
   assert.ok(
     out.context.workspace_id === brief.workspace_id &&
       out.context.db_commit === brief.db_commit &&
-      out.context.scope === "issue" &&
-      out.data.issue.id === brief.issue_id &&
-      out.data.issue.area_id === brief.area_id &&
-      out.data.issue.revision === brief.revision &&
-      out.data.issue.status === "todo" &&
+      out.context.scope === "task" &&
+      out.data.task.id === brief.task_id &&
+      out.data.task.area_id === brief.area_id &&
+      out.data.task.revision === brief.revision &&
+      out.data.task.status === "todo" &&
       out.data.claim_id === undefined &&
       equal(out.data.projects, { items: [brief.project_id], truncated: false }),
-    "Issue scope, revision or state differs from the assignment.",
+    "Task scope, revision or state differs from the assignment.",
   );
 }
 

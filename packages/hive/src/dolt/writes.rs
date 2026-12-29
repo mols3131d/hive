@@ -3,6 +3,8 @@
 mod authorization;
 mod kind;
 mod pending;
+pub(super) mod public;
+pub(super) use public::TASK_OPERATIONS;
 mod receipt;
 pub(super) mod review;
 mod transfer;
@@ -161,11 +163,11 @@ pub(super) fn execute<'a>(
                 "workspace_id": workspace.workspace_id(),
                 "db_commit": if outcome == "confirmed" { &introduced } else { &commit },
                 "policy_revision": workspace.policy_revision(),
-                "scope": scope,
+                "scope": public::fields(scope),
             }),
             data: json!({
-                "request_id": request.request_id, "kind": request.kind.name(), "outcome": outcome,
-                "base_commit": base, "confirmed_commit": introduced, "result": result,
+                "request_id": request.request_id, "kind": public::operation(request.kind.name()), "outcome": outcome,
+                "base_commit": base, "confirmed_commit": introduced, "result": public::fields(result),
             }),
         })
     })
@@ -173,7 +175,7 @@ pub(super) fn execute<'a>(
         if matches!(request.kind, Kind::Note) && matches!(error.code, ErrorCode::CommitUncertain) {
             HiveError::new(
                 ErrorCode::CommitUncertain,
-                "The pending Issue note outcome could not be established.",
+                "The pending Task note outcome could not be established.",
             )
         } else {
             error
@@ -322,19 +324,26 @@ fn open_verified_writer(
         .exec(
             "SELECT GRANTEE, TABLE_NAME, PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
          WHERE TABLE_SCHEMA = 'db' AND GRANTEE = ?
-         AND TABLE_NAME IN ('issues', 'issue_updates', 'workspace_counters', 'operation_receipts',
+         AND TABLE_NAME IN ('issues', 'issue_updates', 'workspace_counters', 'operation_receipts', 'task_schemas',
                             'artifacts', 'artifact_areas', 'artifact_issues', 'areas', 'projects', 'project_issues', 'issue_dependencies', 'bots', 'issue_claims')",
             (&grantee,),
         )
         .map_err(read_error)?;
     if kind.grants(area).iter().all(|&(table, privilege)| {
-        grants
-            .iter()
-            .any(|row| row.0 == grantee && row.1 == table && row.2 == privilege)
-    }) && (!kind.is_dependency()
-        || grants.iter().all(|(_, table, privilege)| {
-            table != "issue_dependencies" || matches!(privilege.as_str(), "INSERT" | "DELETE")
-        }))
+        // A pending historical create may predate the schema table.
+        (pending
+            && table == "task_schemas"
+            && writer.storage_schema_version < super::TASK_SCHEMA_VERSION)
+            || grants
+                .iter()
+                .any(|row| row.0 == grantee && row.1 == table && row.2 == privilege)
+    }) && grants
+        .iter()
+        .all(|(_, table, privilege)| table != "task_schemas" || privilege == "INSERT")
+        && (!kind.is_dependency()
+            || grants.iter().all(|(_, table, privilege)| {
+                table != "issue_dependencies" || matches!(privilege.as_str(), "INSERT" | "DELETE")
+            }))
     {
         return Ok(writer);
     }

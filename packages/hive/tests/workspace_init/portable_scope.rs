@@ -551,7 +551,7 @@ fn portable_scope_installed_worktree_and_inactive_restore() {
         assert_eq!(verified["data"]["project_alias"], "kit-alpha");
         assert_eq!(verified["data"]["runtime_target"]["workspace_id"], id);
         println!("{verified}");
-        let ready = a.hive(&child, &["issue", "ready"], 0);
+        let ready = a.hive(&child, &["task", "ready"], 0);
         assert!(ready["data"].to_string().contains(ISSUE), "{ready}");
         a.hive(&child, &["artifact", "list"], 0);
         let partial = a.hive(&child, &[&show[..], &["--area", OTHER_AREA]].concat(), 0);
@@ -745,7 +745,7 @@ fn portable_scope_installed_worktree_and_inactive_restore() {
         let artifact = written["data"]["result"]["artifact_id"].as_str().unwrap();
         assert!(!artifact.is_empty());
         println!("{written}\n{replay}");
-        a.hive(&child, &["issue", "show", ISSUE], 0);
+        a.hive(&child, &["task", "show", ISSUE], 0);
         a.hive(
             &child,
             &[

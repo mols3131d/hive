@@ -20,7 +20,7 @@ test("catalog preserves suite order and records the exact file digest", () => {
       "cli.runtime.restart:default",
       "cli.scope.reject_wrong_workspace:default",
       "cli.write.denied:default",
-      "cli.issue.replay:default",
+      "cli.task.replay:default",
       "cli.artifact.replay:default",
     ],
   );

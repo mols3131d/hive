@@ -194,7 +194,7 @@ test("never claim a replacement or send it an unguarded stop", async () => {
 
 test("dev:cli accepts workspace as a value without allowing lifecycle or target overrides", () => {
   checkCliArgs(["--json", "area", "create", "--name", "workspace"]);
-  checkCliArgs(["--project", "workspace", "issue", "list"]);
+  checkCliArgs(["--project", "workspace", "task", "list"]);
   checkCliArgs(["--format", "json", "workspace", "status"]);
   checkCliArgs(["--agent", "workspace", "status"]);
   for (const args of [
@@ -202,7 +202,7 @@ test("dev:cli accepts workspace as a value without allowing lifecycle or target 
     ["--project", "workspace", "workspace", "start"],
     ["workspace", "--json", "stop"],
     ["area", "tree", "--workspace=/other"],
-    ["--work-root", "workspace", "issue", "list"],
+    ["--work-root", "workspace", "task", "list"],
   ]) {
     assert.throws(() => checkCliArgs(args), /Manage its lifecycle/);
   }

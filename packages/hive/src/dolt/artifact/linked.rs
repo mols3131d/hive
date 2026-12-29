@@ -92,7 +92,7 @@ impl Link {
     fn operation(&self) -> Result<Operation, HiveError> {
         let invalid = || {
             invalid(
-                "Supply the exact Artifact, Area and Issue scope and incident revisions for this operation.",
+                "Supply the exact Artifact, Area and Task scope and incident revisions for this operation.",
             )
         };
         if !is_uuid_v7(&self.area_id)
@@ -344,10 +344,10 @@ impl Input<'_> {
             scope: json!({"link": self.link}),
             content,
             effect: match operation {
-                Operation::CreateForIssue if self.name.is_some() => "Create and bind the named Markdown Artifact and advance the Issue revision.",
-                Operation::CreateForIssue => "Create one Artifact, link it to the Issue and advance the Issue revision.",
+                Operation::CreateForIssue if self.name.is_some() => "Create and bind the named Markdown Artifact and advance the Task revision.",
+                Operation::CreateForIssue => "Create one Artifact, link it to the Task and advance the Task revision.",
                 Operation::LinkArea | Operation::LinkIssue => "Save the standalone Artifact body, add one direct link and advance both revisions.",
-                Operation::UpdateForIssue => "Replace the Issue-linked Artifact body and advance only the Artifact revision.",
+                Operation::UpdateForIssue => "Replace the Task-linked Artifact body and advance only the Artifact revision.",
             },
         }
         .run_routine(workspace, target, review, |fingerprint, proof| {

@@ -66,7 +66,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
     });
     assert_eq!(legacy["data"]["outcome"], "confirmed");
     let legacy_id = legacy["data"]["result"]["project_id"].as_str().unwrap();
-    let legacy_scope = json!({"project_id": legacy_id, "area_id": null, "issue_id": null});
+    let legacy_scope = json!({"project_id": legacy_id, "area_id": null, "task_id": null});
     assert_eq!(legacy["context"]["scope"], legacy_scope);
 
     let v1_dump = a.fixture.0.join("backup-v1");
@@ -221,7 +221,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
             "STALE_REVISION",
         );
         let written = write(&a, &source, &agent_assignment, ASSIGN_REQUEST, &assigned, 0);
-        let assigned_scope = json!({"project_id": PROJECT, "area_id": null, "issue_id": null});
+        let assigned_scope = json!({"project_id": PROJECT, "area_id": null, "task_id": null});
         assert_eq!(written["data"]["outcome"], "confirmed");
         assert_eq!(written["context"]["scope"], assigned_scope);
         assert_eq!(written["data"]["result"]["project_id"], PROJECT);
@@ -260,7 +260,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
         let show = a.hive(&source_root, &["project", "show"], 0);
         assert_eq!(show["data"]["project"]["description"], "Preserved text");
         assert_eq!(show["data"]["project"]["slug"], PROJECT_SLUG);
-        assert_eq!(show["data"]["issues"]["items"], json!([ISSUE]));
+        assert_eq!(show["data"]["tasks"]["items"], json!([ISSUE]));
         assert_eq!(
             a.hive(&source_root, &["project", "list"], 0)["data"]["items"][1]["slug"],
             Value::Null,
@@ -456,7 +456,7 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
         }
         let shown = b.hive(&b_root, &["project", "show"], 0);
         assert_eq!(shown["data"]["project"]["slug"], PROJECT_SLUG);
-        assert_eq!(shown["data"]["issues"]["items"], json!([ISSUE]));
+        assert_eq!(shown["data"]["tasks"]["items"], json!([ISSUE]));
     });
 }
 

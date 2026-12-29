@@ -4,7 +4,7 @@ description: "Follow when creating a project from this template and adapting exa
 
 # Set Up a Project from This Template
 
-To create a Project record in Hive, follow [First ready Issue](getting-started.md#first-ready-issue).
+To create a Project record in Hive, follow [First ready Task](getting-started.md#first-ready-task).
 
 The template provisions **shared agent and documentation tooling**, not an application framework. Keep the included Node.js documentation indexer independently of the application's language when it remains useful.
 

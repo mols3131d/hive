@@ -48,9 +48,18 @@ pub(super) fn partial_matches(
         .or_else(|| retry_conversation_failure(cli, args, error.kind(), "show"))
         .or_else(|| retry_conversation_failure(cli, args, error.kind(), "export"))
         .or_else(|| {
-            ["issue", "bot", "resource", "label", "operation"]
-                .into_iter()
-                .find_map(|domain| retry_domain_failure(cli, args, error, domain))
+            [
+                "task",
+                "draft",
+                "bot",
+                "resource",
+                "label",
+                "operation",
+                #[cfg(target_os = "linux")]
+                "sync",
+            ]
+            .into_iter()
+            .find_map(|domain| retry_domain_failure(cli, args, error, domain))
         })
         .or_else(|| {
             // A root error can stop the dedicated parsers before they
@@ -85,13 +94,17 @@ pub(super) fn caller_error_options(
 ) -> Option<clap::Command> {
     if !matches!(
         kind,
-        ErrorKind::UnknownArgument | ErrorKind::ArgumentConflict
+        ErrorKind::UnknownArgument
+            | ErrorKind::ArgumentConflict
+            | ErrorKind::InvalidSubcommand
+            | ErrorKind::InvalidValue
     ) {
         return None;
     }
     let obsolete = args.iter().any(|arg| {
         let key = arg.as_encoded_bytes().split(|c| *c == b'=').next();
-        matches!(key, Some(b"--agent-role" | b"--role"))
+        matches!(key, Some(b"--agent-role" | b"--role" | b"--issue"))
+            || matches!(arg.to_str(), Some("issue" | "add-issue"))
     });
     if !obsolete && args.iter().filter(|arg| *arg == "--agent").count() < 2 {
         return None;
@@ -100,11 +113,23 @@ pub(super) fn caller_error_options(
         extended_help_probe(command)
             .disable_help_subcommand(true)
             .disable_version_flag(true)
+            // Only this error probe recognizes the retired selector.
+            .mut_args(|arg| {
+                if arg.get_long() == Some("task") {
+                    arg.alias("issue").action(ArgAction::Append)
+                } else {
+                    arg
+                }
+            })
             .mut_subcommands(probe)
     }
     let retired = |name| Arg::new(name).long(name).action(ArgAction::Append);
     Some(
         probe(cli.clone())
+            .mut_subcommand("task", |task| task.alias("issue"))
+            .mut_subcommand("project", |project| {
+                project.mut_subcommand("add-task", |add| add.alias("add-issue"))
+            })
             .mut_arg("agent", |arg| arg.action(ArgAction::Count))
             .arg(retired("agent-role"))
             .mut_subcommand("context", |context| {
@@ -136,14 +161,16 @@ fn retry_workspace_conflict(
         .map_or(args.len(), |(index, _)| index);
     cli.clone()
         .mut_subcommand("workspace", |workspace| {
-            workspace.mut_subcommands(|leaf| {
-                leaf.mut_args(|arg| match arg.get_id().as_str() {
-                    "target" | "workspace_id" | "database" | "port" | "dolt_bin" => {
-                        arg.action(ArgAction::Append)
-                    }
-                    _ => arg,
+            workspace
+                .mut_subcommand("readiness", write_error_options)
+                .mut_subcommands(|leaf| {
+                    leaf.mut_args(|arg| match arg.get_id().as_str() {
+                        "target" | "workspace_id" | "database" | "port" | "dolt_bin" => {
+                            arg.action(ArgAction::Append)
+                        }
+                        _ => arg,
+                    })
                 })
-            })
         })
         .try_get_matches_from(&args[..end])
         .ok()
@@ -276,7 +303,7 @@ pub(super) fn recover_unknown_long(
     if matches!(
         (domain, action),
         (
-            "issue",
+            "task",
             "set-parent"
                 | "release"
                 | "recover"
@@ -298,22 +325,23 @@ pub(super) fn recover_unknown_long(
     );
     let positional_write = matches!(
         (domain, action),
-        ("project", "add-issue" | "set-slug")
+        ("project", "add-task" | "set-slug")
             | (
-                "issue",
+                "task",
                 "add-dependency" | "remove-dependency" | "select" | "claim"
             )
             | ("bot", "retire")
     );
     if !(named_write
         || positional_write
-        || (domain == "issue" && super::issue::LIST_ACTIONS.contains(&action))
+        || (domain == "task" && super::issue::LIST_ACTIONS.contains(&action))
         || matches!(
             (domain, action),
             (
                 "workspace",
                 "init"
                     | "doctor"
+                    | "readiness"
                     | "status"
                     | "start"
                     | "stop"
@@ -338,8 +366,15 @@ pub(super) fn recover_unknown_long(
 
     let workspace_init = (domain, action) == ("workspace", "init");
     let backup = domain == "backup";
-    let allow_incomplete = named_write || positional_write || backup;
+    let allow_incomplete = named_write
+        || positional_write
+        || backup
+        || matches!(
+            (domain, action),
+            ("task" | "resource", "show") | ("workspace", "readiness")
+        );
     let accept_value = workspace_init
+        || (domain == "task" && super::issue::LIST_ACTIONS.contains(&action))
         || named_write
         || backup
         || matches!(
@@ -348,7 +383,11 @@ pub(super) fn recover_unknown_long(
         );
     // When the command has positional IDs, first let those slots consume
     // ordinary tokens. Try a separated unknown-option value if that fails.
-    let modes: &[bool] = if positional_write {
+    let modes: &[bool] = if positional_write
+        || matches!(
+            (domain, action),
+            ("task", "show") | ("workspace", "readiness")
+        ) {
         &[false, true]
     } else {
         &[accept_value]
@@ -415,12 +454,17 @@ fn retry_domain_failure(
     error: &clap::Error,
     domain: &str,
 ) -> Option<ArgMatches> {
-    if !args.iter().skip(1).any(|arg| arg == domain) {
+    // The output probe may know a retired spelling. Match its canonical
+    // domain here and leave token boundaries to the full Clap retry below.
+    if !args.iter().skip(1).any(|arg| {
+        cli.find_subcommand(arg)
+            .is_some_and(|command| command.get_name() == domain)
+    }) {
         return None;
     }
 
     let writes: &[&str] = match domain {
-        "issue" => &[
+        "task" => &[
             "note",
             "create",
             "update",
@@ -438,8 +482,11 @@ fn retry_domain_failure(
             "add-dependency",
             "remove-dependency",
         ],
+        "draft" => &["new", "edit", "status", "apply"],
+        #[cfg(target_os = "linux")]
+        "sync" => &["view"],
         "bot" => &["register", "retire"],
-        "project" => &["create", "add-issue", "set-slug"],
+        "project" => &["create", "add-task", "set-slug"],
         "artifact" => &["create", "update"],
         _ => &[],
     };
@@ -505,7 +552,7 @@ fn extended_error_options(command: clap::Command) -> clap::Command {
                         .num_args(0..=1)
                         .require_equals(true);
                 }
-                "project" => arg.value_parser(StringValueParser::new()),
+                "project" | "planning" => arg.value_parser(StringValueParser::new()),
                 "format" => arg.value_parser(StringValueParser::new().map(|value| {
                     if value == "json" {
                         Format::Json
@@ -711,6 +758,16 @@ pub(super) fn retry_conversation_failure(
 // malformed decision would normally require or conflict with other options.
 pub(super) fn write_error_options(command: clap::Command) -> clap::Command {
     use clap::builder::Resettable::Reset;
+    // The schema selectors form a required, exclusive group on task create.
+    // A conflicting pair must not stop this output-only parse at the group.
+    let command = if command
+        .get_groups()
+        .any(|group| group.get_id() == "task_schema")
+    {
+        command.mut_group("task_schema", |group| group.required(false).multiple(true))
+    } else {
+        command
+    };
     extended_error_options(command).mut_args(|arg| {
         if (arg.get_long().is_some() || arg.is_positional())
             && !matches!(
@@ -774,7 +831,12 @@ pub(super) fn retry_write_failure(
                 .ignore_errors(true)
                 .try_get_matches_from(args)
                 .ok()?;
-            let (matched_domain, action) = review::inline_command(&partial)?;
+            let (matched_domain, action) = match partial.subcommand()? {
+                (domain @ ("draft" | "sync"), subcommand) => {
+                    (domain, subcommand.subcommand_name()?)
+                }
+                _ => review::inline_command(&partial)?,
+            };
             if matched_domain != domain || !actions.contains(&action) {
                 return None;
             }
@@ -800,4 +862,175 @@ fn retry_area_read(cli: &clap::Command, args: &[OsString]) -> Option<ArgMatches>
     let matches = retry.try_get_matches_from(args).ok()?;
     let (command, _) = matched_leaf(cli, &matches)?;
     (matches!(command.as_str(), "area list" | "area tree" | "area show")).then_some(matches)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::{Format, ParseFailure, parse_args};
+
+    fn invalid(input: &str, expected: Format) {
+        let args = input.split_whitespace().map(Into::into).collect();
+        let Err(ParseFailure::Invalid { format, .. }) = parse_args(args) else {
+            panic!("expected invalid invocation: {input}");
+        };
+        assert_eq!(format, expected, "{input}");
+    }
+
+    #[test]
+    fn malformed_requests_recover_only_independent_output_flags() {
+        for input in [
+            "hive draft new artifact --title A --scope task:x --name a.md --name b.md",
+            "hive draft edit artifact X --scope task:x --scope task:y",
+            "hive draft status --actor A --actor B",
+            "hive draft apply --actor A --item X --unknown=literal",
+            "hive draft new invalid --title A",
+            "hive workspace readiness --task A --task B",
+            #[cfg(target_os = "linux")]
+            "hive sync view --task A --task B",
+            "hive workspace readiness --unknown=literal",
+            "hive task list --task X",
+            "hive task ready --unknown value",
+            "hive task blocked --unknown value",
+            "hive task show --unknown=literal",
+        ] {
+            for suffix in ["--json", "--format json"] {
+                invalid(&format!("{input} {suffix}"), Format::Json);
+            }
+            for suffix in ["--actor=--json", "-- --json", "--json=false"] {
+                invalid(&format!("{input} {suffix}"), Format::Text);
+            }
+        }
+    }
+
+    #[test]
+    fn separated_unknown_values_preserve_late_output_and_original_rejection() {
+        for (input, expected) in [
+            ("hive task show X --task T", "task show"),
+            ("hive task show --task X", "task show"),
+            (
+                "hive workspace readiness --unknown value",
+                "workspace readiness",
+            ),
+        ] {
+            for suffix in ["--json", "--format json"] {
+                let args = format!("{input} {suffix}")
+                    .split_whitespace()
+                    .map(Into::into)
+                    .collect();
+                let Err(ParseFailure::Invalid {
+                    format,
+                    command,
+                    message,
+                }) = parse_args(args)
+                else {
+                    panic!("expected invalid invocation: {input}");
+                };
+                assert_eq!(format, Format::Json, "{input}");
+                assert_eq!(command.as_deref(), Some(expected));
+                assert_eq!(message, "An argument or command is not recognized.");
+            }
+            invalid(&format!("{input} -- --json"), Format::Text);
+        }
+        for input in [
+            "hive task show X --task=--json",
+            "hive workspace readiness --unknown=--json",
+            "hive task show X --task T --workspace=--json",
+            "hive workspace readiness --unknown value --actor=--json",
+        ] {
+            invalid(input, Format::Text);
+        }
+    }
+
+    #[test]
+    fn malformed_schema_selection_keeps_late_output_options() {
+        for command in [
+            "task create --title T --type task --actor A --request-id R --preview",
+            "draft new task --title T",
+        ] {
+            for options in [
+                "--builtin hivetask-rpi --builtin hivetask-rpi-lite",
+                "--schema-file first.yml --schema-file second.yml",
+                "--builtin hivetask-rpi --schema-file custom.yml",
+                "--builtin unknown --skill issue --skill task",
+                "--schema-file custom.yml --skill one --skill",
+            ] {
+                let input = format!("hive {command} {options}");
+                invalid(&format!("{input} --json"), Format::Json);
+                invalid(&format!("{input} --format json"), Format::Json);
+                invalid(&format!("{input} -- --json"), Format::Text);
+            }
+        }
+    }
+
+    #[test]
+    fn retired_task_route_keeps_the_original_error_after_a_second_parse_failure() {
+        for (input, command) in [
+            ("hive issue list --limit 2 --limit 2", "task list"),
+            (
+                "hive issue create --type bad --title X --actor A --request-id C --preview",
+                "task create",
+            ),
+        ] {
+            for suffix in ["--json", "--format json"] {
+                let args = format!("{input} {suffix}")
+                    .split_whitespace()
+                    .map(Into::into)
+                    .collect();
+                let Err(ParseFailure::Invalid {
+                    format,
+                    command: name,
+                    message,
+                }) = parse_args(args)
+                else {
+                    panic!("retired command accepted: {input}");
+                };
+                assert_eq!(format, Format::Json);
+                assert_eq!(name.as_deref(), Some(command));
+                assert_eq!(message, "An argument or command is not recognized.");
+            }
+            invalid(&format!("{input} -- --json"), Format::Text);
+        }
+        invalid(
+            "hive issue list --limit 2 --limit 2 --cursor=--json",
+            Format::Text,
+        );
+        invalid("hive issue create --type bad --title=--json", Format::Text);
+    }
+
+    #[test]
+    fn invalid_planning_before_retired_selector_keeps_output_boundaries() {
+        let input = "hive operation show R --planning project-add-issue --target-project P --area A --issue T";
+        for suffix in ["--actor planner --json", "--actor planner --format json"] {
+            invalid(&format!("{input} {suffix}"), Format::Json);
+        }
+        for suffix in ["--actor=--json", "--actor planner -- --json"] {
+            invalid(&format!("{input} {suffix}"), Format::Text);
+        }
+    }
+
+    #[test]
+    fn retired_routes_and_selectors_are_diagnostic_only() {
+        invalid("hive --json issue list", Format::Json);
+        invalid("hive issue list --json", Format::Json);
+        invalid("hive project add-issue P T --json", Format::Json);
+        invalid("hive --json project add-issue P T", Format::Json);
+        invalid(
+            "hive operation show --planning project-add-issue --json",
+            Format::Json,
+        );
+        for command in [
+            "resource list",
+            "label list",
+            "workspace readiness",
+            "context resolve",
+            "operation show",
+        ] {
+            invalid(&format!("hive {command} --issue T --json"), Format::Json);
+            invalid(
+                &format!("hive {command} --task A --issue B --json"),
+                Format::Json,
+            );
+            invalid(&format!("hive {command} --issue=--json"), Format::Text);
+        }
+    }
 }

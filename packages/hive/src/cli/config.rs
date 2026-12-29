@@ -22,7 +22,7 @@ pub(crate) enum ConfigCommand {
     /// and project list. For an empty workspace, review area create and project
     /// create separately with --preview. Setup never replaces a saved selection.
     /// Verify it with config show --scope work-root --verify-runtime.
-    /// See docs/guides/getting-started.md#first-ready-issue.
+    /// See docs/guides/getting-started.md#first-ready-task.
     Setup(ConfigSetupArgs),
     /// Export the current verified work-root selection to a new file.
     Export(ConfigExportArgs),

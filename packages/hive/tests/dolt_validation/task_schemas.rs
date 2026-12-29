@@ -1,10 +1,8 @@
 use super::*;
 use issue_show::check_issue_show;
 
-#[test]
-#[ignore = "requires the pinned Dolt binary at HIVE_DOLT_BIN"]
-fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
-    let mut seed = seed_sql(CASE_INSENSITIVE);
+pub(super) fn migration_sql(through: u32) -> String {
+    let mut seed = String::new();
     for (version, sql) in [
         (
             2,
@@ -14,12 +12,27 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
             3,
             include_str!("../../assets/schema/dolt/0003_task_schemas.sql"),
         ),
+        (
+            4,
+            include_str!("../../assets/schema/dolt/0004_task_artifacts.sql"),
+        ),
     ] {
+        if version > through {
+            break;
+        }
         let digest = format!("{:x}", Sha256::digest(sql));
         seed.push_str(&format!(
             "\n{sql}\nINSERT INTO schema_migrations VALUES ({version}, '{digest}', UTC_TIMESTAMP(6));"
         ));
     }
+    seed
+}
+
+#[test]
+#[ignore = "requires the pinned Dolt binary at HIVE_DOLT_BIN"]
+fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
+    let mut seed = seed_sql(CASE_INSENSITIVE);
+    seed.push_str(&migration_sql(3));
     let fixture = Fixture::start_with_seed(&seed);
     let mut admin = fixture.connect(ADMIN);
     assert_eq!(
@@ -60,7 +73,7 @@ fn enforces_task_snapshot_bindings_and_rejects_unverified_ledgers() {
     assert_eq!(rows, [(id(10), maximum), (id(11), sample.to_owned())]);
 
     let shown = check_issue_show(&fixture, &id(10), 0, &mut admin);
-    assert_eq!(shown["data"]["issue"]["schema"].to_string().len(), 65_535);
+    assert_eq!(shown["data"]["task"]["schema"].to_string().len(), 65_535);
 
     let update = "UPDATE task_schemas SET schema_json = ? WHERE issue_id = ?";
     for invalid in [

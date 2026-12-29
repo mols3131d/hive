@@ -2,7 +2,7 @@
 use super::*;
 use project_slug::{init, with_running};
 
-const READY: &[&str] = &["--agent", "issue", "ready"];
+const READY: &[&str] = &["--agent", "task", "ready"];
 const VERIFY: &[&str] = &["config", "show", "--scope", "work-root", "--verify-runtime"];
 
 fn text(value: &Value) -> &str {
@@ -148,12 +148,14 @@ fn first_ready_issue_survives_interruption_and_restart() {
             "verified"
         );
         assert_eq!(run(READY)["data"]["items"], json!([]));
-        assert_eq!(run(&["issue", "list"])["data"]["items"], json!([]));
+        assert_eq!(run(&["task", "list"])["data"]["items"], json!([]));
 
         // Simulate losing the create result before the next step.
         let create = prepare(&[
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--area",
             area_id,
             "--type",
@@ -185,34 +187,34 @@ fn first_ready_issue_survives_interruption_and_restart() {
             before_retry["data"]["dolt_commit"]
         );
         let issue = &replay["data"]["result"];
-        let issue_id = text(&issue["issue_id"]);
-        let shown = run(&["issue", "show", issue_id]);
-        assert_eq!(shown["data"]["issue"]["status"], "backlog");
+        let issue_id = text(&issue["task_id"]);
+        let shown = run(&["task", "show", issue_id]);
+        assert_eq!(shown["data"]["task"]["status"], "backlog");
         assert_eq!(
             shown["data"]["projects"],
             json!({"items": [], "truncated": false})
         );
-        assert_eq!(run(&["issue", "list"])["data"]["items"], json!([]));
+        assert_eq!(run(&["task", "list"])["data"]["items"], json!([]));
         let expected = |rev: &Value| format!("{issue_id}={}", text(rev));
         let criteria = device.fixture.0.join("criteria.md");
         fs::write(&criteria, "The sample total equals 42.\n").unwrap();
         let edited = write(&[
-            "issue",
+            "task",
             "update",
             issue_id,
             "--area",
             area_id,
             "--if-match",
-            &expected(&issue["issue_revision"]),
+            &expected(&issue["task_revision"]),
             "--acceptance-file",
             path(&criteria),
         ]);
         let project = run(&["project", "show", project_id]);
         let revision = text(&project["data"]["project"]["revision"]);
-        let stale = expected(&edited["issue_revision"]);
+        let stale = expected(&edited["task_revision"]);
         let linked = write(&[
             "project",
-            "add-issue",
+            "add-task",
             project_id,
             issue_id,
             "--area",
@@ -222,9 +224,9 @@ fn first_ready_issue_survives_interruption_and_restart() {
             "--if-match",
             &stale,
         ]);
-        let linked_issue = run(&["issue", "show", issue_id]);
+        let linked_issue = run(&["task", "show", issue_id]);
         assert_eq!(
-            linked_issue["data"]["issue"]["acceptance_criteria"],
+            linked_issue["data"]["task"]["acceptance_criteria"],
             "The sample total equals 42.\n"
         );
         assert_eq!(
@@ -232,16 +234,16 @@ fn first_ready_issue_survives_interruption_and_restart() {
             json!([project_id])
         );
         assert_eq!(
-            linked_issue["data"]["issue"]["revision"],
-            linked["membership"]["issue_revision"]
+            linked_issue["data"]["task"]["revision"],
+            linked["membership"]["task_revision"]
         );
-        let backlog = run(&["issue", "list", "--status", "backlog"]);
+        let backlog = run(&["task", "list", "--status", "backlog"]);
         assert_eq!(backlog["data"]["items"][0]["id"], issue_id);
         assert_eq!(run(READY)["data"]["items"], json!([]));
-        assert_eq!(run(&["issue", "blocked"])["data"]["items"], json!([]));
+        assert_eq!(run(&["task", "blocked"])["data"]["items"], json!([]));
         let select = |pair: &str| {
             prepare(&[
-                "issue",
+                "task",
                 "select",
                 issue_id,
                 "--area",
@@ -256,7 +258,7 @@ fn first_ready_issue_survives_interruption_and_restart() {
             run(VERIFY)["data"]["dolt_commit"],
             backlog["context"]["db_commit"]
         );
-        let selected = select(&expected(&linked["membership"]["issue_revision"])).confirm(&device);
+        let selected = select(&expected(&linked["membership"]["task_revision"])).confirm(&device);
         (issue_id.to_owned(), selected)
     });
 
@@ -269,7 +271,7 @@ fn first_ready_issue_survives_interruption_and_restart() {
                 "--noprofile",
                 "--norc",
                 "-c",
-                r#"exec "$1" --json --agent issue ready"#,
+                r#"exec "$1" --json --agent task ready"#,
                 "bash",
                 path(&device.binary),
             ])
@@ -286,7 +288,7 @@ fn first_ready_issue_survives_interruption_and_restart() {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["id"], issue);
         assert_eq!(items[0]["status"], "todo");
-        assert_eq!(items[0]["revision"], selected["result"]["issue_revision"]);
+        assert_eq!(items[0]["revision"], selected["result"]["task_revision"]);
 
         // A second Project with the same display name cannot replace the selection.
         let other = write(&["project", "create", "--name", "Trial"]);
@@ -309,20 +311,20 @@ fn first_ready_issue_survives_interruption_and_restart() {
                 "ALREADY_EXISTS",
             );
         }
-        let wrong = run(&["--agent", "issue", "ready", "--project", other_id]);
+        let wrong = run(&["--agent", "task", "ready", "--project", other_id]);
         assert_eq!(wrong["context"]["scope"]["id"]["project"], other_id);
         assert_eq!(wrong["data"]["items"], json!([]));
         assert!(!wrong.to_string().contains(&issue));
         device.error(
             repo,
-            &["issue", "ready", "--all", "--area", area_id],
+            &["task", "ready", "--all", "--area", area_id],
             2,
             "AMBIGUOUS_SCOPE",
         );
         assert_eq!(run(READY)["data"]["items"], ready["data"]["items"]);
 
         write(&[
-            "issue",
+            "task",
             "update",
             &issue,
             "--area",
@@ -333,7 +335,7 @@ fn first_ready_issue_survives_interruption_and_restart() {
             "Private reason",
         ]);
         assert_eq!(run(READY)["data"]["items"], json!([]));
-        let blocked = run(&["--agent", "issue", "blocked"]);
+        let blocked = run(&["--agent", "task", "blocked"]);
         assert_eq!(blocked["data"]["items"][0]["id"], issue);
         assert_eq!(blocked["data"]["items"][0]["reasons"], json!(["HOLD"]));
         assert!(!blocked.to_string().contains("Private reason"));

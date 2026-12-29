@@ -30,7 +30,7 @@ surfaces until a specific integration needs them.
 | TanStack Router                                                                 | Keep navigable selections and shareable filters in the URL so reload and browser history work. Keep private document bodies and credentials out of URLs.                                   |
 | TanStack Query and Zod                                                          | Validate Hive responses at the application boundary. Scope cached reads to the workspace and access context, then refresh affected records after writes.                                   |
 | React state                                                                     | Keep transient input, focus and disclosure state close to the owning component.                                                                                                            |
-| Streamdown and `@streamdown/cjk`                                                | Render saved Markdown in Issues and Artifacts with consistent CJK parsing.                                                                                                                 |
+| Streamdown and `@streamdown/cjk`                                                | Render saved Markdown in Tasks and Artifacts with consistent CJK parsing.                                                                                                                  |
 | Vitest and Playwright                                                           | Test parsing and data handling in isolation, then exercise complete workflows in the browser.                                                                                              |
 | [Impeccable](../DEVELOPMENT.md#hive-web-design)                                 | Use the native workflow to design and review screens against the product brief.                                                                                                            |
 
@@ -38,7 +38,7 @@ surfaces until a specific integration needs them.
 
 | Need                                                                                      | Choice                                                                          |
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Complex sorting, filtering or selection in Issue lists                                    | TanStack Table                                                                  |
+| Complex sorting, filtering or selection in Task lists                                     | TanStack Table                                                                  |
 | Shared client state that outlives a component and belongs outside the URL and query cache | Zustand                                                                         |
 | Markdown source editing with a separate preview                                           | CodeMirror 6                                                                    |
 | Syntax highlighting in Markdown                                                           | Shiki via [`@streamdown/code`](https://streamdown.ai/docs/plugins/code)         |
@@ -56,7 +56,7 @@ launcher for the first integration experiment. The transport remains open.
 Preserve the independent [Rust CLI](../DEVELOPMENT.md#packages) and the
 existing [workspace contract](dolt-workspace-contract.md).
 
-For example, adding an Issue to a Project should refresh Project membership
+For example, adding a Task to a Project should refresh Project membership
 and leave the owning Area unchanged. A rejected or stale request must leave
 the workspace unchanged. If the outcome is uncertain, check the recorded
 result before offering a retry.

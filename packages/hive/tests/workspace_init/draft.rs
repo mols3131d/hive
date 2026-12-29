@@ -55,6 +55,21 @@ struct File {
 }
 
 impl File {
+    fn new_lite_task(d: &Device, cwd: &Path, title: &str) -> Self {
+        Self::open(
+            d,
+            cwd,
+            &[
+                "new",
+                "task",
+                "--builtin",
+                "hivetask-rpi-lite",
+                "--title",
+                title,
+            ],
+        )
+    }
+
     fn open(d: &Device, cwd: &Path, args: &[&str]) -> Self {
         let out = d.hive(cwd, &[&["draft"][..], args].concat(), 0);
         let file = cwd.join(text(&out["data"]["path"]));
@@ -139,7 +154,7 @@ fn apply(d: &Device, cwd: &Path, caller: &[&str], items: &[&str], exit: i32) -> 
 }
 
 fn issue(d: &Device, cwd: &Path, id: &str) -> Value {
-    d.hive(cwd, &["issue", "show", id], 0)["data"]["issue"].clone()
+    d.hive(cwd, &["task", "show", id], 0)["data"]["task"].clone()
 }
 
 // Reconstruct a pending request from the exact stored receipt after stop.
@@ -204,16 +219,19 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
         for cwd in [a, b] {
             connect(&d, cwd, &root, &workspace, port);
         }
-        let first = File::open(&d, a, &["edit", "issue", ISSUE]);
+        let first = File::open(&d, a, &["edit", "task", ISSUE]);
         assert_eq!(first.item(&status(&d, a, AGENT))["state"], "unchanged");
         assert_eq!(status(&d, b, AGENT)["data"]["items"], json!([]));
-        let second = File::open(&d, b, &["edit", "issue", ISSUE]);
+        let second = File::open(&d, b, &["edit", "task", ISSUE]);
         second.edit(|_| {}, "preserve this conflicting edit");
-        let conflict = second.decision(&d, &status(&d, b, AGENT), "issue.update", "allow");
+        let conflict = second.decision(&d, &status(&d, b, AGENT), "task.update", "allow");
         let preserved = fs::read(&second.path).unwrap();
         let renamed = first.path.with_file_name("renamed.md");
         first.edit(
             |h| {
+                assert_eq!(h["version"], 2);
+                assert_eq!(h["record"], "task");
+                assert!(h.get("schema").is_none());
                 h["title"] = json!("Edited");
                 h["acceptance_criteria"] = json!("Compare both totals");
             },
@@ -227,9 +245,9 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
             first.item(&report)["changes"],
             json!(["title", "body", "acceptance_criteria"])
         );
-        let edit = first.decision(&d, &report, "issue.update", "allow");
+        let edit = first.decision(&d, &report, "task.update", "allow");
         let report_item = new.decision(&d, &report, "artifact.create", "allow");
-        let denied = first.decision(&d, &report, "issue.update", "deny");
+        let denied = first.decision(&d, &report, "task.update", "deny");
         let partial = apply(&d, a, AGENT, &[&denied, &report_item], 7);
         assert_eq!(partial[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
         assert_eq!(partial[1]["outcome"], "confirmed");
@@ -253,15 +271,21 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
         assert_eq!(fs::read(&second.path).unwrap(), preserved);
         fs::remove_file(renamed).unwrap();
         assert_eq!(issue(&d, b, ISSUE), saved);
-        let next = File::open(&d, b, &["new", "issue", "--title", "Next"]);
+        let next = File::new_lite_task(&d, b, "Next");
+        let schema = json!({"name":"hivetask-rpi-lite","artifacts":["plan.md","result.md"],"skills":["hivetask-rpi-lite"]});
         next.edit(
-            |h| h["acceptance_criteria"] = json!("Verify it"),
+            |h| {
+                assert_eq!(h["version"], 2);
+                assert_eq!(h["record"], "task");
+                assert_eq!(h["schema"], schema);
+                h["acceptance_criteria"] = json!("Verify it");
+            },
             "One more",
         );
         let pending = status(&d, b, AGENT);
         let digest = |data: &str| format!("{:x}", Sha256::digest(data));
         let expected = json!([
-            2,
+            3,
             "issue.create",
             workspace,
             AREA,
@@ -269,13 +293,20 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
             "task",
             "Next",
             digest("One more"),
-            digest("Verify it")
+            digest("Verify it"),
+            [
+                "hivetask-rpi-lite",
+                ["plan.md", "result.md"],
+                ["hivetask-rpi-lite"]
+            ]
         ]);
         assert_eq!(
             next.item(&pending)["request"]["binding"]["fingerprint"],
             digest(&expected.to_string())
         );
-        let create = next.decision(&d, &pending, "issue.create", "allow");
+        assert_eq!(next.item(&pending)["request"]["content"]["schema"], schema);
+        assert!(next.path.starts_with(b.join(".local/hive/issues")));
+        let create = next.decision(&d, &pending, "task.create", "allow");
         let reviewed = fs::read(&next.path).unwrap();
         next.edit(|h| h["acceptance_criteria"] = json!("Changed"), "One more");
         assert_eq!(
@@ -284,8 +315,11 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
         );
         fs::write(&next.path, reviewed).unwrap();
         let created = apply(&d, b, AGENT, &[&create], 0);
-        let id = text(&created[0]["result"]["issue_id"]);
-        assert_eq!(issue(&d, b, id)["acceptance_criteria"], "Verify it");
+        let id = text(&created[0]["result"]["task_id"]);
+        let saved = issue(&d, b, id);
+        assert_eq!(saved["acceptance_criteria"], "Verify it");
+        assert_eq!(saved["schema"], schema);
+        assert_eq!(saved["revision"], created[0]["result"]["task_revision"]);
         let replay = apply(&d, b, &[], &[&create], 0);
         assert_eq!(replay[0]["result"], created[0]["result"]);
         assert_eq!(replay[0]["outcome"], "replayed");
@@ -310,13 +344,13 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
 #[test]
 #[ignore = "requires pinned Dolt, Git, local TCP and Linux pidfds"]
 fn draft_links_guard_both_ends_and_recover() {
-    let mut d = Device::new("links");
+    let d = Device::new("links");
     let root = d.fixture.dir("workspace");
     let workspace = seed(&d, &root);
     let cwd = d.repo.clone();
     let state = d.fixture.0.join("state/hive/workspaces").join(&workspace);
     let marker = state.join("pending-request.json");
-    let scope = format!("issue:{ISSUE}");
+    let scope = format!("task:{ISSUE}");
     let area_scope = format!("area:{AREA}");
     let prepare = |d: &Device, port: &str| {
         connect(d, &cwd, &root, &workspace, port);
@@ -329,77 +363,49 @@ fn draft_links_guard_both_ends_and_recover() {
         let request = file.decision(
             d,
             &status(d, &cwd, AGENT),
-            "artifact.create-for-issue",
+            "artifact.create-for-task",
             "allow",
         );
         assert_eq!(issue(d, &cwd, ISSUE)["revision"], REV);
         (file, request)
     };
-    // Exercise explicit stop/start against an older reviewed installation
-    // when supplied. Never change or grant privileges on the running server.
+    // The previous binary understands storage 4 but lacks INSERT on task_schemas.
+    // Prepare both drafts with the current CLI and retry unchanged after stop/start.
     let prior = std::env::var_os("HIVE_PREVIOUS_TEST_BIN").map(|bin| {
-        let current = std::mem::replace(&mut d.binary, bin.into());
-        let prepared = with_running(&d, &root, |port| {
-            let run = |args: &[&str], code: i32| {
-                response(
-                    d.command(&current, &cwd)
-                        .arg("--json")
-                        .args(args)
-                        .output()
-                        .unwrap(),
-                    code,
-                )
-            };
-            let args = [
-                "config",
-                "setup",
-                "--workspace",
-                path(&root),
-                "--workspace-id",
-                &workspace,
-                "--database",
-                "db",
-                "--port",
-                port,
-                "--area",
-                AREA,
-                "--project",
-                PROJECT,
-            ];
-            run(&args, 0);
-            let output = run(
-                &[
-                    "draft", "new", "artifact", "--title", "Evidence", "--scope", &scope,
-                ],
-                0,
-            );
-            let file = File {
-                path: cwd.join(text(&output["data"]["path"])),
-                request: text(&output["data"]["request_id"]).into(),
-            };
-            file.edit(|_| {}, "# Evidence\n");
-            let request = file.decision(
-                &d,
-                &run(&["draft", "status", "--actor", ACTOR], 0),
-                "artifact.create-for-issue",
-                "allow",
-            );
-            let failure = run(&["draft", "apply", "--actor", ACTOR, "--item", &request], 7);
-            assert_eq!(failure["error"]["code"], "RUNTIME_UNAVAILABLE", "{failure}");
-            assert!(text(&failure["error"]["message"]).contains("workspace stop"));
+        let old = Device {
+            binary: bin.into(),
+            ..d.clone()
+        };
+        with_running(&old, &root, |port| {
+            let link = prepare(&d, port);
+            let task = File::new_lite_task(&d, &cwd, "Grant check");
+            let request = task.decision(&d, &status(&d, &cwd, AGENT), "task.create", "allow");
+            let before = d.hive(&cwd, &["task", "show", ISSUE], 0);
+            let failed = apply(&d, &cwd, &[], &[&request], 7);
+            let error = &failed[0]["error"];
+            assert_eq!(error["code"], "RUNTIME_UNAVAILABLE", "{failed}");
+            let message = text(&error["message"]);
+            assert!(message.contains("Task create writer grants"), "{message}");
+            assert!(message.contains("workspace stop") && message.contains("workspace start"));
             assert!(!marker.exists());
-            assert_eq!(issue(&d, &cwd, ISSUE)["revision"], REV);
-            (file, request)
-        });
-        d.binary = current;
-        prepared
+            assert_eq!(d.hive(&cwd, &["task", "show", ISSUE], 0), before);
+            (link, request)
+        })
     });
     let (request, receipt, prior_item, denied) = with_running(&d, &root, |port| {
-        let (file, request) = prior.unwrap_or_else(|| prepare(&d, port));
+        let (file, request) = if let Some((link, retry)) = prior {
+            let created = apply(&d, &cwd, &[], &[&retry], 0);
+            assert_eq!(created[0]["outcome"], "confirmed");
+            assert_eq!(created[0]["result"]["number"], 2);
+            assert_eq!(issue(&d, &cwd, "#2")["schema"]["name"], "hivetask-rpi-lite");
+            link
+        } else {
+            prepare(&d, port)
+        };
         let deny = file.decision(
             &d,
             &status(&d, &cwd, AGENT),
-            "artifact.create-for-issue",
+            "artifact.create-for-task",
             "deny",
         );
         let blocked = apply(&d, &cwd, AGENT, &[&deny], 7);
@@ -413,7 +419,7 @@ fn draft_links_guard_both_ends_and_recover() {
         let stale_request = stale.decision(
             &d,
             &status(&d, &cwd, AGENT),
-            "artifact.create-for-issue",
+            "artifact.create-for-task",
             "allow",
         );
         let created = apply(&d, &cwd, AGENT, &[&request], 0);
@@ -422,7 +428,7 @@ fn draft_links_guard_both_ends_and_recover() {
         let new_revision = &issue(&d, &cwd, ISSUE)["revision"];
         assert_ne!(new_revision, REV);
         assert_eq!(result["target_revision"], *new_revision);
-        assert_eq!(result["issue_id"], ISSUE);
+        assert_eq!(result["task_id"], ISSUE);
         assert_eq!(
             apply(&d, &cwd, AGENT, &[&stale_request], 5)[0]["error"]["code"],
             "STALE_REVISION"
@@ -447,7 +453,7 @@ fn draft_links_guard_both_ends_and_recover() {
         let save = update.decision(
             &d,
             &status(&d, &cwd, AGENT),
-            "artifact.update-for-issue",
+            "artifact.update-for-task",
             "allow",
         );
         assert_eq!(
@@ -478,13 +484,13 @@ fn draft_links_guard_both_ends_and_recover() {
         let bare = text(&saved[1]["result"]["artifact_id"]);
         let attach = File::open(&d, &cwd, &["edit", "artifact", bare]);
         attach.edit(
-            |h| h["link"] = json!({"type":"issue","id":ISSUE,"revision":new_revision}),
+            |h| h["link"] = json!({"type":"task","id":ISSUE,"revision":new_revision}),
             "",
         );
         let pending = status(&d, &cwd, AGENT);
         assert_eq!(attach.item(&pending)["changes"], json!(["link"]));
-        let add = attach.decision(&d, &pending, "artifact.link-issue", "allow");
-        let deny = attach.decision(&d, &pending, "artifact.link-issue", "withdrawn");
+        let add = attach.decision(&d, &pending, "artifact.link-task", "allow");
+        let deny = attach.decision(&d, &pending, "artifact.link-task", "withdrawn");
         assert_eq!(
             apply(&d, &cwd, AGENT, &[&deny], 7)[0]["error"]["code"],
             "AUTHORITY_UNVERIFIED"
@@ -558,7 +564,8 @@ fn draft_links_guard_both_ends_and_recover() {
             assert!(
                 diagnostic
                     .lines()
-                    .any(|line| line == format!("{uuid} {outcome}"))
+                    .any(|line| line == format!("{uuid} {outcome}")),
+                "missing {uuid} {outcome} in {diagnostic:?}"
             );
             assert!(!diagnostic.contains(path));
             assert!(!report.to_string().contains(path));
@@ -604,7 +611,15 @@ fn draft_scope_base_and_body_must_match_review() {
         let alternate = d.hive(
             cwd,
             &[
-                "draft", "new", "issue", "--title", "Other", "--area", OTHER_AREA,
+                "draft",
+                "new",
+                "task",
+                "--builtin",
+                "hivetask-rpi-lite",
+                "--title",
+                "Other",
+                "--area",
+                OTHER_AREA,
             ],
             0,
         );
@@ -689,7 +704,7 @@ fn draft_scope_base_and_body_must_match_review() {
         let updated = d.hive(cwd, &["artifact", "show", id, "--scope", &area], 0);
         assert_eq!(updated["data"]["artifact"]["body"], "Third");
 
-        let large = File::open(&d, cwd, &["new", "issue", "--title", "Large"]);
+        let large = File::new_lite_task(&d, cwd, "Large");
         large.edit(
             |h| h["acceptance_criteria"] = json!("More"),
             &"x".repeat(256 * 1024),
@@ -809,7 +824,7 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
     let (valid, original, invalid) = with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
         let prepare = || {
-            let file = File::open(&d, cwd, &["new", "issue", "--title", "Compare totals"]);
+            let file = File::new_lite_task(&d, cwd, "Compare totals");
             if with_criteria {
                 file.edit(
                     |h| h["acceptance_criteria"] = json!("Totals match"),
@@ -821,8 +836,8 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
         let first = prepare();
         let second = prepare();
         let review = status(&d, cwd, AGENT);
-        let valid = first.decision(&d, &review, "issue.create", "allow");
-        let invalid = second.decision(&d, &review, "issue.create", "allow");
+        let valid = first.decision(&d, &review, "task.create", "allow");
+        let invalid = second.decision(&d, &review, "task.create", "allow");
         let original = apply(&d, cwd, AGENT, &[&valid], 0);
         assert_eq!(original[0]["outcome"], "confirmed");
         assert_eq!(original[0]["result"]["number"], 2);
@@ -840,7 +855,8 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
     // synthetic database. Only its recorded base violates the creation guard.
     let (id, decision) = invalid.split_once('=').unwrap();
     let approved: Value = serde_json::from_slice(&fs::read(decision).unwrap()).unwrap();
-    let evidence = &approved["evidence"];
+    let mut evidence = approved["evidence"].clone();
+    evidence["operation"] = json!("issue.create");
     let fingerprint = text(&evidence["fingerprint"]);
     let result =
         json!({"version":1, "issue_id":ABSENT, "area_id":AREA, "number":3, "issue_revision":REV});
@@ -849,6 +865,8 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
          INSERT INTO issues (id, number, area_id, title, body, type, status, acceptance_criteria, revision, created_at, updated_at)
          SELECT '{ABSENT}', 3, area_id, title, body, type, status, acceptance_criteria, '{REV}', @stamp, @stamp
          FROM issues WHERE number = 2;
+         INSERT INTO task_schemas SELECT '{ABSENT}', schema_json FROM task_schemas
+            WHERE issue_id = (SELECT id FROM issues WHERE number = 2);
          UPDATE workspace_counters SET next_value = 4 WHERE name = 'issue_number';
          INSERT INTO operation_receipts (request_id, kind, actor_ref, fingerprint, authorization_ref, workflow_evidence_json, base_commit, result_json, created_at)
          VALUES ('{id}', 'issue.create', '{ACTOR}', '{fingerprint}', 'fixture-reviewed', '{evidence}', DOLT_HASHOF('HEAD'), '{result}', @stamp);
@@ -897,6 +915,8 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
 mod named;
 #[path = "draft/receipts.rs"]
 mod receipts;
+#[path = "draft/task_creation.rs"]
+mod task_creation;
 
 #[test]
 #[ignore = "requires pinned Dolt, Git, local TCP and Linux pidfds"]
@@ -907,12 +927,12 @@ fn routine_drafts_bind_caller_and_recover_lost_acknowledgment() {
     let cwd = &d.repo;
     let (created, request) = with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
-        let task = File::open(&d, cwd, &["new", "issue", "--title", "Check totals"]);
+        let task = File::new_lite_task(&d, cwd, "Check totals");
         task.edit(
             |h| h["acceptance_criteria"] = json!("Totals agree"),
             "Compare values.",
         );
-        let scope = format!("issue:{ISSUE}");
+        let scope = format!("task:{ISSUE}");
         let report = File::open(
             &d,
             cwd,
@@ -989,7 +1009,7 @@ fn routine_drafts_bind_caller_and_recover_lost_acknowledgment() {
         );
         // The marker represents a lost response to the last commit. No
         // subsequent request can be published until it is reconciled.
-        let final_task = File::open(&d, cwd, &["new", "issue", "--title", "Write report"]);
+        let final_task = File::new_lite_task(&d, cwd, "Write report");
         final_task.edit(|_| {}, "Document verified totals.");
         let final_result = apply(&d, cwd, AGENT, &[&final_task.request], 0);
         (final_result[0].clone(), final_task.request)

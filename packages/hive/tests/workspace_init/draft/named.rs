@@ -20,7 +20,7 @@ fn tasks(d: &Device, root: &Path) -> String {
 }
 
 fn named(d: &Device, task: &str, name: &str, body: &str) -> File {
-    let scope = format!("issue:{task}");
+    let scope = format!("task:{task}");
     let file = File::open(
         d,
         &d.repo,
@@ -28,7 +28,16 @@ fn named(d: &Device, task: &str, name: &str, body: &str) -> File {
             "new", "artifact", "--title", "Report", "--scope", &scope, "--name", name,
         ],
     );
-    file.edit(|h| assert_eq!(h["link"]["name"], name), body);
+    file.edit(
+        |h| {
+            assert_eq!(h["version"], 2);
+            assert_eq!(h["record"], "artifact");
+            assert_eq!(h["link"]["type"], "task");
+            assert_eq!(h["link"]["name"], name);
+            assert!(h.get("schema").is_none());
+        },
+        body,
+    );
     file
 }
 
@@ -37,7 +46,7 @@ fn approve(d: &Device, file: &File, operation: &str) -> String {
 }
 
 fn save(d: &Device, file: &File) -> Value {
-    let decision = approve(d, file, "artifact.create-for-issue");
+    let decision = approve(d, file, "artifact.create-for-task");
     let saved = apply(d, &d.repo, &[], &[&decision], 0);
     assert_eq!(saved[0]["outcome"], "confirmed");
     saved[0].clone()
@@ -50,7 +59,7 @@ fn bound(name: &str, write: &Value) -> Value {
 
 fn read(d: &Device, task: &str, write: &Value) -> Value {
     let result = &write["result"];
-    let scope = format!("issue:{task}");
+    let scope = format!("task:{task}");
     let id = text(&result["artifact_id"]);
     let show = d.hive(&d.repo, &["artifact", "show", id, "--scope", &scope], 0);
     let artifact = &show["data"]["artifact"];
@@ -82,7 +91,7 @@ fn names_belong_to_one_task_and_never_follow_titles() {
                     "--title",
                     "Report",
                     "--scope",
-                    &format!("issue:{task}"),
+                    &format!("task:{task}"),
                     "--name",
                     name,
                 ],
@@ -90,7 +99,7 @@ fn names_belong_to_one_task_and_never_follow_titles() {
                 "INVALID_ARGUMENT",
             );
         }
-        let scope = format!("issue:{ISSUE}");
+        let scope = format!("task:{ISSUE}");
         let ordinary = File::open(
             &d,
             cwd,
@@ -135,14 +144,14 @@ fn competing_first_writes_bind_once_and_recheck_current_scope() {
     let cwd = &d.repo;
     let root = d.fixture.dir("workspace");
     let workspace = tasks(&d, &root);
-    let scope = format!("issue:{ISSUE}");
+    let scope = format!("task:{ISSUE}");
     let (id, edit) = with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
         let first = named(&d, ISSUE, "plan.md", "First");
         let other = named(&d, ISSUE, "plan.md", "Competing");
         let review = status(&d, cwd, &[]);
         let items =
-            [&first, &other].map(|f| f.decision(&d, &review, "artifact.create-for-issue", "allow"));
+            [&first, &other].map(|f| f.decision(&d, &review, "artifact.create-for-task", "allow"));
         // Both pass preflight against one revision, then take the writer lock separately.
         let batch = apply(&d, cwd, &[], &[&items[0], &items[1]], 5);
         assert_eq!(batch[0]["outcome"], "confirmed");
@@ -166,7 +175,7 @@ fn competing_first_writes_bind_once_and_recheck_current_scope() {
         edit.edit(|_| {}, "Must not be written");
         (
             id.to_owned(),
-            approve(&d, &edit, "artifact.update-for-issue"),
+            approve(&d, &edit, "artifact.update-for-task"),
         )
     });
 
@@ -211,7 +220,7 @@ fn review_revises_the_same_plan_and_preserves_the_original_commit() {
     let root = d.fixture.dir("workspace");
     let workspace = tasks(&d, &root);
     let cwd = &d.repo;
-    let scope = format!("issue:{ISSUE}");
+    let scope = format!("task:{ISSUE}");
     let (first, finding) = with_running(&d, &root, |port| {
         connect(&d, cwd, &root, &workspace, port);
         let plan = named(&d, ISSUE, "plan.md", "# Compare by batch");
@@ -228,7 +237,7 @@ fn review_revises_the_same_plan_and_preserves_the_original_commit() {
         let edit = |body: &str| {
             let f = File::open(&d, cwd, &["edit", "artifact", id, "--scope", &scope]);
             f.edit(|_| {}, body);
-            approve(&d, &f, "artifact.update-for-issue")
+            approve(&d, &f, "artifact.update-for-task")
         };
         let update = edit("# Compare by source ID across retries");
         let stale = edit("Obsolete change");
@@ -238,14 +247,14 @@ fn review_revises_the_same_plan_and_preserves_the_original_commit() {
             saved["result"]["artifact_revision"],
             first["result"]["artifact_revision"]
         );
-        let before = d.hive(cwd, &["issue", "show", ISSUE], 0);
+        let before = d.hive(cwd, &["task", "show", ISSUE], 0);
         assert_eq!(
             apply(&d, cwd, &[], &[&stale], 5)[0]["error"]["code"],
             "STALE_REVISION"
         );
-        assert_eq!(before, d.hive(cwd, &["issue", "show", ISSUE], 0));
+        assert_eq!(before, d.hive(cwd, &["task", "show", ISSUE], 0));
         assert_eq!(
-            before["data"]["issue"]["documents"],
+            before["data"]["task"]["documents"],
             json!([bound("review.md", &finding), bound("plan.md", saved)])
         );
         assert_eq!(
@@ -275,7 +284,7 @@ fn named_backup_retains_bindings_and_invalid_positions_fail_closed() {
     let plan = with_running(&d, &root, |port| {
         connect(&d, &d.repo, &root, &workspace, port);
         let draft = named(&d, ISSUE, "plan.md", "Measure each unit");
-        let approval = approve(&d, &draft, "artifact.create-for-issue");
+        let approval = approve(&d, &draft, "artifact.create-for-task");
         draft.edit(
             |h| {
                 h["link"]["name"] = json!("review.md");
@@ -311,7 +320,7 @@ fn named_backup_retains_bindings_and_invalid_positions_fail_closed() {
     d.sql(&root, "UPDATE task_artifacts SET document_index=2;
         CALL DOLT_COMMIT('-am','Out of range fixture','--author','Fixture <fixture@example.invalid>');");
     with_running(&d, &root, |_| {
-        d.error(&d.repo, &["issue", "show", ISSUE], 4, "INVALID_RECORD");
+        d.error(&d.repo, &["task", "show", ISSUE], 4, "INVALID_RECORD");
         let checked = d.hive(&d.repo, &["validate", "--all"], 4);
         assert!(
             checked.to_string().contains("INVALID_TASK_DOCUMENT"),
@@ -319,3 +328,6 @@ fn named_backup_retains_bindings_and_invalid_positions_fail_closed() {
         );
     });
 }
+
+#[path = "task_acceptance.rs"]
+mod task_acceptance;
