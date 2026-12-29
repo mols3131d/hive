@@ -463,6 +463,51 @@ td {
 :where(.area-tree) a:hover {
   background: #edf5ef;
 }
+.task-lookup {
+  display: grid;
+  grid-template-columns: auto minmax(4rem, 7rem) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.task-lookup label,
+.task-lookup span {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.task-lookup span {
+  grid-column: 1 / -1;
+  color: #8a3429;
+}
+.artifact-filter {
+  align-items: end;
+  border-bottom: 1px solid var(--edge);
+}
+.artifact-filter label {
+  min-width: 0;
+  width: min(100%, 32rem);
+}
+.artifact-filter .muted {
+  padding-block: 8px;
+}
+.report-origin,
+.panel-header {
+  flex-wrap: wrap;
+}
+.report-origin a,
+.report-origin span,
+.record-context dd,
+.item-link b,
+.item-link small {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.filters label,
+.heading-actions {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .area-tree a span {
   font-size: 0.83rem;
   font-weight: 450;

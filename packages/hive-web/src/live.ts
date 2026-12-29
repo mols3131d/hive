@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ZodType } from "zod";
+import type { ScopeKind } from "./artifact-scope";
 import type { HiveSession } from "./live-contract";
 
 export function readMessage(error: string) {
@@ -66,13 +67,20 @@ export function useLiveRead<T>(
   path: string | null,
   schema: ZodType<T>,
   scopes: string[] = [],
+  kind?: ScopeKind,
 ) {
-  const [result, setResult] = useState<{ url: string; result: Result<T> }>();
+  const [result, setResult] = useState<{
+    url: string;
+    token: string;
+    result: Result<T>;
+  }>();
   const query = new URLSearchParams({ commit: session?.commit ?? "" });
+  if (kind && kind !== "task") query.set("kind", kind);
   for (const scope of scopes) query.append("scope", scope);
   const url = session && path ? `/api/${path}?${query}` : null;
   const token = session?.token;
-  if (result && result.url !== url) setResult(undefined);
+  if (result && (result.url !== url || result.token !== token))
+    setResult(undefined);
   useEffect(() => {
     if (!url || !token) return;
     const request = new AbortController();
@@ -80,15 +88,18 @@ export function useLiveRead<T>(
       .then((response) => readJson(response, schema))
       .then(
         (data) => {
-          if (!request.signal.aborted) setResult({ url, result: { data } });
+          if (!request.signal.aborted)
+            setResult({ url, token, result: { data } });
         },
         (error: unknown) => {
           if (!request.signal.aborted)
-            setResult({ url, result: { error: errorCode(error) } });
+            setResult({ url, token, result: { error: errorCode(error) } });
         },
       );
     return () => request.abort();
   }, [url, token, schema]);
 
-  return result?.url === url ? result?.result : undefined;
+  return result?.url === url && result?.token === token
+    ? result?.result
+    : undefined;
 }

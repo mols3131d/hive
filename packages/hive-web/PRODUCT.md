@@ -32,7 +32,11 @@ prepared by agents. Hive still checks each operation the developer requests.
 
 ## Capabilities and Constraints
 
-Web support is planned. Use the current CLI commands as the coverage baseline.
+The browser reads Task schemas, Skills and Markdown from Hive. A missing
+or disabled Skill must leave authorized documents readable. Let developers
+browse Area and Project documents without selecting a Task.
+
+Use the current CLI commands as the coverage baseline.
 Track missing operations separately from requests to extend Hive itself.
 For each supported operation, verify that the browser and CLI agree on the
 selected scope, permissions, required approvals, resulting state and failures.

@@ -1,0 +1,101 @@
+.task-workflow {
+  margin-block-end: 15px;
+  padding-block-end: 13px;
+  border-block-end: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.task-workflow header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-block-end: 12px;
+}
+
+.task-workflow :where(header) bdi {
+  font-weight: 650;
+}
+
+.task-workflow bdi {
+  white-space: break-spaces;
+}
+
+.workflow-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 12px 28px;
+  font-size: 0.94rem;
+}
+
+.workflow-groups h3 {
+  margin: 0 0 4px;
+  padding-block-end: 5px;
+  border-block-end: 1px solid var(--edge);
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.workflow-groups ul,
+.workflow-groups ol {
+  padding: 0;
+  margin: 0;
+}
+
+.workflow-groups ul {
+  list-style: none;
+}
+
+.workflow-groups ol {
+  padding-inline-start: 1.6rem;
+}
+
+.workflow-groups li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.workflow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 36px;
+  padding: 5px 3px;
+}
+
+.workflow-row bdi {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+a.workflow-row {
+  border-radius: 6px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+a.workflow-row bdi {
+  text-decoration: underline;
+}
+
+a.workflow-row:is(:hover, :focus-visible) {
+  background: var(--active);
+}
+
+.workflow-status {
+  display: grid;
+  text-align: end;
+  max-inline-size: 50%;
+}
+
+.task-workflow [data-warning="true"] {
+  color: #785b13;
+  font-weight: 650;
+}
+
+@media (pointer: coarse) {
+  a.workflow-row {
+    min-block-size: 44px;
+  }
+}

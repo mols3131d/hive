@@ -12,6 +12,7 @@ import {
   maxAdditionalScopes,
   planningInput,
   recordId,
+  reportKind,
   requestId,
 } from "../src/live-contract.ts";
 import { connectHive, ReadError } from "./hive.mjs";
@@ -81,6 +82,7 @@ async function main() {
       "hive-bin": { type: "string" },
       "dev-bundle": { type: "string" },
       actor: { type: "string" },
+      "host-skill": { type: "string", multiple: true },
       port: { type: "string", default: "4174" },
     },
   });
@@ -135,7 +137,12 @@ async function main() {
     realpath(workspaceInput),
     realpath(hiveInput),
   ]);
-  const hive = await connectHive(binary, workspace, actor?.trim());
+  const hive = await connectHive(
+    binary,
+    workspace,
+    actor?.trim(),
+    values["host-skill"],
+  );
   if (bundle && !hive.development) {
     throw new Error("Development bundles require a development workspace.");
   }
@@ -262,13 +269,17 @@ async function main() {
         json(response, 400, { error: "INVALID_REQUEST" });
         return;
       }
+      const kinds = parameters.getAll("kind");
+      const kind = reportKind.safeParse(kinds[0] ?? "task");
+      if (!kind.success || kinds.length > 1)
+        throw new ReadError("INVALID_REQUEST");
       let result;
       if (action === "project" && !second)
         result = await hive.members(record.data, commit.data);
       else if (action === "task" && !second)
         result = await hive.task(record.data, commit.data);
       else if (action === "reports" && !second)
-        result = await hive.reports(record.data, commit.data);
+        result = await hive.reports(record.data, commit.data, kind.data);
       else if (action === "label" && !second)
         result = await hive.labeledTasks(record.data, commit.data);
       else if (action === "report" && artifact.success) {
@@ -282,6 +293,7 @@ async function main() {
           artifact.data,
           commit.data,
           scopes.data,
+          kind.data,
         );
       } else {
         json(response, 404, { error: "NOT_FOUND" });

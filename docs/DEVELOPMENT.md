@@ -44,6 +44,8 @@ npm run preview -w hive-web -- --port 4173 --strictPort
 Open the loopback URL printed by Vite in a browser. The demo uses synthetic
 records and keeps changes in that browser's storage. It can create Areas and
 Projects, add an existing Task to a Project and open linked Markdown.
+Open **Tasks** and enter `#42` for RPI, `#37` for a custom schema or `#28`
+for a disabled Lite pair. Use **Artifacts** to browse by direct link.
 
 Start a registered Hive workspace as in the
 [WSL2 runbook](guides/wsl2.md#start-inspect-and-stop). Build Hive from this
@@ -62,6 +64,15 @@ with Linux `flock` available to enable direct Area creation, Project creation, a
 Task to a Project. Use a trusted single-user environment because local
 processes can reach the loopback port. Use a disposable workspace to try
 the workflow. `--port` selects another loopback port.
+
+To supply observations from a host, append one `--host-skill STATE:NAME`
+per Skill to the launcher command, for example
+`--host-skill missing:accessibility-review`. States are `loaded`, `missing`,
+`conflict` and `version-mismatch`. Omit unknown observations. Restart the
+launcher to change them. The CLI reads local RPI and Lite settings on each
+Task detail request. Reload the page after changing those settings.
+[Task schemas and Skills](architecture/tasks.md) describes how to inspect
+the same definition with the CLI.
 
 The launcher also accepts `HIVE_WEB_WORKSPACE`, `HIVE_WEB_BIN`, and
 `HIVE_WEB_ACTOR` in the launch environment. It keeps unresolved requests

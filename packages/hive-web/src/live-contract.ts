@@ -14,11 +14,8 @@ export const taskNumber = z
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
 export const commitId = z.string().regex(/^[0-9a-v]{32}$/);
-export const additionalScope = z.templateLiteral([
-  z.enum(["area", "project", "task", "resource"]),
-  ":",
-  recordId,
-]);
+export const reportKind = z.enum(["area", "project", "task", "resource"]);
+export const additionalScope = z.templateLiteral([reportKind, ":", recordId]);
 export const maxAdditionalScopes = 99;
 export const taskStatus = z.enum([
   "backlog",
@@ -74,7 +71,39 @@ export const membersSchema = z.object({
   tasks: z.array(recordId),
   truncated: z.boolean(),
 });
+export const taskDefinition = z.strictObject({
+  name: z.string().min(1),
+  artifacts: z.array(z.string().endsWith(".md")).min(1),
+  skills: z.array(z.string().min(1)).min(1),
+});
+export const hostStatus = z.enum([
+  "loaded",
+  "missing",
+  "conflict",
+  "version-mismatch",
+]);
+const documentState = z.discriminatedUnion("state", [
+  z.strictObject({
+    name: z.string(),
+    state: z.literal("bound"),
+    artifactId: recordId,
+    revision,
+  }),
+  z.strictObject({
+    name: z.string(),
+    state: z.enum(["unwritten", "restricted"]),
+  }),
+]);
+const taskWorkflow = z.object({
+  schema: taskDefinition,
+  documents: z.array(documentState).nullable(),
+  disabledSkills: z.array(z.string()),
+  hostSkills: z.array(z.object({ name: z.string(), status: hostStatus })),
+});
+export type TaskWorkflow = z.infer<typeof taskWorkflow>;
+
 export const taskDetailSchema = z.object({
+  workflow: taskWorkflow.nullable(),
   body: z.string().nullable(),
   acceptanceCriteria: z.string().nullable(),
   projects: z.array(recordId),
