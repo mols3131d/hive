@@ -6,13 +6,13 @@ use super::{CommonOptions, DoltTargetArgs, ListArgs, add_leaf_options, parse_slu
 
 #[derive(Subcommand)]
 pub(crate) enum BotCommand {
-    /// Register a Queen from a reviewed, committed Soul.
+    /// Register a Bot from a reviewed, committed Soul.
     #[command(skip)]
     Register(BotRegisterArgs),
-    /// Retire an execution-reconciled Queen.
+    /// Retire an execution-reconciled Bot.
     #[command(skip)]
     Retire(BotRetireArgs),
-    /// List registered Queens.
+    /// List registered Bots.
     List {
         #[command(flatten)]
         page: ListArgs,
@@ -60,9 +60,9 @@ pub(crate) struct BotRegisterArgs {
 
 #[derive(Args)]
 pub(crate) struct BotRetireArgs {
-    /// Exact lowercase Queen UUIDv7.
+    /// Exact lowercase Bot UUIDv7.
     pub(crate) bot_id: String,
-    /// Expected active Queen revision.
+    /// Expected active Bot revision.
     #[arg(long)]
     pub(crate) if_match: String,
     #[arg(long)]
@@ -96,11 +96,10 @@ impl BotCommand {
 pub(super) fn add_commands(cli: clap::Command) -> clap::Command {
     cli.mut_subcommand("bot", |bot| {
         bot.subcommand(add_leaf_options(BotRegisterArgs::augment_args(
-            clap::Command::new("register")
-                .about("Register a Queen from a reviewed, committed Soul."),
+            clap::Command::new("register").about("Register a Bot from a reviewed, committed Soul."),
         )))
         .subcommand(add_leaf_options(BotRetireArgs::augment_args(
-            clap::Command::new("retire").about("Retire an execution-reconciled Queen."),
+            clap::Command::new("retire").about("Retire an execution-reconciled Bot."),
         )))
     })
 }

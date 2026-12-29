@@ -259,7 +259,7 @@ fn verify_scan(
     components: &[&OsStr],
     original: Option<DirectoryVersion>,
 ) -> Result<(), HiveError> {
-    // A parent can move while the original Queen descriptor and timestamps
+    // A parent can move while the original Bot descriptor and timestamps
     // remain valid. Resolve the same selection again from the anchored root.
     let current = root
         .open_directory(components)
@@ -345,21 +345,21 @@ fn read_error() -> HiveError {
 fn scan_limit() -> HiveError {
     HiveError::new(
         ErrorCode::ContextLimit,
-        "The Queen's conversation metadata scan exceeds its limit.",
+        "The Bot's conversation metadata scan exceeds its limit.",
     )
 }
 
 fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleCursor,
-        "The conversation cursor is invalid for the selected workspace, Queen, query, or published metadata.",
+        "The conversation cursor is invalid for the selected workspace, Bot, query, or published metadata.",
     )
 }
 
 fn changed() -> HiveError {
     HiveError::new(
         ErrorCode::ConcurrentChange,
-        "The Queen's conversation directory changed during the scan.",
+        "The Bot's conversation directory changed during the scan.",
     )
 }
 
@@ -401,26 +401,26 @@ mod tests {
                 serde_json::to_value(error).unwrap(),
                 json!({
                     "code": "CONCURRENT_CHANGE",
-                    "message": "The Queen's conversation directory changed during the scan.",
+                    "message": "The Bot's conversation directory changed during the scan.",
                 })
             );
         };
         for parent in 0..=2 {
             let case = fixture.0.join(parent.to_string());
             let workspace = case.join("private-workspace-fixture");
-            let queen = workspace.join("conversations/bots").join(bot);
+            let bot_dir = workspace.join("conversations/bots").join(bot);
             let root = {
                 fs::create_dir_all(&workspace).unwrap();
                 ScopedDirectory::open_absolute(&workspace).unwrap()
             };
             let root_identity = root.file_identity().unwrap();
             verify_scan(&root, root_identity, &components, None).unwrap();
-            fs::create_dir_all(&queen).unwrap();
+            fs::create_dir_all(&bot_dir).unwrap();
             assert_redacted_change(
                 verify_scan(&root, root_identity, &components, None).unwrap_err(),
             );
             fs::write(
-                queen.join(format!("{conversation}.md")),
+                bot_dir.join(format!("{conversation}.md")),
                 b"private-fixture-content",
             )
             .unwrap();
@@ -428,10 +428,10 @@ mod tests {
             let original = directory_version(&directory).unwrap();
             assert_eq!(published_ids(&directory).unwrap(), [conversation]);
 
-            let replaced = queen.ancestors().nth(parent + 1).unwrap();
+            let replaced = bot_dir.ancestors().nth(parent + 1).unwrap();
             let displaced = case.join("private-displaced-fixture");
             fs::rename(replaced, &displaced).unwrap();
-            fs::create_dir_all(&queen).unwrap();
+            fs::create_dir_all(&bot_dir).unwrap();
             assert_eq!(directory_version(&directory).unwrap(), original);
             assert_redacted_change(
                 verify_scan(&root, root_identity, &components, Some(original)).unwrap_err(),

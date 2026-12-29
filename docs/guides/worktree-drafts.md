@@ -10,7 +10,7 @@ Run inside the connected root or a child directory. Use `--work-root PATH` for a
 
 ## Start a file
 
-The commands below use operator mode. Supply the actor reference actually assigned to the work. Agents must also prefix **each draft** command with their assigned invocation options, for example `hive --agent --json draft status --actor "$actor"` for a Drone. Only an explicitly assigned Overlord or Queen may add `--agent-role overlord` or `--agent-role queen` after `--agent`.
+The examples use operator mode unless marked with `--agent`. Agents must include `--agent` on **every draft command**, including `new`, `edit`, `status` and `apply`. For example, run `hive --agent --json draft status --actor "$actor"` with the assigned actor.
 
 ```sh
 hive --json draft new issue --kind task --title "Compare totals"
@@ -50,16 +50,16 @@ An Area link uses `"type": "area"` with the Area's own ID and revision. Leave an
 
 ## Review and apply
 
-Run `hive --json draft status --actor "$actor"`. Inspect `data.items` for each path, request UUID, changed fields and state. Compare the local content with the selected record. A pending `add` or `edit` includes a request with a binding, content digests and expected effect. `unchanged` needs no write. Resolve any `blocked` or `conflict` item first. A matching stored fingerprint shows as `recorded`. Only an authorized replay verifies the stored result, evidence and committed outcome. An unreadable receipt blocks inspection of that item. Apply checks the role and any required decision first. A missing required decision or denied decision still fails that request, even if the stored receipt is damaged.
+Run `hive --json draft status --actor "$actor"`. Inspect `data.items` for each path, request UUID, changed fields and state. Compare the local content with the selected record. A pending `add` or `edit` includes a request with a binding, content digests and expected effect. `unchanged` needs no write. Resolve any `blocked` or `conflict` item first. A matching stored fingerprint shows as `recorded`. Only an authorized replay verifies the stored result, evidence and committed outcome. An unreadable receipt blocks inspection of that item. Apply checks the caller, actor, scope and any required decision first. A missing required decision or denied decision still fails that request, even if the stored receipt is damaged.
 
-For routine work, assigned agents can apply permitted items by UUID without decision files. For example, an assigned Overlord can apply an Issue and an Artifact in order.
+For routine work, assigned agents can apply permitted items by UUID without decision files. For example, apply an Issue and an Artifact in order.
 
 ```sh
-hive --agent --agent-role overlord --json draft apply --actor "$actor" \
+hive --agent --json draft apply --actor "$actor" \
   --item "$first_request" --item "$second_request"
 ```
 
-For operator mode or explicit reviewed writes, an operator or trusted host reviews each exact request separately. For each approved item, supply a private JSON decision file containing `decision` set to `allow` and an `evidence` object. Include every field of that item's `request.binding` in the evidence, plus the real `authorization_ref`, `evidence_id`, `revision`, `source_ref`, `issuer_ref`, RFC 3339 `valid_from` and `expires_at`, and `withdrawn` set to false. Keep the evidence outside the draft directories. A preview, role assignment or saved draft grants no approval. Agents must never create their own decision files. [Evidence and fingerprints](../architecture/dolt-mvp-contract.md#worktree-draft-writes)
+For operator mode or explicit reviewed writes, an operator or trusted host reviews each exact request separately. For each approved item, supply a private JSON decision file containing `decision` set to `allow` and an `evidence` object. Include every field of that item's `request.binding` in the evidence, plus the real `authorization_ref`, `evidence_id`, `revision`, `source_ref`, `issuer_ref`, RFC 3339 `valid_from` and `expires_at`, and `withdrawn` set to false. Keep the evidence outside the draft directories. A preview, assignment or saved draft grants no approval. Agents must never create their own decision files. [Evidence and fingerprints](../architecture/dolt-mvp-contract.md#worktree-draft-writes)
 
 Select requests by UUID in the order to execute. Each `--item` pairs one UUID with its own evidence file.
 
@@ -69,13 +69,13 @@ hive --json draft apply --actor "$actor" \
   --item "$second_request=$second_evidence"
 ```
 
-Every role can read and prepare local files. A Drone can preview and apply standalone or Area-linked Artifact changes and edit the body of an Issue-linked Artifact. Writing Issues or adding Issue links requires Overlord or Queen for agent calls. Each item requires valid revisions. An explicit evidence path always selects the reviewed path. Role checks use the invocation's declared role. The host owns assignment and authentication.
+Both callers can prepare local files. Hive applies the [same operation checks](../architecture/dolt-mvp-contract.md#callers-and-routine-work) to each draft and direct request. Before adding an Issue link, verify both the Artifact and the target Issue are in scope. Each item requires valid revisions. An explicit evidence path always selects the reviewed path. The host owns assignment and authentication.
 
 ## Handle conflicts and interruptions
 
 - Each item commits separately. Read `data.items` on success. If a batch fails, check `context.items` for individual results and `error` for the overall failure. In text mode, stderr lists each request UUID and its outcome in selection order.
 - A rejected item shows `failed`. Its record stays unchanged and independent requests can still succeed. If Hive cannot establish a write outcome, the affected request shows `uncertain` and the batch exits with code 8, even after an earlier refusal. Later requests show `not_attempted`. Treat the uncertain request as potentially committed. If an authorized retry cannot verify the stored result or evidence, including its version and contents, preserve the files and any pending marker. Stop and investigate the committed history before retrying. Never issue a fresh ID just to bypass uncertainty.
-- Preserve the original files and IDs. Retry with the same selection, actor, role and any required current evidence. A verified replay returns the original commit and result. If a pending write cannot be reconciled, stop and follow [workspace recovery](../architecture/dolt-workspace-contract.md#workspace-start-stop-and-recovery). Older launches may require an explicit stop and start with the updated binary before an Issue link can be written.
+- Preserve the original files and IDs. Retry with the same selection, actor, caller and any required current evidence. A verified replay returns the original commit and result. If a pending write cannot be reconciled, stop and follow [workspace recovery](../architecture/dolt-workspace-contract.md#workspace-start-stop-and-recovery). Older launches may require an explicit stop and start with the updated binary before an Issue link can be written.
 - On a stale revision, keep the local file. For an existing record, run `draft edit` again to obtain a fresh copy. For a new Artifact with a stale link target, run `draft new artifact` again with the intended `--scope`. Compare both versions, transfer the intended changes manually and refresh the decision for a reviewed write. Never patch just the revision or reuse an accepted request ID for new content.
 - Files remain after success. Move completed files to private storage outside the scanned folders once you have verified their outcomes. Scans allow 64 Markdown files, 8 MiB in total, 768 KiB per file and 4,096 entries per directory including dot entries. Symlinks, hard links and duplicate request IDs cannot select a write. Artifact bodies allow 64 KiB. Issue bodies allow 256 KiB, with a 65,535-byte criteria limit. Changed Issue text together must fit 256 KiB when editing or creating with criteria.
 

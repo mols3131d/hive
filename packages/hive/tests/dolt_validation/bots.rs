@@ -15,19 +15,13 @@ fn insert_bot(admin: &mut Conn, bot_id: &str, slug: &str, display_name: &str, re
 
 #[test]
 #[ignore = "requires the pinned Dolt binary at HIVE_DOLT_BIN"]
-fn validates_committed_queen_registry_and_redacts_malformed_values() {
+fn validates_committed_bot_registry_and_redacts_malformed_values() {
     let fixture = Fixture::start();
     let mut admin = fixture.connect(ADMIN);
-    // Multiple active and retired Queens are valid, and existing issue_claims do not bind bots.
-    insert_bot(&mut admin, &id(0x90), "queen-alpha", "Queen Alpha", false);
-    insert_bot(&mut admin, &id(0x91), "queen-2-beta", "Queen Beta", false);
-    insert_bot(
-        &mut admin,
-        &id(0x92),
-        "queen-retired",
-        "Retired Queen",
-        true,
-    );
+    // Multiple active and retired Bots are valid, and existing issue_claims do not bind bots.
+    insert_bot(&mut admin, &id(0x90), "bot-alpha", "Bot Alpha", false);
+    insert_bot(&mut admin, &id(0x91), "bot-2-beta", "Bot Beta", false);
+    insert_bot(&mut admin, &id(0x92), "bot-retired", "Retired Bot", true);
     commit(&mut admin);
     let valid = fixture.check(0, &mut admin);
     let baseline = storage_state(&mut admin);
@@ -38,12 +32,12 @@ fn validates_committed_queen_registry_and_redacts_malformed_values() {
     let invalid_id = "invalid-bot-id-fixture";
 
     let malformed = [
-        (uuidv4_id.as_str(), "queen-v4-id", "Retired V4 Queen", true),
-        (id93.as_str(), "Queen-Upper", "Upper Slug Queen", false),
-        (id94.as_str(), "queen_under", "Retired Under Queen", true),
-        (id95.as_str(), "queen--double", "Double Hyphen Queen", false),
-        (id96.as_str(), "../queen", "Traversal Queen", false),
-        (uppercase_id.as_str(), "queen-upper-id", "Upper ID", false),
+        (uuidv4_id.as_str(), "bot-v4-id", "Retired V4 Bot", true),
+        (id93.as_str(), "Bot-Upper", "Upper Slug Bot", false),
+        (id94.as_str(), "bot_under", "Retired Under Bot", true),
+        (id95.as_str(), "bot--double", "Double Hyphen Bot", false),
+        (id96.as_str(), "../bot", "Traversal Bot", false),
+        (uppercase_id.as_str(), "bot-upper-id", "Upper ID", false),
         (invalid_id, "bad/slug", "Invalid Bot Row", true),
     ];
     for (bot_id, slug, display_name, retired) in malformed {
@@ -79,13 +73,13 @@ fn validates_committed_queen_registry_and_redacts_malformed_values() {
         invalid_id,
         &uppercase_id,
         &uuidv4_id,
-        "Queen-Upper",
-        "queen_under",
-        "queen--double",
-        "../queen",
+        "Bot-Upper",
+        "bot_under",
+        "bot--double",
+        "../bot",
         "bad/slug",
         "opaque-bot-revision",
-        "Queen Alpha",
+        "Bot Alpha",
     ] {
         assert!(!report_text.contains(sensitive), "{sensitive}");
     }
@@ -147,15 +141,15 @@ fn inspects_committed_bot_metadata_and_pins_page_continuations() {
     let empty = run(&["list"], 0);
     assert_eq!(empty["data"]["items"], json!([]));
     assert_eq!(empty["data"]["next_cursor"], Value::Null);
-    insert_bot(&mut admin, &retired, "queen-retired", "Retired Queen", true);
-    insert_bot(&mut admin, &second, "queen-alpha", "Second Queen", false);
-    insert_bot(&mut admin, &active, "queen-zeta", "First Queen", false);
+    insert_bot(&mut admin, &retired, "bot-retired", "Retired Bot", true);
+    insert_bot(&mut admin, &second, "bot-alpha", "Second Bot", false);
+    insert_bot(&mut admin, &active, "bot-zeta", "First Bot", false);
     // The inherited collation is case-insensitive.
     insert_bot(
         &mut admin,
         &case_mismatched.to_ascii_uppercase(),
-        "queen-invalid",
-        "Malformed Queen",
+        "bot-invalid",
+        "Malformed Bot",
         true,
     );
     commit(&mut admin);
@@ -170,7 +164,7 @@ fn inspects_committed_bot_metadata_and_pins_page_continuations() {
     );
     let malformed = run(&["list", "--status", "retired", "--limit", "1"], 4);
     assert_eq!(malformed["error"]["code"], "INVALID_RECORD");
-    assert!(!malformed.to_string().contains("queen-invalid"));
+    assert!(!malformed.to_string().contains("bot-invalid"));
     assert_eq!(
         run(&["show", &case_mismatched], 3)["error"]["code"],
         "NOT_FOUND"
@@ -191,8 +185,8 @@ fn inspects_committed_bot_metadata_and_pins_page_continuations() {
     assert_eq!(
         first["data"]["items"],
         json!([{
-            "id": active, "slug": "queen-zeta", "display_name": "First Queen",
-            "revision": "opaque-bot-revision", "retired_at": null, "status": "active", "role": "queen"
+            "id": active, "slug": "bot-zeta", "display_name": "First Bot",
+            "revision": "opaque-bot-revision", "retired_at": null, "status": "active"
         }])
     );
     assert_eq!(first["data"]["truncated"], true);
@@ -202,17 +196,11 @@ fn inspects_committed_bot_metadata_and_pins_page_continuations() {
         first
     );
 
-    insert_bot(
-        &mut admin,
-        &staged,
-        "queen-uncommitted",
-        "Staged Queen",
-        false,
-    );
+    insert_bot(&mut admin, &staged, "bot-uncommitted", "Staged Bot", false);
     admin.query_drop("CALL DOLT_ADD('bots')").unwrap();
     admin
         .exec_drop(
-            "UPDATE bots SET display_name = 'Working Queen' WHERE id = ?",
+            "UPDATE bots SET display_name = 'Working Bot' WHERE id = ?",
             (&second,),
         )
         .unwrap();
@@ -221,7 +209,7 @@ fn inspects_committed_bot_metadata_and_pins_page_continuations() {
     let continuation = ["list", "--limit", "1", "--cursor", cursor];
     let next = run(&continuation, 0);
     assert_eq!(next["data"]["items"][0]["id"], second);
-    assert_eq!(next["data"]["items"][0]["display_name"], "Second Queen");
+    assert_eq!(next["data"]["items"][0]["display_name"], "Second Bot");
     assert_eq!(next["data"]["truncated"], false);
     assert_eq!(next["data"]["next_cursor"], Value::Null);
     assert_eq!(run(&["show", &staged], 3)["error"]["code"], "NOT_FOUND");
@@ -251,10 +239,10 @@ fn inspects_only_the_explicit_committed_soul() {
 
     let fixture = Fixture::start_empty();
     let mut admin = fixture.connect(ADMIN);
-    let queen = id(0x90);
+    let bot = id(0x90);
     let workspace = id(1);
     let policy = "c66b3c50150e18426485d134de92c6b311dac125";
-    insert_bot(&mut admin, &queen, "queen-alpha", "Queen Alpha", true);
+    insert_bot(&mut admin, &bot, "bot-alpha", "Bot Alpha", true);
     commit(&mut admin);
     admin.query_drop("UPDATE bots SET slug = 'staged'").unwrap();
     admin.query_drop("CALL DOLT_ADD('bots')").unwrap();
@@ -263,7 +251,7 @@ fn inspects_only_the_explicit_committed_soul() {
 
     let root = fixture.root.join("copy");
     let assets = root.join("assets");
-    let directory = assets.join("bots/queen-alpha");
+    let directory = assets.join("bots/bot-alpha");
     let soul = directory.join("SOUL.md");
     fs::create_dir_all(&directory).unwrap();
     let descriptor = |id: &str| {
@@ -302,11 +290,11 @@ fn inspects_only_the_explicit_committed_soul() {
     fs::write(directory.join("README.md"), "management-only-readme").unwrap();
     fs::write(directory.join("AGENTS.md"), "management-only-agents").unwrap();
     let missing = save();
-    let body = "# Synthetic Queen 기록\r\nKeep exact bytes.";
+    let body = "# Synthetic Bot 기록\r\nKeep exact bytes.";
     fs::write(
         &soul,
         format!(
-            "---\r\nworkspace_id: {workspace}\r\nbot_id: {queen}\r\nslug: queen-alpha\r\nrole: queen\r\n---\r\n{body}"
+            "---\r\nworkspace_id: {workspace}\r\nbot_id: {bot}\r\nslug: bot-alpha\r\nrole: queen\r\n---\r\n{body}"
         ),
     )
     .unwrap();
@@ -346,14 +334,15 @@ fn inspects_only_the_explicit_committed_soul() {
         assert_eq!(storage_state(&mut fixture.connect(ADMIN)), db_before);
         report
     };
-    let inspect = |revision: &str| run(&workspace, &queen, revision);
+    let inspect = |revision: &str| run(&workspace, &bot, revision);
     let report = inspect(&selected);
     assert_eq!(report["data"]["soul"]["body"], body);
     assert_eq!(
         report["data"]["soul"]["path"],
-        "assets/bots/queen-alpha/SOUL.md"
+        "assets/bots/bot-alpha/SOUL.md"
     );
-    assert_eq!(report["data"]["bot"]["id"], queen);
+    assert_eq!(report["data"]["bot"]["id"], bot);
+    assert!(report["data"]["bot"].get("role").is_none());
     assert_eq!(report["data"]["bot"]["status"], "retired");
     assert_eq!(report["context"]["db_commit"], db_before.0);
     assert_eq!(report["context"]["asset_commit"], selected);
@@ -367,12 +356,12 @@ fn inspects_only_the_explicit_committed_soul() {
     );
     assert_eq!(fs::read_to_string(&marker).unwrap(), descriptor(&workspace));
     assert_eq!(
-        run(&id(2), &queen, &selected)["error"]["code"],
+        run(&id(2), &bot, &selected)["error"]["code"],
         "AUTHORITY_UNVERIFIED"
     );
     fs::write(&marker, descriptor(&id(2))).unwrap();
     assert_eq!(
-        run(&id(2), &queen, &selected)["error"]["code"],
+        run(&id(2), &bot, &selected)["error"]["code"],
         "AUTHORITY_UNVERIFIED"
     );
     fs::write(&marker, descriptor(&workspace)).unwrap();

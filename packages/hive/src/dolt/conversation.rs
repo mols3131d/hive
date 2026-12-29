@@ -136,7 +136,7 @@ fn select<'a>(
     snapshot: &mut Snapshot,
     bot_id: &str,
 ) -> Result<Selection<'a>, HiveError> {
-    let queens: Vec<(String, String)> = snapshot.exec_rows(
+    let bots: Vec<(String, String)> = snapshot.exec_rows(
         |commit| {
             format!(
                 "SELECT id, slug FROM bots AS OF '{commit}' WHERE CAST(id AS BINARY) = ? LIMIT 2"
@@ -144,18 +144,18 @@ fn select<'a>(
         },
         (bot_id,),
     )?;
-    let bot_slug = match queens.as_slice() {
+    let bot_slug = match bots.as_slice() {
         [(id, slug)] if id == bot_id && is_slug(slug) => slug,
         [] => {
             return Err(HiveError::new(
                 ErrorCode::NotFound,
-                "The Queen is absent from the committed registry.",
+                "The Bot is absent from the committed registry.",
             ));
         }
         _ => {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The committed Queen identity is invalid.",
+                "The committed Bot identity is invalid.",
             ));
         }
     };
@@ -487,7 +487,7 @@ mod tests {
     const WORKSPACE: &str = "01900000-0000-7000-8000-000000000001";
     const BOT: &str = "01900000-0000-7000-8000-000000000002";
     const CONVERSATION: &str = "01900000-0000-7000-8000-000000000003";
-    const SLUG: &str = "queen-fixture";
+    const SLUG: &str = "bot-fixture";
 
     fn fixture(body: &str, newline: &str) -> String {
         let digest = format!("{:x}", Sha256::digest(body.as_bytes()));

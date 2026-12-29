@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::{CommonOptions, ContextRole, DoltTargetArgs};
+use super::{CommonOptions, DoltTargetArgs};
 
 #[cfg(target_os = "linux")]
 #[derive(Subcommand)]
@@ -38,9 +38,7 @@ pub(crate) struct ReadinessArgs {
     /// Host-approved workflow participant for reference discovery.
     #[arg(long, value_name = "REF")]
     pub(crate) actor: String,
-    #[arg(long, value_enum)]
-    pub(crate) role: ContextRole,
-    /// Registered Queen, when applicable.
+    /// Verify the Soul of this active registered Bot, when selected.
     #[arg(long, value_name = "UUID")]
     pub(crate) bot: Option<String>,
     /// Current Context evidence for Directive receipts only.
@@ -179,7 +177,7 @@ pub(crate) enum BackupCommand {
     Create {
         #[arg(long, value_name = "NEW_DIR")]
         destination: PathBuf,
-        /// Include verified private Queen conversation snapshots.
+        /// Include verified private Bot conversation snapshots.
         #[arg(long)]
         include_conversations: bool,
     },
@@ -189,7 +187,7 @@ pub(crate) enum BackupCommand {
         source: PathBuf,
         #[arg(long, value_name = "EMPTY_DIR")]
         target: PathBuf,
-        /// Restore the private Queen conversations listed in the backup.
+        /// Restore the private Bot conversations listed in the backup.
         #[arg(long)]
         include_conversations: bool,
     },

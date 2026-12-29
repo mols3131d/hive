@@ -142,7 +142,7 @@ pub(crate) fn create(
                     "The staged Dolt backup differs from the selected committed revision.",
                 ));
             }
-            let queens = validate_backup_souls(
+            let bots = validate_backup_souls(
                 &installed,
                 &restored_db,
                 &revision,
@@ -171,7 +171,7 @@ pub(crate) fn create(
                     &workspace.root,
                     &payload_dir,
                     workspace.workspace_id(),
-                    &queens,
+                    &bots,
                 )?)
             } else {
                 None

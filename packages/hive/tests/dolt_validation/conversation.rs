@@ -34,7 +34,7 @@ fn conversation_reads_only_the_explicit_verified_copy() {
     admin
         .exec_drop(
             "INSERT INTO bots (id, slug, display_name, revision, retired_at)
-         VALUES (?, 'retired', 'Synthetic retired Queen', ?, UTC_TIMESTAMP(6))",
+         VALUES (?, 'retired', 'Synthetic retired Bot', ?, UTC_TIMESTAMP(6))",
             (&retired, id(3)),
         )
         .unwrap();
@@ -320,7 +320,7 @@ fn conversation_reads_only_the_explicit_verified_copy() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 #[ignore = "requires the pinned Dolt binary at HIVE_DOLT_BIN"]
-fn conversation_list_pages_the_selected_queen_metadata_and_preserves_state() {
+fn conversation_list_pages_the_selected_bot_metadata_and_preserves_state() {
     use std::collections::BTreeMap;
     use std::path::Path;
 
@@ -346,7 +346,7 @@ fn conversation_list_pages_the_selected_queen_metadata_and_preserves_state() {
     admin
         .exec_drop(
             "INSERT INTO bots (id, slug, display_name, revision, retired_at)
-         VALUES (?, 'retired', 'Synthetic Queen', ?, UTC_TIMESTAMP(6))",
+         VALUES (?, 'retired', 'Synthetic Bot', ?, UTC_TIMESTAMP(6))",
             (&retired, id(3)),
         )
         .unwrap();
@@ -671,13 +671,13 @@ fn conversation_import_uses_the_committed_registry_of_the_owned_runtime() {
     let retired = id(16);
     let fixture = Fixture::initialize(&format!(
         "{}\nINSERT INTO bots VALUES
-        ('{active}', 'fixture-active', 'Synthetic active Queen', '{}', NULL),
-        ('{retired}', 'fixture-retired', 'Synthetic retired Queen', '{}', '2026-01-01');",
+        ('{active}', 'fixture-active', 'Synthetic active Bot', '{}', NULL),
+        ('{retired}', 'fixture-retired', 'Synthetic retired Bot', '{}', '2026-01-01');",
         empty_seed_sql(CASE_INSENSITIVE),
         id(2),
         id(3)
     ));
-    // The working set disagrees with the committed active Queen.
+    // The working set disagrees with the committed active Bot.
     fixture.local(
         &["sql"],
         Some("UPDATE bots SET retired_at = '2026-01-01' WHERE slug = 'fixture-active';"),

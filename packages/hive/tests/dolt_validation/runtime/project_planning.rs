@@ -63,8 +63,8 @@ fn project_planning_crosses_areas_and_recovers_the_exact_membership() {
 
 #[test]
 #[ignore = "requires pinned Dolt at HIVE_DOLT_BIN, local TCP and Linux pidfds"]
-fn queen_project_planning_recovers_without_review_evidence() {
-    check_planning(Mode::Queen);
+fn agent_project_planning_recovers_without_review_evidence() {
+    check_planning(Mode::Agent);
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn operator_project_planning_recovers_without_review_evidence() {
 enum Mode {
     Reviewed,
     Operator,
-    Queen,
+    Agent,
 }
 
 fn check_planning(mode: Mode) {
@@ -149,8 +149,8 @@ fn check_planning(mode: Mode) {
         };
         let submit_as = |request: &Request<'_>, mode: Mode, exit| {
             let mut args = vec![];
-            if mode == Mode::Queen {
-                args.extend(["--agent", "--agent-role", "queen"]);
+            if mode == Mode::Agent {
+                args.extend(["--agent"]);
             }
             args.push("project");
             args.extend_from_slice(&request.args);
@@ -162,7 +162,7 @@ fn check_planning(mode: Mode) {
                 .unwrap();
                 args.extend(["--evidence-file", evidence.to_str().unwrap()]);
             }
-            if mode != Mode::Queen {
+            if mode != Mode::Agent {
                 args.extend(target);
             }
             args.extend(["--request-id", request.id.as_str(), "--actor", ACTOR]);
@@ -279,8 +279,8 @@ fn check_planning(mode: Mode) {
             assert_eq!(storage_state(&mut reader), committed);
         }
         let other = match mode {
-            Mode::Reviewed => Mode::Queen,
-            Mode::Queen | Mode::Operator => Mode::Reviewed,
+            Mode::Reviewed => Mode::Agent,
+            Mode::Agent | Mode::Operator => Mode::Reviewed,
         };
         let recovered = submit_as(&create, other, 0);
         assert_eq!(recovered["data"]["outcome"], "replayed");
@@ -476,16 +476,16 @@ fn check_planning(mode: Mode) {
             let stored = stored_receipt(&mut reader, &request.id);
             let proof: Value = serde_json::from_str(&stored.6).unwrap();
             if mode != Mode::Reviewed {
-                let role = if mode == Mode::Operator {
+                let caller = if mode == Mode::Operator {
                     "operator"
                 } else {
-                    "queen"
+                    "agent"
                 };
-                assert_eq!(stored.3, format!("routine:{role}"));
+                assert_eq!(stored.3, format!("routine:{caller}"));
                 assert_eq!(
                     proof,
                     json!({
-                        "version": 2, "role": role, "operation": request.payload[1],
+                        "version": 3, "caller": caller, "operation": request.payload[1],
                         "workspace_id": workspace_id, "request_id": request.id,
                         "actor_ref": ACTOR, "fingerprint": hash(request.payload.to_string().as_bytes()),
                         "membership": request.membership,

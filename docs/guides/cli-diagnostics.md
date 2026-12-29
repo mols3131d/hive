@@ -8,8 +8,8 @@ Set `HIVE_DIAGNOSTICS=1` for one Hive process. Other values and an unset variabl
 
 ## Locate the failure
 
-1. Keep the original response and exit status private. Record the installed version, source revision if known, OS, filesystem, command name and assigned role. Reproduce a read with the same selection. For a mutation, inspect state first. Never repeat a write just to obtain a diagnostic.
-2. Read `stage`, `error_code` and `next_step`. An agent denied at `authorization` should refer the operation to the authorized operator. Keep the original role restrictions in place.
+1. Keep the original response and exit status private. Record the installed version, source revision if known, OS, filesystem, command name and caller. Reproduce a read with the same selection. For a mutation, inspect state first. Never repeat a write just to obtain a diagnostic.
+2. Read `stage`, `error_code` and `next_step`. An agent denied at `authorization` should refer the operation to the authorized operator. Keep `--agent` on every agent invocation.
 3. As the operator, check the selection and local runtime evidence. Set `workspace` to the intended root and run only the checks you need.
 
 ```sh
@@ -29,7 +29,7 @@ A QA consumer should preserve the raw stdout, stderr and exit status for each ru
 | Field                                | Meaning                                                                                                                                                                                                                                            |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invocation_id`                      | Fresh 16-digit lowercase hexadecimal correlation token. Use only to link the event to that process's evidence. It has no authority and cannot be used as a request ID or workflow `--invocation-id`.                                               |
-| `command`, `role`                    | Registered command and effective CLI mode when known. Roles are `operator`, `queen`, `overlord` and `drone`.                                                                                                                                       |
+| `command`, `caller`                  | Registered command and effective caller when known. A caller is `operator` or `agent`.                                                                                                                                                             |
 | `stage`, `elapsed_us`, `stages`      | Last instrumented stage, total monotonic microseconds from parsing through response output, and ordered intervals with `stage` and `elapsed_us`. Each interval runs until the next stage or completion. Stages can recur and do not imply success. |
 | `outcome`, `error_code`, `next_step` | Command result of `success`, `failure` or `uncertain`. Errors include the existing typed code and a suggested diagnostic step. A failed command can have durable effects.                                                                          |
 | `response_written`                   | Whether Hive wrote the original response. If false, the process exits 1 even if a write succeeded. Verify the result before acting.                                                                                                                |

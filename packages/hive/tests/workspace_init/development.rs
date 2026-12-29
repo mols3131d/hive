@@ -432,8 +432,6 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
                     repo,
                     &[
                         "--agent",
-                        "--agent-role",
-                        "overlord",
                         "--workspace",
                         path(&copy),
                         "issue",

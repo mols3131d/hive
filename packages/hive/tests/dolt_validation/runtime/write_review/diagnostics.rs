@@ -58,10 +58,10 @@ fn installed_diagnostics_distinguish_recovery_from_the_current_receipt() {
         (report, event)
     };
 
-    let denied = [&["--agent", "--agent-role", "queen"][..], &write].concat();
+    let denied = [&["--agent"][..], &write].concat();
     let (report, event) = traced(&denied, 6);
     assert_eq!(report, trial.run(&denied, 6));
-    assert_eq!(event["role"], "queen");
+    assert_eq!(event["caller"], "agent");
     assert_eq!(event["stage"], "authorization");
     assert_eq!(storage_state(&mut reader), initial);
 

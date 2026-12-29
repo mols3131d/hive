@@ -16,6 +16,25 @@ pub(super) fn partial_matches(
 ) -> Option<ArgMatches> {
     // Only use output options recognized by Clap, including on retry.
     // Values and positionals that resemble switches stay literal.
+    let caller_probe = caller_error_options(cli, args, error.kind());
+    // Use the error from the grammar being probed. Only the original
+    // error is reported to the caller, even when this parse succeeds.
+    let next_error;
+    let (cli, error) = if let Some(probe) = &caller_probe {
+        match probe.clone().try_get_matches_from(args) {
+            Ok(matches) => return Some(matches),
+            Err(next) => next_error = next,
+        }
+        // The initial config retry used the dispatch grammar, which stopped
+        // at the caller option before it could inspect config show.
+        let mut partial = None;
+        if let Some(result) = super::config::retry_show(probe, args, &mut partial) {
+            return result.ok().or(partial);
+        }
+        (probe, &next_error)
+    } else {
+        (cli, error)
+    };
     let area_matches = match error.kind() {
         ErrorKind::UnknownArgument | ErrorKind::ValueValidation => retry_area_read(cli, args),
         _ => None,
@@ -33,6 +52,14 @@ pub(super) fn partial_matches(
                 .into_iter()
                 .find_map(|domain| retry_domain_failure(cli, args, error, domain))
         })
+        .or_else(|| {
+            // A root error can stop the dedicated parsers before they
+            // recognize their own domain.
+            let probe = caller_probe.as_ref()?;
+            ["project", "artifact", "conversation"]
+                .into_iter()
+                .find_map(|domain| retry_domain_failure(probe, args, error, domain))
+        })
         .or_else(|| retry_workspace_conflict(cli, args, error.kind()))
         .or_else(|| {
             let partial = cli
@@ -46,6 +73,47 @@ pub(super) fn partial_matches(
                 .or_else(|| recover_context_resolve(cli, args, &partial, error))
                 .or(Some(partial))
         })
+}
+
+// Retired options and repeated markers never enter the dispatch grammar.
+// Preserve their original boundaries for every output probe, including when
+// another option also fails validation or requests help.
+pub(super) fn caller_error_options(
+    cli: &clap::Command,
+    args: &[OsString],
+    kind: ErrorKind,
+) -> Option<clap::Command> {
+    if !matches!(
+        kind,
+        ErrorKind::UnknownArgument | ErrorKind::ArgumentConflict
+    ) {
+        return None;
+    }
+    let obsolete = args.iter().any(|arg| {
+        let key = arg.as_encoded_bytes().split(|c| *c == b'=').next();
+        matches!(key, Some(b"--agent-role" | b"--role"))
+    });
+    if !obsolete && args.iter().filter(|arg| *arg == "--agent").count() < 2 {
+        return None;
+    }
+    fn probe(command: clap::Command) -> clap::Command {
+        extended_help_probe(command)
+            .disable_help_subcommand(true)
+            .disable_version_flag(true)
+            .mut_subcommands(probe)
+    }
+    let retired = |name| Arg::new(name).long(name).action(ArgAction::Append);
+    Some(
+        probe(cli.clone())
+            .mut_arg("agent", |arg| arg.action(ArgAction::Count))
+            .arg(retired("agent-role"))
+            .mut_subcommand("context", |context| {
+                context.mut_subcommand("resolve", |resolve| resolve.arg(retired("role")))
+            })
+            .mut_subcommand("workspace", |workspace| {
+                workspace.mut_subcommand("readiness", |check| check.arg(retired("role")))
+            }),
+    )
 }
 
 fn retry_workspace_conflict(
@@ -370,6 +438,8 @@ fn retry_domain_failure(
             "remove-dependency",
         ],
         "bot" => &["register", "retire"],
+        "project" => &["create", "add-issue", "set-slug"],
+        "artifact" => &["create", "update"],
         _ => &[],
     };
     if !writes.is_empty()
@@ -513,8 +583,9 @@ fn retry_scoped_read_failure(
             recover_scope(leaf).mut_args(|arg| match arg.get_id().as_str() {
                 "database" | "workspace_id" | "port" | "cursor" | "area" | "asset_commit"
                 | "include_artifact" | "evidence_file" | "invocation_id" => recover_value(arg),
-                "status" | "limit" | "role" | "actor" | "issue" | "bot" | "budget"
-                | "policy_root" => recover_value(arg.value_parser(StringValueParser::new())),
+                "status" | "limit" | "actor" | "issue" | "bot" | "budget" | "policy_root" => {
+                    recover_value(arg.value_parser(StringValueParser::new()))
+                }
                 "bot_id" | "id" => arg
                     .value_parser(StringValueParser::new())
                     .allow_negative_numbers(true),

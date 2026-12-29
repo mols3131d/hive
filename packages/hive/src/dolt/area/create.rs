@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use crate::cli::{AgentRole, AreaCreateArgs, CommonOptions, is_slug};
+use crate::cli::{AreaCreateArgs, Caller, CommonOptions, is_slug};
 use crate::dolt::{
     DoltSuccess, DoltTarget, Snapshot, is_uuid, is_uuid_v7, read_error,
     receipt_history::{HistoricalReceipt, verify_delta},
@@ -45,12 +45,29 @@ struct CreateEvidence {
     withdrawn: bool,
 }
 
+// Original operator receipts have neither key. A present key must have
+// a known value, so malformed attribution cannot fall back to the operator.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct DirectCreate {
-    // Original operator receipts predate role attribution.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    role: Option<AgentRole>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    role: Option<writes::LegacyRole>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    caller: Option<Caller>,
     version: u8,
     operation: String,
     workspace_id: String,
@@ -72,9 +89,11 @@ impl CreateProof {
     fn authorization_ref(&self) -> &str {
         match self {
             Self::Reviewed(evidence) => &evidence.authorization_ref,
-            Self::Direct(proof) => proof
-                .role
-                .map_or("routine:operator", AgentRole::authorization_ref),
+            Self::Direct(proof) => match (proof.caller, proof.role) {
+                (Some(caller), _) => writes::Attribution::Caller(caller).authorization_ref(),
+                (_, Some(role)) => writes::Attribution::Role(role).authorization_ref(),
+                _ => "routine:operator",
+            },
         }
     }
 
@@ -96,9 +115,10 @@ impl CreateProof {
             Self::Reviewed(evidence) => scope.verifies(evidence, request, fingerprint, now),
             Self::Direct(evidence) => {
                 let (parent, revision) = scope.parent.unzip();
-                matches!(evidence.role, None | Some(AgentRole::Queen))
-                    && evidence.version == 2
-                    && evidence.operation == KIND
+                matches!(
+                    (evidence.version, evidence.caller, evidence.role),
+                    (2, None, None | Some(writes::LegacyRole::Queen)) | (3, Some(_), None)
+                ) && evidence.operation == KIND
                     && evidence.workspace_id == scope.workspace
                     && evidence.actor_ref == scope.actor
                     && evidence.request_id == request
@@ -232,10 +252,11 @@ pub(in crate::dolt) fn write_resolved(
     };
     let (parent_id, expected_parent_revision) = parent.unzip();
     let fingerprint = scope.fingerprint(&args.slug, &args.name);
-    if args.direct {
+    if args.direct || args.review.routine_agent() {
         let proof = CreateProof::Direct(DirectCreate {
-            role: args.review.routine_role(),
-            version: 2,
+            caller: Some(args.review.caller),
+            role: None,
+            version: 3,
             operation: KIND.to_owned(),
             workspace_id: scope.workspace.to_owned(),
             actor_ref: scope.actor.to_owned(),
@@ -570,4 +591,53 @@ pub(in crate::dolt) fn verify_effect(
         result: json!(result),
         scope: json!({"area_id": result.area_id, "parent_id": parent}),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_attribution_must_match_the_receipt_version() {
+        let verifies = |version, mut proof: serde_json::Value| {
+            proof["version"] = json!(version);
+            proof["operation"] = json!(KIND);
+            proof["workspace_id"] = json!("workspace");
+            proof["actor_ref"] = json!("planner");
+            proof["request_id"] = json!("request");
+            proof["fingerprint"] = json!("fingerprint");
+            let scope = Scope {
+                workspace: "workspace",
+                actor: "planner",
+                parent: None,
+            };
+            serde_json::from_value::<CreateProof>(proof)
+                .ok()
+                .filter(|proof| {
+                    proof.verifies(scope, "request", "fingerprint", OffsetDateTime::UNIX_EPOCH)
+                })
+                .map(|proof| proof.authorization_ref().to_owned())
+        };
+        for (version, proof, expected) in [
+            (2, json!({}), "routine:operator"),
+            (2, json!({"role": "queen"}), "routine:queen"),
+            (3, json!({"caller": "operator"}), "routine:operator"),
+            (3, json!({"caller": "agent"}), "routine:agent"),
+        ] {
+            assert_eq!(verifies(version, proof).as_deref(), Some(expected));
+        }
+        for (version, proof) in [
+            (2, json!({"role": "overlord"})),
+            (2, json!({"role": "unknown"})),
+            (2, json!({"role": null})),
+            (2, json!({"other": "field"})),
+            (2, json!({"caller": "agent"})),
+            (2, json!({"caller": "unknown"})),
+            (3, json!({})),
+            (3, json!({"role": "queen"})),
+            (3, json!({"caller": "agent", "role": "queen"})),
+        ] {
+            assert_eq!(verifies(version, proof.clone()), None, "{proof}");
+        }
+    }
 }

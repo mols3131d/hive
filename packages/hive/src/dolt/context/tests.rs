@@ -48,7 +48,7 @@ const RESOURCE: &str = "01900000-0000-7000-8000-000000000055";
 const SIBLING_RESOURCE: &str = "01900000-0000-7000-8000-000000000057";
 const SIBLING_REPORT: &str = "01900000-0000-7000-8000-000000000058";
 const REPORT: &str = "01900000-0000-7000-8000-000000000053";
-const QUEEN: &str = "01900000-0000-7000-8000-000000000054";
+const BOT: &str = "01900000-0000-7000-8000-000000000054";
 const GIT_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const AT: &str = "2026-01-01 00:00:00";
 
@@ -132,7 +132,7 @@ fn committed_scope_and_resume() {
          INSERT INTO issues (id, number, area_id, parent_id, title, body, acceptance_criteria,
              type, status, revision, created_at, updated_at)
          VALUES ('{ISSUE}', 1, '{AREA}', '{OTHER}', 'Task', 'é', 'OK', 'task', 'todo', 'r1', '{AT}', '{AT}');
-         INSERT INTO bots (id, slug, display_name, revision) VALUES ('{QUEEN}', 'queen', 'Fixture Queen', 'bot-r1');
+         INSERT INTO bots (id, slug, display_name, revision) VALUES ('{BOT}', 'bot', 'Fixture Bot', 'bot-r1');
          INSERT INTO project_issues VALUES ('{PROJECT}', '{ISSUE}'), ('{PROJECT}', '{OTHER}'), ('{UNRELATED}', '{aliased_issue}');
          INSERT INTO issue_dependencies VALUES ('{ISSUE}', '{OTHER}');
          INSERT INTO issue_updates VALUES
@@ -904,8 +904,7 @@ fn approval_ids(index: usize) -> (String, String) {
 }
 
 fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
-    use crate::cli::ContextRole;
-    use assembly::{Inputs, RoleBody, SelectedArtifact, SoulBody, assemble};
+    use assembly::{Inputs, SelectedArtifact, SoulBody, assemble};
 
     let mut note = declaration(
         &snapshot.commit,
@@ -924,7 +923,7 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         "disclose_artifact_body",
     );
     for evidence in [&mut note, &mut report] {
-        evidence["bot_id"] = json!(QUEEN);
+        evidence["bot_id"] = json!(BOT);
     }
     let note = serde_json::to_vec(&note).unwrap();
     let report = serde_json::to_vec(&report).unwrap();
@@ -938,34 +937,27 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         evidence: CurrentInput::OperatorRequest(&report),
     }];
     let commit = snapshot.commit.clone();
-    let role = ContextRole::Queen;
     let mut inputs = Inputs {
-        role,
         policy_revision: GIT_PIN,
         asset_commit: GIT_PIN,
-        role_body: RoleBody {
-            role,
-            policy_revision: GIT_PIN,
-            body: "role",
-        },
         soul: Some(SoulBody {
             workspace_id: WORKSPACE,
             db_commit: &commit,
             asset_commit: GIT_PIN,
-            bot_id: QUEEN,
-            bot_slug: "queen",
+            bot_id: BOT,
+            bot_slug: "bot",
             registry_revision: "bot-r1",
             body: "soul",
         }),
         request: Request {
-            bot_id: Some(QUEEN),
+            bot_id: Some(BOT),
             ..request(Some(CurrentInput::OperatorRequest(&note)))
         },
         activation_receipts: &approvals,
         artifacts: &artifacts,
         #[cfg(target_os = "linux")]
         list_handoffs: false,
-        budget: Some(4 + 4 + 4 * 7 + 8 + 15 + 15),
+        budget: Some(4 + 4 * 7 + 8 + 15 + 15),
         cursor: None,
         evidence_fingerprint: "fixture-evidence",
     };
@@ -986,7 +978,8 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
             "artifacts"
         ]
     );
-    assert_eq!(sections[0]["content"]["soul"]["id"], QUEEN);
+    assert_eq!(sections[0]["content"]["soul"]["id"], BOT);
+    assert!(sections[0]["content"].get("role").is_none());
     assert_eq!(sections[1]["content"].as_array().unwrap().len(), 4);
     assert_eq!(
         sections[2]["content"]["record"]["acceptance_criteria"],
@@ -1019,6 +1012,11 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
     assert_eq!(next.data["refs"]["updates"].as_array().unwrap().len(), 1);
     assert!(next.data["refs"].get("resources").is_none());
     assert!(next.data["omitted"]["updates"].is_null());
+    inputs.policy_revision = "1234567890abcdef1234567890abcdef12345678";
+    assert!(
+        matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::StaleCursor))
+    );
+    inputs.policy_revision = GIT_PIN;
     inputs.evidence_fingerprint = "changed-fixture-evidence";
     assert!(
         matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::StaleCursor))
@@ -1030,6 +1028,11 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::ContextLimit))
     );
     inputs.budget = None;
+    inputs.request.bot_id = None;
+    assert!(
+        matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::AuthorityUnverified))
+    );
+    inputs.request.bot_id = Some(BOT);
     let soul = inputs.soul.take();
     assert!(
         matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::AuthorityUnverified))

@@ -13,14 +13,14 @@ fn draft_current_scope_and_conflicts_survive_an_invalid_receipt_base() {
         connect(&d, cwd, &root, &workspace, port);
         let issue = File::open(&d, cwd, &["new", "issue", "--title", "Initial"]);
         issue.edit(|_| {}, "Other payload");
-        let other = issue.decision(&d, &status(&d, cwd, QUEEN), "issue.create", "allow");
+        let other = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
         fs::rename(other.split_once('=').unwrap().1, &alternate).unwrap();
         issue.edit(|_| {}, "Original payload");
-        let approved = issue.decision(&d, &status(&d, cwd, QUEEN), "issue.create", "allow");
-        let saved = apply(&d, cwd, QUEEN, &[&approved], 0);
+        let approved = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
+        let saved = apply(&d, cwd, AGENT, &[&approved], 0);
         let id = text(&saved[0]["result"]["issue_id"]).to_owned();
         let fresh = File::open(&d, cwd, &["new", "artifact", "--title", "Independent"]);
-        let next = fresh.decision(&d, &status(&d, cwd, QUEEN), "artifact.create", "allow");
+        let next = fresh.decision(&d, &status(&d, cwd, AGENT), "artifact.create", "allow");
         (issue, id, approved, next)
     });
     d.sql(&root, &format!(
@@ -29,7 +29,7 @@ fn draft_current_scope_and_conflicts_survive_an_invalid_receipt_base() {
         issue.request
     ));
     with_running(&d, &root, |_| {
-        let retry = apply(&d, cwd, QUEEN, &[&approved, &next], 8);
+        let retry = apply(&d, cwd, AGENT, &[&approved, &next], 8);
         assert_eq!(retry[0]["outcome"], "uncertain");
         assert_eq!(retry[1]["outcome"], "not_attempted");
     });
@@ -170,10 +170,10 @@ fn check_receipts(change: &str) {
         let mut requests = vec![];
         let mut denied = vec![];
         let mut commit = |file: &File, kind: &str| {
-            let review = status(&d, cwd, QUEEN);
+            let review = status(&d, cwd, AGENT);
             denied.push(file.decision(&d, &review, kind, "deny"));
             let approved = file.decision(&d, &review, kind, "allow");
-            let saved = apply(&d, cwd, QUEEN, &[&approved], 0);
+            let saved = apply(&d, cwd, AGENT, &[&approved], 0);
             assert_eq!(saved[0]["outcome"], "confirmed");
             requests.push(approved);
             saved[0]["result"].clone()
@@ -188,7 +188,7 @@ fn check_receipts(change: &str) {
         // request conflict even if the original result is unreadable.
         let original = fs::read(&issue.path).unwrap();
         issue.edit(|_| {}, "Another payload");
-        let other = issue.decision(&d, &status(&d, cwd, QUEEN), "issue.create", "allow");
+        let other = issue.decision(&d, &status(&d, cwd, AGENT), "issue.create", "allow");
         fs::rename(other.split_once('=').unwrap().1, &alternate).unwrap();
         issue.edit(|h| h["area_id"] = json!(OTHER_AREA), "");
         let review = d.hive(
@@ -227,7 +227,7 @@ fn check_receipts(change: &str) {
         commit(&linked, "artifact.create-for-issue");
 
         let batch: Vec<_> = requests.iter().map(String::as_str).collect();
-        let replay = apply(&d, cwd, QUEEN, &batch, 0);
+        let replay = apply(&d, cwd, AGENT, &batch, 0);
         assert!(
             replay
                 .as_array()
@@ -237,7 +237,7 @@ fn check_receipts(change: &str) {
         );
 
         let fresh = File::open(&d, cwd, &["new", "artifact", "--title", "Independent"]);
-        let review = status(&d, cwd, QUEEN);
+        let review = status(&d, cwd, AGENT);
         let next = fresh.decision(&d, &review, "artifact.create", "allow");
         (requests, next, denied, issue)
     });
@@ -278,19 +278,17 @@ fn check_receipts(change: &str) {
             .collect();
         for decisions in [&denied, &missing] {
             let batch: Vec<_> = decisions.iter().map(String::as_str).collect();
-            let refusal = apply(&d, cwd, QUEEN, &batch, 7);
+            let refusal = apply(&d, cwd, AGENT, &batch, 7);
             for item in refusal.as_array().unwrap() {
                 assert_eq!(item["error"]["code"], "AUTHORITY_UNVERIFIED");
                 assert_eq!(item["outcome"], "failed");
             }
         }
         for input in [&incomplete, &wrong_evidence] {
-            let refusal = apply(&d, cwd, QUEEN, &[input], 7);
+            let refusal = apply(&d, cwd, AGENT, &[input], 7);
             assert_eq!(refusal[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
             assert_eq!(refusal[0]["outcome"], "failed");
         }
-        let refused = apply(&d, cwd, DRONE, &[&requests[0]], 6);
-        assert_eq!(refused[0]["error"]["code"], "UNAUTHORIZED");
         let retried = requests
             .iter()
             .map(|item| {
@@ -306,7 +304,7 @@ fn check_receipts(change: &str) {
         let original = fs::read(&issue.path).unwrap();
         issue.edit(|_| {}, "Another payload");
         let collision = format!("{}={}", issue.request, alternate.display());
-        let conflict = apply(&d, cwd, QUEEN, &[&collision], 5);
+        let conflict = apply(&d, cwd, AGENT, &[&collision], 5);
         assert_eq!(conflict[0]["error"]["code"], "REQUEST_CONFLICT");
 
         // Either remaining payload can still prove a different Area.
@@ -360,7 +358,7 @@ fn draft_replays_ordinary_issue_and_artifact_creates() {
         ] {
             let file = File::open(&d, cwd, &["new", record, "--title", "Ordinary"]);
             file.edit(|_| {}, "Synthetic body\n");
-            let review = status(&d, cwd, QUEEN);
+            let review = status(&d, cwd, AGENT);
             let approved = file.decision(&d, &review, operation, "allow");
             let denied = file.decision(&d, &review, operation, "deny");
             let (_, evidence) = approved.split_once('=').unwrap();
@@ -387,9 +385,9 @@ fn draft_replays_ordinary_issue_and_artifact_creates() {
                 .unwrap();
             let confirmed = response(output, 0);
             assert_eq!(confirmed["data"]["outcome"], "confirmed");
-            let rejected = apply(&d, cwd, QUEEN, &[&denied], 7);
+            let rejected = apply(&d, cwd, AGENT, &[&denied], 7);
             assert_eq!(rejected[0]["error"]["code"], "AUTHORITY_UNVERIFIED");
-            let replay = apply(&d, cwd, QUEEN, &[&approved], 0);
+            let replay = apply(&d, cwd, AGENT, &[&approved], 0);
             assert_eq!(replay[0]["outcome"], "replayed");
             assert_eq!(
                 replay[0]["confirmed_commit"],

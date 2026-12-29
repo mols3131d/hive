@@ -145,7 +145,7 @@ pub(in crate::dolt) fn write_resolved(
 ) -> Result<DoltSuccess, HiveError> {
     if !is_uuid_v7(&args.bot_id) || !is_uuid_v7(&args.if_match) {
         return Err(invalid(
-            "Supply the exact Queen UUIDv7 and expected revision UUIDv7.",
+            "Supply the exact Bot UUIDv7 and expected revision UUIDv7.",
         ));
     }
     if !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {
@@ -227,14 +227,14 @@ impl Mutation for Retire<'_> {
         let [(id, .., revision, None)] = rows.as_slice() else {
             return Err(HiveError::new(
                 ErrorCode::NotFound,
-                "The Queen is absent from the active committed registry.",
+                "The Bot is absent from the active committed registry.",
             ));
         };
         BotMetadata::try_from(rows[0].clone())?;
         if id != bot_id || revision != &self.args.if_match {
             return Err(HiveError::new(
                 ErrorCode::StaleRevision,
-                "The active Queen revision changed.",
+                "The active Bot revision changed.",
             ));
         }
         let current: Vec<BotRow> = db
@@ -246,7 +246,7 @@ impl Mutation for Retire<'_> {
         if rows != current {
             return Err(HiveError::new(
                 ErrorCode::DirtyConflict,
-                "The Queen transaction does not match the committed identity.",
+                "The Bot transaction does not match the committed identity.",
             ));
         }
         let committed_empty = claims_empty_at(snapshot, &base)?;
@@ -254,7 +254,7 @@ impl Mutation for Retire<'_> {
             .query_first("SELECT EXISTS(SELECT 1 FROM issue_claims)")
             .map_err(read_error)?;
         // Claim holders are opaque execution references. Any row can leave
-        // execution related to the selected Queen uncertain.
+        // execution related to the selected Bot uncertain.
         if !committed_empty || transactional != Some(false) {
             return Err(HiveError::new(
                 ErrorCode::AlreadyClaimed,
@@ -290,7 +290,7 @@ impl Mutation for Retire<'_> {
         if db.affected_rows() != 1 {
             return Err(HiveError::new(
                 ErrorCode::StaleRevision,
-                "The active Queen revision changed.",
+                "The active Bot revision changed.",
             ));
         }
         Ok(StagedMutation {

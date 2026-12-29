@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use crate::cli::AgentRole;
+use crate::cli::Caller;
 use crate::error::ErrorCode;
 
 const MAX_STAGES: usize = 32;
@@ -61,7 +61,7 @@ struct Trace {
     stage: Stage,
     stages: Vec<Timing>,
     truncated: bool,
-    role: Option<&'static str>,
+    caller: Option<&'static str>,
     receipts: Receipts,
     recoveries: Recoveries,
     pending_observed: bool,
@@ -85,7 +85,7 @@ impl Trace {
             stage: Stage::Parse,
             stages: Vec::new(),
             truncated: false,
-            role: None,
+            caller: None,
             receipts: Receipts::default(),
             recoveries: Recoveries::default(),
             pending_observed: false,
@@ -110,14 +110,12 @@ pub(crate) fn stage(stage: Stage) {
     });
 }
 
-pub(crate) fn authorize(role: Option<AgentRole>) {
+pub(crate) fn authorize(caller: Caller) {
     stage(Stage::Authorization);
     record(|trace| {
-        trace.role = Some(match role {
-            None => "operator",
-            Some(AgentRole::Drone) => "drone",
-            Some(AgentRole::Overlord) => "overlord",
-            Some(AgentRole::Queen) => "queen",
+        trace.caller = Some(match caller {
+            Caller::Operator => "operator",
+            Caller::Agent => "agent",
         });
     });
 }
@@ -199,7 +197,7 @@ fn summary(
     });
     for (key, value) in [
         ("command", command.filter(|name| name.len() <= 64)),
-        ("role", trace.role),
+        ("caller", trace.caller),
     ] {
         if let Some(value) = value {
             event[key] = value.into();
@@ -302,7 +300,7 @@ fn next_step(code: ErrorCode, stage: Stage) -> &'static str {
             "Inspect working changes with hive workspace doctor and the authenticated endpoint. Preserve uncommitted work."
         }
         Unauthorized if stage == Stage::Authorization => {
-            "Check the assigned agent role and permitted operations. Refer restricted work to the authorized operator."
+            "Check the permitted agent operations. Refer restricted work to the authorized operator."
         }
         Unauthorized if matches!(stage, Stage::Connect | Stage::Snapshot) => {
             "Check the selected Dolt account and its grants without sharing credentials."
@@ -382,7 +380,7 @@ mod tests {
     #[test]
     fn late_uncertainty_preserves_prior_results_with_bounded_timings() {
         TRACE.set(Some(Trace::new()));
-        authorize(Some(AgentRole::Queen));
+        authorize(Caller::Agent);
         for _ in 0..100 {
             stage(Stage::Workflow);
             stage(Stage::Write);

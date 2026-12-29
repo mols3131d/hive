@@ -113,7 +113,7 @@ fn configuration_and_denial_preserve_the_envelope_and_files() {
     fs::write(&marker, &config).unwrap();
     let (success, event) = paired(root, &args, 0, "configuration");
     assert!(success.to_string().contains(PRIVATE));
-    assert_eq!(event["role"], "operator");
+    assert_eq!(event["caller"], "operator");
     assert_eq!(fs::read_to_string(&marker).unwrap(), config);
 
     let invalid = format!("{config}{PRIVATE}: {PRIVATE}\n");
@@ -137,13 +137,15 @@ fn configuration_and_denial_preserve_the_envelope_and_files() {
             PRIVATE,
             "--request-id",
             PRIVATE,
-            "--evidence-file",
+            "--decision",
+            "allow",
+            "--review-id",
             PRIVATE,
         ],
         6,
         "authorization",
     );
-    assert_eq!(denied["role"], "drone");
+    assert_eq!(denied["caller"], "agent");
     assert_eq!(denied["error_code"], "UNAUTHORIZED");
     assert_eq!(denied["stages"].as_array().unwrap().len(), 2);
     assert_eq!(fs::read_to_string(&marker).unwrap(), invalid);
@@ -227,7 +229,7 @@ fn only_explicit_opt_in_adds_to_stderr_and_logging_failure_is_harmless() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let (_, event) = paired(root, &[PRIVATE], 2, "parse");
-    assert!(event.get("role").is_none() && event.get("command").is_none());
+    assert!(event.get("caller").is_none() && event.get("command").is_none());
     for value in ["", "0", "true", PRIVATE] {
         let output = hive(root)
             .env("HIVE_DIAGNOSTICS", value)

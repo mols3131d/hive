@@ -1,4 +1,4 @@
-//! Draft context inputs. Workflow scope and role, Soul and Directive provenance
+//! Draft context inputs. Workflow scope, policy, Soul and Directive provenance
 //! must be verified before disclosing these inputs. Snapshot authentication
 //! establishes the database selection, not the actor's workflow authority.
 
@@ -206,7 +206,7 @@ struct Work {
     handoff: Option<UpdateRef>,
 }
 
-// Budget is the remaining allowance after role, Soul and Directives.
+// Budget is the remaining allowance after the optional Soul and Directives.
 fn collect_work(
     snapshot: &mut Snapshot,
     scope: &Scope,
@@ -433,9 +433,7 @@ pub(in crate::dolt) struct SnapshotInputs<'a> {
     pub(in crate::dolt) actor_ref: &'a str,
     pub(in crate::dolt) bot_id: Option<&'a str>,
     pub(in crate::dolt) invocation_id: &'a str,
-    pub(in crate::dolt) role: crate::cli::ContextRole,
     pub(in crate::dolt) policy_revision: &'a str,
-    pub(in crate::dolt) role_body: &'a str,
     pub(in crate::dolt) budget: usize,
     pub(in crate::dolt) list_handoffs: bool,
     pub(in crate::dolt) cursor: Option<&'a str>,
@@ -455,7 +453,7 @@ pub(in crate::dolt) fn resolve_snapshot(
 
     let assets = PinnedAssets::open(asset_root, asset_commit)?;
     let scope = resolve_scope(snapshot, inputs.area, inputs.project, inputs.issue)
-        .map_err(|error| error.context_limit_ref("role", inputs.role.policy_name()))?;
+        .map_err(|error| error.context_limit_ref("snapshot", &snapshot.commit))?;
     let soul = inputs
         .bot_id
         .map(|id| crate::dolt::bot::read_soul(snapshot, asset_root, id, asset_commit))
@@ -475,14 +473,8 @@ pub(in crate::dolt) fn resolve_snapshot(
         snapshot,
         &scope,
         &assembly::Inputs {
-            role: inputs.role,
             policy_revision: inputs.policy_revision,
             asset_commit,
-            role_body: assembly::RoleBody {
-                role: inputs.role,
-                policy_revision: inputs.policy_revision,
-                body: inputs.role_body,
-            },
             soul: soul.as_ref().map(|soul| assembly::SoulBody {
                 workspace_id: &workspace_id,
                 db_commit: &commit,
@@ -507,7 +499,7 @@ pub(in crate::dolt) fn resolve_snapshot(
             evidence_fingerprint: &inputs.evidence.fingerprint(),
         },
     )
-    .map_err(|error| error.context_limit_ref("role", inputs.role.policy_name()))?;
+    .map_err(|error| error.context_limit_ref("snapshot", &commit))?;
     assets.recheck()?;
     Ok(result)
 }

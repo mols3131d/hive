@@ -152,7 +152,7 @@ fn asset_reads_use_the_declared_format_without_repository_config_includes() {
     for format in ["sha1", "sha256"] {
         let fixture = Fixture::with_object_format(format);
         let assets = fixture.assets();
-        let relative = Path::new("bots/queen/SOUL.md");
+        let relative = Path::new("bots/alpha/SOUL.md");
         let soul = assets.join(relative);
         fs::create_dir_all(soul.parent().unwrap()).unwrap();
         fs::write(&soul, "synthetic").unwrap();
@@ -189,7 +189,7 @@ fn asset_reads_use_the_declared_format_without_repository_config_includes() {
 fn asset_blob_reads_only_a_bounded_regular_entry_at_the_selected_commit() {
     let root = Fixture::new();
     let assets = root.assets();
-    let relative = Path::new("bots/queen/SOUL.md");
+    let relative = Path::new("bots/alpha/SOUL.md");
     let soul = assets.join(relative);
     fs::create_dir_all(soul.parent().unwrap()).unwrap();
     let git = |args: &[&str]| root.git(args);
@@ -202,7 +202,7 @@ fn asset_blob_reads_only_a_bounded_regular_entry_at_the_selected_commit() {
     let missing = save();
     fs::write(&soul, "committed").unwrap();
     let committed = save();
-    let blob = git(&["rev-parse", "HEAD:bots/queen/SOUL.md"]);
+    let blob = git(&["rev-parse", "HEAD:bots/alpha/SOUL.md"]);
     fs::write(&soul, vec![b'x'; MAX_BLOB_BYTES + 1]).unwrap();
     let oversized = save();
     fs::remove_file(&soul).unwrap();
@@ -270,14 +270,14 @@ fn asset_blob_reads_only_a_bounded_regular_entry_at_the_selected_commit() {
 fn asset_repository_rejects_external_git_object_storage() {
     let fixture = Fixture::new();
     let assets = fixture.assets();
-    let relative = Path::new("bots/queen/SOUL.md");
+    let relative = Path::new("bots/alpha/SOUL.md");
     let soul = assets.join(relative);
     fs::create_dir_all(soul.parent().unwrap()).unwrap();
     fs::write(&soul, "synthetic").unwrap();
     fixture.git(&["add", "--all"]);
     fixture.git(&["commit", "-m", "Synthetic Soul"]);
     let commit = fixture.git(&["rev-parse", "HEAD"]);
-    let entry = format!("{commit}:bots/queen/SOUL.md");
+    let entry = format!("{commit}:bots/alpha/SOUL.md");
     let oid = fixture.git(&["rev-parse", &entry]);
     let objects = assets.join(".git/objects");
     let outside = fixture.0.join("other-object-store");
@@ -375,9 +375,9 @@ fn asset_reads_stay_pinned_when_the_objects_directory_is_swapped() {
 fn asset_path_rejects_a_substituted_intermediate_tree() {
     let fixture = Fixture::new();
     let assets = fixture.assets();
-    let relative = Path::new("bots/queen/SOUL.md");
+    let relative = Path::new("bots/alpha/SOUL.md");
     for (directory, body) in [("bots", "selected"), ("other", "substituted")] {
-        let path = assets.join(directory).join("queen/SOUL.md");
+        let path = assets.join(directory).join("alpha/SOUL.md");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();
     }
@@ -396,7 +396,7 @@ fn asset_path_rejects_a_substituted_intermediate_tree() {
     fs::remove_file(&tree).unwrap();
     fs::copy(loose("HEAD:other"), tree).unwrap();
     assert_eq!(
-        fixture.git(&["cat-file", "blob", "HEAD:bots/queen/SOUL.md"]),
+        fixture.git(&["cat-file", "blob", "HEAD:bots/alpha/SOUL.md"]),
         "substituted"
     );
     assert!(matches!(

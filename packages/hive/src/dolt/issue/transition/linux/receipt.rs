@@ -41,6 +41,7 @@ pub(in crate::dolt) fn check_scope(
         || !record.valid_ids()
         || !valid_revision(&record.previous_issue_revision)
         || evidence.authorization_ref() != receipt.authorization_ref
+        || record.version != evidence.version()
         || record.evidence != evidence.references()
     {
         return Err(workflow::unverified());
@@ -59,7 +60,7 @@ pub(in crate::dolt) fn check_scope(
     }
     let created = workflow::parse_time(&receipt.created_at).ok_or_else(workflow::unverified)?;
     binding.verify(&evidence, &receipt.fingerprint, created)?;
-    if (operation.is_reconciliation() || record.version == 2)
+    if (operation.is_reconciliation() || record.version != 1)
         && (writes::encode(&record, Kind::Transition(operation))? != receipt.result
             || writes::encode(&evidence, Kind::Transition(operation))? != receipt.workflow_evidence)
     {

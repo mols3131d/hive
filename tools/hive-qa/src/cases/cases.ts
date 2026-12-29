@@ -15,8 +15,8 @@ const assertions = {
     "identity and snapshot preserved",
   ],
   denied: [
-    "approval refusal",
-    "Drone Issue write refused",
+    "operator and agent honor denied Issue approval",
+    "agent cannot list Bots",
     "both targets unchanged",
   ],
   wrong_target: ["target refusal", "both targets unchanged"],
@@ -206,9 +206,22 @@ export class Cases {
     const overrides = mode === "wrong_target" ? b.targetArgs() : [];
     const result = await a.cli("write-rejected", [...args, ...overrides], null);
     if (mode === "denied") {
-      const role = await a.cli("drone-issue-rejected", ["--agent", ...args], 6);
-      require(role.error.code ===
-        "UNAUTHORIZED", "Drone Issue creation did not return UNAUTHORIZED.");
+      const denied = await a.cli(
+        "agent-issue-rejected",
+        ["--agent", ...args],
+        7,
+      );
+      require(denied.error.code ===
+        "AUTHORITY_UNVERIFIED", "The agent bypassed a denied Issue approval.");
+      const bots = await a.cli(
+        "agent-bots-rejected",
+        ["--agent", "bot", "list"],
+        6,
+      );
+      require(bots.error.code === "UNAUTHORIZED" &&
+        !(
+          "data" in bots
+        ), "The agent must not have access to the Bot registry.");
     }
     const after = [
       await a.takeSnapshot(`after-${a.slug}`),
@@ -230,7 +243,7 @@ export class Cases {
   async replay(kind: "issue" | "artifact") {
     const fixture = this.#targets.target("a");
     const [input, intent] = fixture.writeArgs(kind, randomUUID());
-    const args = ["--agent", "--agent-role", "overlord", ...input];
+    const args = ["--agent", ...input];
     this.#targets.recordWrite({ ...intent, purpose: "replay", selector: null });
     const { data: first } = await fixture.cli(`${kind}-create`, args);
     const { data: again } = await fixture.cli(`${kind}-replay`, args);

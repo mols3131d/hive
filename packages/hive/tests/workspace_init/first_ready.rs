@@ -1,4 +1,4 @@
-//! Installed CLI path from an empty workspace to the assigned Drone's first task.
+//! Installed CLI path from an empty workspace to the agent's first task.
 use super::*;
 use project_slug::{init, with_running};
 

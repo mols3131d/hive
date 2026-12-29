@@ -260,6 +260,34 @@ const invocationPath = join(
 );
 const originalInvocation = read(invocationPath);
 const freshInvocation = JSON.parse(originalInvocation);
+assert.deepEqual(freshInvocation.argv.slice(1, 5), [
+  "--json",
+  "--agent",
+  "issue",
+  "create",
+]);
+fs.writeFileSync(
+  invocationPath,
+  JSON.stringify({
+    ...freshInvocation,
+    argv: freshInvocation.argv.filter((arg: string) => arg !== "--agent"),
+  }),
+);
+try {
+  const [changedCaller] = JSON.parse(
+    invoke("fresh-issue-changed-caller", ["reconcile", freshCrash], {
+      expected: 1,
+    }),
+  );
+  assert.equal(changedCaller.state, "unresolved");
+  assert.match(
+    changedCaller.reason,
+    /does not match the original request input/,
+  );
+  assert.ok(!info(join(folder(freshCrash), "released.json")));
+} finally {
+  fs.writeFileSync(invocationPath, originalInvocation);
+}
 const bodyPath =
   freshInvocation.argv[freshInvocation.argv.indexOf("--file") + 1];
 const originalBody = fs.readFileSync(bodyPath);

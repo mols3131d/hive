@@ -56,9 +56,8 @@ impl Request<'_> {
         input: &WriteReview,
         execute: impl FnOnce(String, super::Proof<E, S>) -> Result<DoltSuccess, HiveError>,
     ) -> Result<DoltSuccess, HiveError> {
-        if let Some(role) = input.routine_role() {
+        if input.routine_agent() {
             let routine = super::Routine::new(
-                role,
                 self.kind,
                 workspace.workspace_id(),
                 self.actor,
@@ -118,8 +117,8 @@ impl Request<'_> {
                         "outcome": "preview",
                         "request": request,
                         "review_id": review_id,
-                        "decision_required": if input.role.is_some() {
-                            "For an assigned routine write, repeat the same request without --preview. Keep the assigned role, scope, observations and original request ID."
+                        "decision_required": if input.caller == crate::cli::Caller::Agent {
+                            "For an assigned routine write, repeat the same request without --preview. Keep --agent, actor, scope, observations and original request ID."
                         } else {
                             "Operator only: --review-id ID --decision allow|deny|withdrawn. Allow executes with --authorization --evidence-id --evidence-revision --source-ref --issuer-ref --valid-from --expires-at. State and authority are checked at execution."
                         },

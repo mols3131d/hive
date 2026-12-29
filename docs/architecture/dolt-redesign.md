@@ -4,7 +4,7 @@ description: "Use when implementing the Dolt v2 Area hierarchy, purpose-based Pr
 
 # Dolt v2 MVP Architecture
 
-Dolt v2 is the adopted MVP development baseline in the [#22 decision](https://github.com/mols3131d/hive-system/issues/22#issuecomment-7198810176), reconciled with the product identity, role, authority, and continuity direction in [#34](https://github.com/mols3131d/hive-system/issues/34). Implement against the [MVP contract](dolt-mvp-contract.md) and [relational schema](dolt-schema.md), preserving the pinned initial migration, stable IDs, and domain guards. A workspace authority switch requires separate explicit operator approval.
+Dolt v2 is the adopted MVP development baseline in the [#22 decision](https://github.com/mols3131d/hive-system/issues/22#issuecomment-7198810176), with identity and continuity decisions in [#34](https://github.com/mols3131d/hive-system/issues/34) updated by [#183](https://github.com/mols3131d/hive/issues/183). Implement against the [MVP contract](dolt-mvp-contract.md) and [relational schema](dolt-schema.md), preserving the pinned initial migration, stable IDs, and domain guards. A workspace authority switch requires separate explicit operator approval.
 
 ## Product boundary
 
@@ -12,17 +12,17 @@ Hive is an agent-native, user-owned personal work management system for one indi
 
 ## Domain direction
 
-| Concept     | Responsibility                                                                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace   | Ownership and operating boundary; one database initially                                                                                                                                          |
-| Area        | Arbitrary logical management and context scope                                                                                                                                                    |
-| Project     | Purpose-based collection of issues                                                                                                                                                                |
-| Issue       | Independent unit of work or resolution                                                                                                                                                            |
-| Resource    | Reference to a repository, directory, document, dataset or other asset                                                                                                                            |
-| Claim       | Current exclusive execution assignment at execution/work scope, not a permission grant                                                                                                            |
-| Directive   | Applicable direction (including natural-language external activity policy) and provenance                                                                                                         |
-| Artifact    | Intentional deliverable, evidence, decision or handoff                                                                                                                                            |
-| Bot (Queen) | Registered persistent Queen identity with portable `SOUL.md` and multiple independent sessions; curated Memory operations proposed deferred for MVP while preserving `bot_memories` compatibility |
+| Concept   | Responsibility                                                                            |
+| --------- | ----------------------------------------------------------------------------------------- |
+| Workspace | Ownership and operating boundary; one database initially                                  |
+| Area      | Arbitrary logical management and context scope                                            |
+| Project   | Purpose-based collection of issues                                                        |
+| Issue     | Independent unit of work or resolution                                                    |
+| Resource  | Reference to a repository, directory, document, dataset or other asset                    |
+| Claim     | Current exclusive execution assignment at execution/work scope, not a permission grant    |
+| Directive | Applicable direction (including natural-language external activity policy) and provenance |
+| Artifact  | Intentional deliverable, evidence, decision or handoff                                    |
+| Bot       | Registered identity with portable `SOUL.md` and independent sessions                      |
 
 Area and Sub-area are the same entity. A nullable parent reference forms a hierarchy; a stable ID survives renaming and moving. No required Area type, repository association or project lifecycle. A Project is not an Area, repository or parent Issue. It may contain issues from multiple Areas; membership does not duplicate the issue or its execution state. Closing or removing a Project must not close or delete its issues.
 
@@ -47,23 +47,43 @@ Readiness is derived: selected work, accepted prerequisites, no incompatible con
 
 ## Storage and runtime
 
-In v2, Dolt owns structured collaboration records, including Area, Project, Issue, relationships, labels, Claims, and Directive/textual Artifact Markdown bodies. The initial 24-table migration also includes `bot_memories`, which is preserved unchanged for SQL compatibility while `#34` proposes deferring Bot-specific curated Memory operations for MVP dogfooding. Reference large or binary assets at their existing owners and keep user-owned `SOUL.md` in Git-tracked Markdown. Preserve user-owned Queen conversation history through a minimal explicit import and read path for user-selected UTF-8 Markdown stored in a separate private local data root outside Git worktrees and the Git-tracked Soul asset tree (keyed by portable workspace and Queen identity with separate sessions, excluded from context resolution and ordinary paired Dolt/Soul backups by default, with optional explicit export or backup inclusion for portability); do not add implicit host capture, raw host session reads, or a premature session table. Follow the ownership and cross-store recovery rules in the [MVP contract](dolt-mvp-contract.md). Never make DB and Markdown competing originals of the same record.
+In v2, Dolt owns structured collaboration records, including Area, Project, Issue, relationships, labels, Claims, and Directive/textual Artifact Markdown bodies. The initial 24-table migration also includes `bot_memories`, which is preserved unchanged for SQL compatibility while `#34` proposes deferring Bot-specific curated Memory operations for MVP dogfooding. Reference large or binary assets at their existing owners and keep user-owned `SOUL.md` in Git-tracked Markdown. Preserve user-owned Bot conversation history through a minimal explicit import and read path for user-selected UTF-8 Markdown stored in a separate private local data root outside Git worktrees and the Git-tracked Soul asset tree (keyed by portable workspace and Bot identity with separate sessions, excluded from context resolution and ordinary paired Dolt/Soul backups by default, with optional explicit export or backup inclusion for portability); do not add implicit host capture, raw host session reads, or a premature session table. Follow the ownership and cross-store recovery rules in the [MVP contract](dolt-mvp-contract.md). Never make DB and Markdown competing originals of the same record.
 
-Use the documented XDG configuration and data locations and require explicit initialization. Keep Dolt internal files and private Queen conversation files out of ordinary Git tracking. Native Git may remain for file assets and software development. Remote sync is optional and explicit; validate ordinary Git remotes for Dolt on disposable data, not an existing workspace.
+Use the documented XDG configuration and data locations and require explicit initialization. Keep Dolt internal files and private Bot conversation files out of ordinary Git tracking. Native Git may remain for file assets and software development. Remote sync is optional and explicit; validate ordinary Git remotes for Dolt on disposable data, not an existing workspace.
 
 Use one shared authoritative local DB per workspace for coordination. An independent clone cannot guarantee exclusive claims across replicas. Distinguish SQL transactions, version commits and remote publishing. Test contention, constraint enforcement, graph races, version-commit failure/retry, ambiguous outcomes, merge validation and recovery. Specify what a successful mutation receipt guarantees; do not infer global ownership from local commits. No unreviewed automatic conflict resolution. DB and filesystem writes need a recoverable cross-store protocol if both are involved.
 
 Use the Rust CLI with a local Dolt SQL Server. The [MVP contract](dolt-mvp-contract.md#local-runtime-and-authority) describes the runtime boundary and conditions for revisiting alternatives. Keep DB access local by default and avoid credentials in logs or tracked configuration.
 
-## Context, roles, and continuity
+## Context and continuity
 
-Target v2 replaces Manager–Coordinator–Executor with **Queen**, **Overlord**, and **Drone** as logical responsibilities and policy categories distinguishing three concerns: internal Hive work authority, external representation, and durable session retention. They are not mandatory process types, model configurations, or a fixed runtime hierarchy, and no request must traverse every role. Use the host's native delegation, messaging, parallel execution, and session controls; Hive owns work contracts, records, and acceptance invariants rather than a competing orchestration engine.
+The host manages delegation, communication and sessions. Hive distinguishes
+[operator and agent calls](dolt-mvp-contract.md#callers-and-routine-work).
+It checks the actor, requested operation, scope, revisions and applicable
+evidence. A host assignment does not alter those checks.
 
-- **Queen:** Human-facing work management, discussion, delegation, review, and limited external representation. Multiple registered Queens are permitted in one workspace with no one-to-one Queen–Project mapping, and one Queen may run multiple concurrent independent sessions. A registered Bot in v2 is a persistent Queen identity defined by `assets/bots/<slug>/SOUL.md` (globally unique immutable slug locator, DB UUID identity). Queen identity is distinct from session identity: track execution responsibility and Claims at execution/work scope rather than treating all sessions of one Queen as one holder.
-- **Overlord and Drone:** Task-scoped coordination (Overlord) and execution/verification (Drone) responsibilities. Neither requires a registered persistent Bot identity, `SOUL.md`, or durable session archival. A Queen may coordinate or execute directly without changing Queen identity.
-- **External representation:** Only Queen may perform authorized external collaboration writes on the human's behalf, guided by natural-language policies through existing Directives (no new policy DSL or approval engine). External write authority must not be delegated to Overlord or Drone, which have authorized external reads only and prepare proposed external changes or drafts inside Hive for Queen review. Authorized local implementation (code edits, tests, local commits) is distinct from external publication. Separate policy from technical enforcement: natural-language policy is not a security boundary; use host/tool/account permissions and credential separation where supported, and document actual host-enforced versus procedural limits.
-- **Continuity boundaries:** Distinguish three mechanisms: (1) **preserved Queen conversations** via a minimal explicit user-selected UTF-8 Markdown import and read path stored in a private local data root outside Git worktrees and Git Soul assets (keyed by portable workspace and Queen identity, keeping sessions separate, excluded from context resolution and ordinary backups by default, with optional explicit export or backup inclusion; no implicit host capture or raw host session reads); (2) **native session resume** provided by the host where available (no cross-provider internal model-state restoration required); and (3) **worker continuity** for Overlord and Drone through Issues, claims, progress/history, artifacts, reports, decisions, verification evidence, and handoffs rather than durable worker-session archival.
-- **No autonomous Bot memory requirement:** Hive does not maintain autonomous AI personalities that independently learn and accumulate private memories. Preserved Queen conversations are shared collaboration history, not private Bot memory. Keep `SOUL.md`, and propose deferring Bot-specific curated Memory operations (`bot_memories` mutations, logical `memories/LATEST.md`, `memories/core/`, `memories/references/`, and acceptance `A17`) for MVP dogfooding while preserving the pinned `bot_memories` SQL table.
+- **Bot identity.** One workspace can contain several registered Bots.
+  A Bot has a stable UUID and an immutable unique slug that locates
+  `assets/bots/<slug>/SOUL.md`. Bots can work across Projects and run
+  independent concurrent sessions. Only the operator can select a Bot for
+  [Context](dolt-mvp-contract.md#context-resolution). An agent needs no Bot.
+- **Work continuity.** A Claim binds to one execution. A replacement reads
+  Issues, progress, decisions, Artifacts, evidence and handoffs. It needs
+  verified release or recovery before acquiring a fresh Claim.
+  A host can resume a native session separately. Hive does not require
+  session archives or restoration of internal model state.
+- **External publication.** Keep proposals and drafts in Hive. Each external
+  action requires the user's authority and applicable natural-language
+  Directives. Permission to edit, test or commit locally does not authorize
+  publication. Use host, tool and account permissions and credential
+  separation where supported. Document which limits the host enforces
+  and which rely on procedure.
+- **Human recall.** The operator can import selected conversations through
+  the [private file contract](dolt-workspace-contract.md#private-bot-conversation-file-contract).
+  Keep them separate from work Context. Curated Bot Memory operations
+  (`bot_memories` mutations, `memories/LATEST.md`, `memories/core/`,
+  `memories/references/` and A17) remain deferred. Hive has no autonomous
+  learning requirement.
 
 Optional management README/AGENTS must not enter runtime Bot context; verify host auto-discovery behavior or refuse that activation path. Make deterministic operations hook-callable: optional host lifecycle hooks invoke the same local CLI/domain contract as Skill and manual use, with read-only defaults and no generalized execution-log capture, implicit mutation, required host adapter, or automatic host configuration. Scope selection does not confer access or instruction authority. Agent/provider/harness authentication, permission enforcement, sandboxing, and process isolation remain outside Hive. Hive validates collaboration-domain scope, ownership, workflow delegation and review evidence, transitions, revisions, and storage integrity; these checks do not authenticate a caller or provide a security sandbox. See the detailed [execution defaults and decision gates](dolt-mvp-contract.md#execution-defaults-and-decision-gates). No raw session logs or private user data in public source or test fixtures.
 

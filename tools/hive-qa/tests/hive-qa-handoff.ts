@@ -82,8 +82,6 @@ const unlock = acquireLock(
 );
 const qa = new Sandbox(path, "handoff", phase);
 const log = qa.log ?? assert.fail("Missing named evidence.");
-const overlord = ["--agent", "--agent-role", "overlord"];
-const drone = ["--agent"];
 const scopeArgs = [
   "config",
   "show",
@@ -92,10 +90,10 @@ const scopeArgs = [
   "--verify-runtime",
 ];
 
-type Exit = 0 | 2 | 6 | 7;
+type Exit = 0 | 6 | 7;
 
 function checkReply(reply: Product, args: string[], expected: Exit) {
-  const index = args[0] !== "--agent" ? 0 : args[1] === "--agent-role" ? 3 : 1;
+  const index = args[0] === "--agent" ? 1 : 0;
   assert.equal(reply.schema_version, 2);
   assert.equal(reply.command, args.slice(index, index + 2).join(" "));
   assert.equal(reply.ok, expected === 0);
@@ -106,7 +104,6 @@ function checkReply(reply: Product, args: string[], expected: Exit) {
     );
   else {
     const errors = {
-      2: "INVALID_ARGUMENT",
       6: "UNAUTHORIZED",
       7: "AUTHORITY_UNVERIFIED",
     };
@@ -247,7 +244,6 @@ async function record(issue: Product) {
   // Only these fixed requests in the synthetic slot receive decisions.
   async function write(
     step: string,
-    role: string[],
     args: string[],
     actor: string,
     observation: string[] = [],
@@ -286,14 +282,20 @@ async function record(issue: Product) {
     if (step === "claim") {
       const before = await snapshot();
       await call(
-        "invalid-explicit",
-        [...drone, "--agent-role", "drone", ...approved],
-        2,
+        "inline-denied",
+        [
+          "--agent",
+          ...change,
+          "--decision",
+          "deny",
+          "--review-id",
+          preview.data.review_id,
+        ],
+        6,
       );
-      await call("drone-denied", [...drone, ...approved], 6);
       assert.deepEqual(await snapshot(), before);
     }
-    const { data } = await call(step, [...role, ...approved]);
+    const { data } = await call(step, ["--agent", ...approved]);
     assert.equal(data.outcome, "confirmed");
     assert.equal(data.request_id, request);
     if (step === "claim") {
@@ -309,7 +311,6 @@ async function record(issue: Product) {
   const match = () => ["--if-match", `${issue.id}=${revision}`];
   const { claim_id: claim } = await write(
     "claim",
-    overlord,
     ["issue", "claim", issue.id, ...match(), "--holder", holder],
     "coordinator",
   );
@@ -318,7 +319,6 @@ async function record(issue: Product) {
   fs.writeFileSync(reportFile, body);
   const { artifact_id: artifact } = await write(
     "report",
-    drone,
     [
       "artifact",
       "create",
@@ -334,7 +334,7 @@ async function record(issue: Product) {
     "delegated-worker",
   );
   const reviewed = await call("review", [
-    ...overlord,
+    "--agent",
     "artifact",
     "show",
     artifact,
@@ -353,7 +353,6 @@ async function record(issue: Product) {
     fs.writeFileSync(file, text);
     await write(
       `note-${qa.index}`,
-      overlord,
       [
         "issue",
         "note",
@@ -373,7 +372,6 @@ async function record(issue: Product) {
   // sessions are observers only and never hold this execution Claim.
   const released = await write(
     "release",
-    overlord,
     [
       "issue",
       "release",
@@ -429,16 +427,14 @@ async function inspect(
   const resolve = (step: string, args: string[], expected: Exit = 0) =>
     replay ? original(dir, step, args, expected) : call(step, args, expected);
   const actor = resume ? "replacement" : "coordinator";
-  const role = resume ? "drone" : "overlord";
   const args = [
+    "--agent",
     "context",
     "resolve",
     "--policy-root",
     policy,
     "--asset-commit",
     assets,
-    "--role",
-    role,
     "--actor",
     actor,
     "--project",
@@ -494,8 +490,7 @@ async function inspect(
   match(result);
   const section = (key: string) =>
     result.data.sections.find((item: Product) => item.section === key)?.content;
-  assert.equal(section("identity").role.id, resume ? "Drone" : "Overlord");
-  assert.equal(section("identity").role.revision, scope.policy_revision);
+  assert.equal(section("identity"), undefined);
   assert.deepEqual(section("directives"), []);
   assert.equal(section("project").id, scope.project_id);
   assert.ok(equal(section("issue").record, issue));
@@ -515,7 +510,6 @@ async function inspect(
     revision: issue.revision,
     db_commit: scope.dolt_commit,
     claimed: false,
-    role,
     actor,
     handoff: handoff?.body,
   };
@@ -650,7 +644,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
   );
   const created = checkedOutput(record.dir, "report", []).out.data.result;
   const review = original(record.dir, "review", [
-    ...overlord,
+    "--agent",
     "artifact",
     "show",
     artifact,
@@ -727,11 +721,11 @@ async function verify(issue: Product, scope: Product, assets: string) {
     calls[2].first,
     calls[2].written,
   );
-  function observed(role: string[], args: string[], exit: 0 | 6) {
+  function observed(args: string[], exit: 0 | 6) {
     const expected = [
       qa.hive,
       "--json",
-      ...role,
+      "--agent",
       "--work-root",
       qa.work,
       "--workspace",
@@ -749,14 +743,9 @@ async function verify(issue: Product, scope: Product, assets: string) {
     checkReply(call.out, args, exit);
     return call;
   }
-  for (const [role, context] of [
-    [overlord, start],
-    [drone, brief],
-  ] as const) {
-    checkIssue(observed(role, show, 0).out, context);
-  }
+  for (const context of [start, brief])
+    checkIssue(observed(show, 0).out, context);
   const denied = observed(
-    drone,
     ["artifact", "show", artifact, "--scope", `project:${brief.project_id}`],
     6,
   );
@@ -767,8 +756,7 @@ async function verify(issue: Product, scope: Product, assets: string) {
   assert.deepEqual(await snapshot(), before);
   return {
     verified: [
-      "Overlord marker on initial read",
-      "default Drone marker on subsequent read",
+      "agent marker on initial and replacement reads",
       "wrong scope refused last",
       "no batch or sample disclosed in protected outputs",
       "unchanged fixture",

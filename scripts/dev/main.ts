@@ -54,7 +54,7 @@ export function checkCliArgs(args: string[]) {
   let index = 0;
   while (args[index]?.startsWith("-")) {
     const option = args[index++];
-    if (["--project", "--format", "--agent-role"].includes(option)) index++;
+    if (["--project", "--format"].includes(option)) index++;
   }
   if (
     args.some((arg) =>

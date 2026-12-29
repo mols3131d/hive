@@ -151,7 +151,7 @@ and Web and reconnects them without manual binary selection, workspace
 registration or a separate server start.
 For a browser-only demo, see [Hive Web](#hive-web).
 
-Use `mise run dogfood` to rehearse first use, restart, planning, role
+Use `mise run dogfood` to rehearse first use, restart, planning, caller
 boundaries, handoff and independent review in disposable Dolt workspaces.
 It builds under `target/mise-dogfood` so a previously selected debug CLI
 stays intact.

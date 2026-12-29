@@ -8,7 +8,7 @@ use super::{
     safe_parse_message,
 };
 
-use super::{recovery, role::ProjectCaller};
+use super::recovery;
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectRead {
@@ -20,9 +20,9 @@ pub(crate) enum ProjectRead {
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectWrite {
-    /// Create an active Project. Operators and Queens can write directly or request review.
+    /// Create an active Project. Operators and agents can write directly or request review.
     Create(ProjectCreateArgs),
-    /// Add an Issue to an active Project. Operators and Queens can write directly or request review.
+    /// Add an Issue to an active Project. Operators and agents can write directly or request review.
     AddIssue(ProjectAddIssueArgs),
     /// Assign a shared slug to an existing Project without a slug.
     SetSlug(ProjectSetSlugArgs),
@@ -76,9 +76,6 @@ pub(crate) struct ProjectSetSlugArgs {
 
 #[derive(Args)]
 pub(crate) struct ProjectRequestArgs {
-    // Derived only from the root invocation, never from actor or review input.
-    #[arg(skip)]
-    pub(crate) caller: Option<ProjectCaller>,
     #[arg(long)]
     pub(crate) actor: String,
     #[arg(long)]

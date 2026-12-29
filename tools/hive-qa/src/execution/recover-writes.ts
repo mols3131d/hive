@@ -151,14 +151,7 @@ function verifyIssueIntent(
   if (
     intent.fingerprint !== input.fingerprint ||
     intent.body_sha256 !== input.bodyHash ||
-    !equal(argv, [
-      join(root, "bin/hive"),
-      "--json",
-      "--agent",
-      "--agent-role",
-      "overlord",
-      ...input.args,
-    ])
+    !equal(argv, [join(root, "bin/hive"), "--json", "--agent", ...input.args])
   )
     throw new QAError(
       "The Issue write intent does not match the original request input.",

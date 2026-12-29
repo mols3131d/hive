@@ -1,5 +1,5 @@
 //! Assemble an inspection result after the caller has verified runtime pairing
-//! and selected the committed Role and (when required) Soul. This does not
+//! and checked the policy pin and any explicitly selected Soul. This does not
 //! establish actor authority or open another Snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,17 +11,10 @@ use super::{
     DEFAULT_INLINE_BYTES, MAX_INLINE_BYTES, Scope, Snapshot, collect_work, directives, is_uuid_v7,
     limit, references, resume, workflow,
 };
-use crate::cli::ContextRole;
 use crate::dolt::DoltSuccess;
 use crate::error::{ErrorCode, HiveError};
 
 const MAX_JSON_BYTES: usize = 512 * 1024;
-
-pub(super) struct RoleBody<'a> {
-    pub(super) role: ContextRole,
-    pub(super) policy_revision: &'a str,
-    pub(super) body: &'a str,
-}
 
 pub(super) struct SoulBody<'a> {
     pub(super) workspace_id: &'a str,
@@ -39,10 +32,8 @@ pub(super) struct SelectedArtifact<'a> {
 }
 
 pub(super) struct Inputs<'a> {
-    pub(super) role: ContextRole,
     pub(super) policy_revision: &'a str,
     pub(super) asset_commit: &'a str,
-    pub(super) role_body: RoleBody<'a>,
     pub(super) soul: Option<SoulBody<'a>>,
     pub(super) request: workflow::Request<'a>,
     // Mapping from each exact applicable Directive to the historical activation
@@ -83,6 +74,14 @@ pub(super) fn assemble(
         return Err(HiveError::new(
             ErrorCode::InvalidArgument,
             "Select each exact Artifact ID at most once.",
+        ));
+    }
+    if !crate::config_git::is_full_oid(inputs.asset_commit)
+        || !valid_policy_revision(inputs.policy_revision)
+    {
+        return Err(HiveError::new(
+            ErrorCode::IncompatiblePolicy,
+            "Context requires valid policy and asset revisions.",
         ));
     }
     // The inline budget applies only to bodies returned in full Context.
@@ -144,7 +143,7 @@ pub(super) fn assemble(
     if inputs.list_handoffs {
         let issue = scope.issue.as_ref().ok_or_else(workflow::unverified)?;
         let binding = json!([
-            "context-handoffs-v1",
+            "context-handoffs-v2",
             snapshot.workspace_id,
             snapshot.commit,
             inputs.asset_commit,
@@ -152,7 +151,6 @@ pub(super) fn assemble(
             context["scope"],
             inputs.request.actor_ref,
             inputs.request.bot_id,
-            inputs.role.policy_name(),
             max,
             inputs.evidence_fingerprint,
         ]);
@@ -172,7 +170,10 @@ pub(super) fn assemble(
             error
         }
     })?;
-    let mut data = json!({"identity": identity, "directives": directions});
+    let mut data = json!({"directives": directions});
+    if let Some(identity) = identity {
+        data["identity"] = identity;
+    }
     if let Some(work) = &work {
         let handoff = resume::read_required(snapshot, scope, work, remaining, &inputs.request)
             .map_err(|error| error.context_limit_ref("issue", &work.issue.id))?;
@@ -249,13 +250,13 @@ pub(super) fn assemble(
     .collect();
     let data = json!({"inline_bytes": max - remaining, "sections": sections});
     if crate::output::context_json_bytes(&context, &data)? > MAX_JSON_BYTES {
-        return Err(serialized_limit(inputs.role));
+        return Err(serialized_limit(&snapshot.commit));
     }
     // Required sections capture the current applicable Directive set as well
     // as selected body revisions. The observation timestamp itself can advance.
     let required = format!("{:x}", Sha256::digest(data.to_string()));
     let binding = json!([
-        "context-references-v1",
+        "context-references-v2",
         snapshot.workspace_id,
         snapshot.commit,
         inputs.asset_commit,
@@ -264,7 +265,6 @@ pub(super) fn assemble(
         inputs.request.actor_ref,
         inputs.request.bot_id,
         inputs.request.invocation_id,
-        inputs.role.policy_name(),
         max,
         required,
         inputs
@@ -280,7 +280,7 @@ pub(super) fn assemble(
         data,
         pages,
         &binding,
-        inputs.role,
+        &snapshot.commit,
         inputs.cursor.is_some(),
         MAX_JSON_BYTES,
     )
@@ -289,34 +289,12 @@ pub(super) fn assemble(
 fn identity(
     snapshot: &mut Snapshot,
     inputs: &Inputs<'_>,
-    mut remaining: Option<&mut usize>,
-) -> Result<Value, HiveError> {
-    let role = &inputs.role_body;
-    if !crate::config_git::is_full_oid(inputs.asset_commit)
-        || !valid_policy_revision(inputs.policy_revision)
-        || role.policy_revision != inputs.policy_revision
-        || role.role != inputs.role
-        || !valid_body(role.body)
-    {
-        return Err(HiveError::new(
-            ErrorCode::IncompatiblePolicy,
-            "The required Role body does not match the selected policy revision.",
-        ));
-    }
-    let mut identity = Value::Null;
-    if let Some(remaining) = remaining.as_deref_mut() {
-        charge(remaining, role.body.len())
-            .map_err(|error| error.context_limit_ref("role", role.role.policy_name()))?;
-        identity = json!({"role": {
-            "kind": "role", "trust": "policy", "id": role.role.policy_name(),
-            "revision": role.policy_revision, "body": role.body
-        }});
-    }
+    remaining: Option<&mut usize>,
+) -> Result<Option<Value>, HiveError> {
     match (inputs.request.bot_id, &inputs.soul) {
         (None, None) => {}
         (Some(id), Some(soul))
-            if matches!(inputs.role, ContextRole::Queen)
-                && is_uuid_v7(id)
+            if is_uuid_v7(id)
                 && id == soul.bot_id
                 && soul.workspace_id == snapshot.workspace_id
                 && soul.db_commit == snapshot.commit
@@ -341,16 +319,16 @@ fn identity(
             if let Some(remaining) = remaining {
                 charge(remaining, soul.body.len())
                     .map_err(|error| error.context_limit_ref("soul", id))?;
-                identity["soul"] = json!({
+                return Ok(Some(json!({"soul": {
                     "kind": "soul", "trust": "data", "id": id,
                     "path": format!("assets/bots/{}/SOUL.md", soul.bot_slug),
                     "revision": soul.asset_commit, "registry_revision": soul.registry_revision, "body": soul.body
-                });
+                }})));
             }
         }
         _ => return Err(workflow::unverified()),
     }
-    Ok(identity)
+    Ok(None)
 }
 
 fn valid_policy_revision(value: &str) -> bool {
@@ -371,9 +349,9 @@ fn charge(remaining: &mut usize, bytes: usize) -> Result<(), HiveError> {
     Ok(())
 }
 
-fn serialized_limit(role: ContextRole) -> HiveError {
+fn serialized_limit(commit: &str) -> HiveError {
     limit("Required context JSON exceeds the serialized response budget.")
-        .context_limit_ref("role", role.policy_name())
+        .context_limit_ref("snapshot", commit)
 }
 
 fn fit_output(
@@ -381,7 +359,7 @@ fn fit_output(
     mut data: Value,
     mut pages: Vec<references::Page>,
     binding: &Value,
-    role: ContextRole,
+    commit: &str,
     continuing: bool,
     max: usize,
 ) -> Result<DoltSuccess, HiveError> {
@@ -403,14 +381,14 @@ fn fit_output(
             return Ok(DoltSuccess { context, data });
         }
         let Some(page) = pages.iter_mut().rev().find(|page| !page.items.is_empty()) else {
-            return Err(serialized_limit(role));
+            return Err(serialized_limit(commit));
         };
         page.items.pop();
         page.omitted += 1;
         if continuing && page.items.is_empty() {
             return Err(
                 limit("The response budget cannot fit the next context reference.")
-                    .context_limit_ref("role", role.policy_name()),
+                    .context_limit_ref("snapshot", commit),
             );
         }
     }
@@ -436,13 +414,13 @@ mod tests {
             }]
         };
         let binding = json!("fixture");
-        let role = ContextRole::Queen;
+        let commit = "fixture-snapshot";
         let full = fit_output(
             context.clone(),
             required.clone(),
             pages(),
             &binding,
-            role,
+            commit,
             false,
             MAX_JSON_BYTES,
         )
@@ -453,7 +431,7 @@ mod tests {
             required,
             pages(),
             &binding,
-            role,
+            commit,
             false,
             full_size - 1,
         )
@@ -467,13 +445,13 @@ mod tests {
         assert!(cursor.starts_with("updates:1."));
 
         let escaped = json!({"required": "\u{0001}".repeat(250)});
-        let error = fit_output(context, escaped, vec![], &binding, role, false, 1000)
+        let error = fit_output(context, escaped, vec![], &binding, commit, false, 1000)
             .err()
             .unwrap();
         assert!(matches!(error.code, ErrorCode::ContextLimit));
         assert_eq!(
             serde_json::to_value(error).unwrap()["details"],
-            json!({"kind": "role", "id": "Queen"})
+            json!({"kind": "snapshot", "id": commit})
         );
 
         let mut budget = MAX_INLINE_BYTES;

@@ -51,7 +51,7 @@ pub(in crate::dolt) fn run_owned(
         candidate,
         target,
         |snapshot| {
-            let queens: Vec<(String, String, bool)> = snapshot.exec_rows(
+            let bots: Vec<(String, String, bool)> = snapshot.exec_rows(
                 |commit| {
                     format!(
                         "SELECT id, slug, retired_at IS NULL FROM bots AS OF '{commit}' WHERE CAST(id AS BINARY) = ? LIMIT 2"
@@ -59,18 +59,18 @@ pub(in crate::dolt) fn run_owned(
                 },
                 (bot_id,),
             )?;
-            let bot_slug = match queens.as_slice() {
+            let bot_slug = match bots.as_slice() {
                 [(id, slug, true)] if id == bot_id && is_slug(slug) => slug,
                 [(_, _, false)] | [] => {
                     return Err(HiveError::new(
                         ErrorCode::NotFound,
-                        "The Queen is absent from the active committed registry.",
+                        "The Bot is absent from the active committed registry.",
                     ));
                 }
                 _ => {
                     return Err(HiveError::new(
                         ErrorCode::InvalidRecord,
-                        "The committed Queen identity is invalid.",
+                        "The committed Bot identity is invalid.",
                     ));
                 }
             };
@@ -237,12 +237,12 @@ fn publish_with(
     outside_git(root)?;
     let conversations = private_child(root, "conversations")?;
     let bots = private_child(&conversations, "bots")?;
-    let queen = private_child(&bots, &metadata.bot_id)?;
+    let bot_dir = private_child(&bots, &metadata.bot_id)?;
     let name = CString::new(format!("{}.md", metadata.conversation_id))
         .expect("a generated UUID filename contains no NUL");
     let ancestors = [root, &conversations, &bots];
-    let published = publish_private(queen.handle(), &name, &[header.as_bytes(), body], || {
-        check_destination(&ancestors, &queen)?;
+    let published = publish_private(bot_dir.handle(), &name, &[header.as_bytes(), body], || {
+        check_destination(&ancestors, &bot_dir)?;
         before_link();
         Ok(())
     })
@@ -255,7 +255,7 @@ fn publish_with(
     })?;
 
     let check_publication = || -> Result<bool, HiveError> {
-        let current = check_destination(&ancestors, &queen)?;
+        let current = check_destination(&ancestors, &bot_dir)?;
         let entry = statat(current.handle(), name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|_| io_error("Could not inspect the published conversation entry."))?;
         let file = published
@@ -298,7 +298,7 @@ fn uncertain(metadata: &Metadata, reason: &'static str) -> HiveError {
     HiveError::new(
         ErrorCode::UnknownWriteOutcome,
         format!(
-            "Conversation {} for Queen {} was published, but {reason}.",
+            "Conversation {} for Bot {} was published, but {reason}.",
             metadata.conversation_id, metadata.bot_id,
         ),
     )
@@ -397,7 +397,7 @@ mod tests {
             version: json!(1),
             workspace_id: "01900000-0000-7000-8000-000000000001".to_owned(),
             bot_id: "01900000-0000-7000-8000-000000000002".to_owned(),
-            bot_slug: "queen-fixture".to_owned(),
+            bot_slug: "bot-fixture".to_owned(),
             conversation_id: conversation_id(now).unwrap(),
             imported_at: "2027-01-15T08:00:00Z".to_owned(),
             title: Some("Fixture: \"quoted\" *title*".to_owned()),
@@ -522,11 +522,11 @@ mod tests {
 
         let storage = root.path.join("conversations");
         let bots = storage.join("bots");
-        let queen = bots.join(&metadata.bot_id);
-        for directory in [&storage, &bots, &queen] {
+        let bot_dir = bots.join(&metadata.bot_id);
+        for directory in [&storage, &bots, &bot_dir] {
             assert_eq!(fs::metadata(directory).unwrap().mode() & 0o7777, 0o700);
         }
-        let file = queen.join(format!("{}.md", metadata.conversation_id));
+        let file = bot_dir.join(format!("{}.md", metadata.conversation_id));
         assert_eq!(fs::metadata(&file).unwrap().mode() & 0o7777, 0o600);
         assert!(fs::read(file).unwrap().ends_with(body));
 
@@ -535,7 +535,7 @@ mod tests {
         let error = publish(&root, &replacement, body).unwrap_err();
         assert!(matches!(error.code, ErrorCode::InvalidConfig));
         assert_eq!(fs::metadata(&bots).unwrap().mode() & 0o7777, 0o755);
-        assert_eq!(fs::read_dir(&queen).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&bot_dir).unwrap().count(), 1);
 
         let probe = path.join("restored-mask");
         File::create(&probe).unwrap();
@@ -585,10 +585,10 @@ mod tests {
         assert!(!storage.exists());
         fs::remove_dir(marker).unwrap();
 
-        let queen = storage.join("bots").join(&metadata.bot_id);
+        let bot_dir = storage.join("bots").join(&metadata.bot_id);
         publish(&root, &metadata, &body).unwrap();
         let first_id = metadata.conversation_id.clone();
-        let first = queen.join(format!("{first_id}.md"));
+        let first = bot_dir.join(format!("{first_id}.md"));
         let original = fs::read(&first).unwrap();
         let error = publish(&root, &metadata, &body).unwrap_err();
         assert!(matches!(error.code, ErrorCode::AlreadyExists));
@@ -597,9 +597,9 @@ mod tests {
         assert_ne!(metadata.conversation_id, first_id);
         publish(&root, &metadata, &body).unwrap();
         assert_eq!(fs::read(&first).unwrap(), original);
-        assert_eq!(fs::read_dir(&queen).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&bot_dir).unwrap().count(), 2);
         assert_eq!(fs::read(&input).unwrap(), bytes);
-        for directory in [&storage, &storage.join("bots"), &queen] {
+        for directory in [&storage, &storage.join("bots"), &bot_dir] {
             assert_eq!(
                 fs::metadata(directory).unwrap().permissions().mode() & 0o777,
                 0o700
@@ -607,7 +607,7 @@ mod tests {
         }
         for id in [&first_id, &metadata.conversation_id] {
             assert!(is_uuid_v7(id));
-            let file = queen.join(format!("{id}.md"));
+            let file = bot_dir.join(format!("{id}.md"));
             assert_eq!(
                 fs::metadata(&file).unwrap().permissions().mode() & 0o777,
                 0o600

@@ -14,7 +14,7 @@ pub(crate) enum OperationCommand {
 pub(crate) struct OperationShowArgs {
     #[arg(value_name = "REQUEST_ID")]
     pub(crate) request_id: Option<String>,
-    /// Inspect a planning receipt as the workspace operator or assigned Queen.
+    /// Inspect a planning receipt as the workspace operator or agent.
     #[arg(long, value_enum, conflicts_with_all = ["invocation_id", "evidence_file"])]
     pub(crate) planning: Option<PlanningOperation>,
     /// Exact destination of an inspected Project membership request.

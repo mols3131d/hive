@@ -200,7 +200,14 @@ pub(super) fn parse(
             }
         })
     });
-    let (matched, recovery_error) = match probe.clone().try_get_matches_from(args) {
+    // Keep Artifact-specific value boundaries when the caller marker
+    // itself is invalid. The strict grammar still decides dispatch.
+    let matched = probe.clone().try_get_matches_from(args).or_else(|error| {
+        recovery::caller_error_options(&probe, args, error.kind())
+            .ok_or(error)?
+            .try_get_matches_from(args)
+    });
+    let (matched, recovery_error) = match matched {
         Ok(matches) => (matches, None),
         Err(error) if error.kind() == ErrorKind::UnknownArgument => {
             let partial = probe

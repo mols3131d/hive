@@ -170,8 +170,8 @@ the affected Skills and pause the affected work for a user decision.
 Do not install, substitute or grant access through a Skill.
 
 Keep the [existing state transitions](dolt-mvp-contract.md) and their
-revision, scope, prerequisite and stop checks. Remove role selection from
-the decision. Operator-only operations retain their authority requirements.
+revision, scope, prerequisite and stop checks. Preserve the
+[operator and agent boundaries](dolt-mvp-contract.md#callers-and-routine-work).
 
 - Select a backlog Task into `todo`. Claiming ready work moves it to
   `in-progress` with exactly one execution Claim. A replacement session

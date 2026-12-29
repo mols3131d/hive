@@ -37,8 +37,8 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(&self, queen: &ScopedDirectory) -> Result<Vec<u8>, HiveError> {
-        let bytes = read_snapshot(queen, &self.conversation_id)?;
+    fn read(&self, bot_dir: &ScopedDirectory) -> Result<Vec<u8>, HiveError> {
+        let bytes = read_snapshot(bot_dir, &self.conversation_id)?;
         if bytes.len() != self.bytes || sha256(&bytes) != self.sha256 {
             return Err(invalid_archive());
         }
@@ -62,16 +62,16 @@ pub(crate) fn capture(
     source: &ScopedDirectory,
     destination: &ScopedDirectory,
     workspace_id: &str,
-    queens: &BTreeMap<String, String>,
+    registry: &BTreeMap<String, String>,
 ) -> Result<Conversations, HiveError> {
-    inspect(source, Some(destination), workspace_id, queens)
+    inspect(source, Some(destination), workspace_id, registry)
 }
 
 pub(crate) fn inspect(
     source: &ScopedDirectory,
     destination: Option<&ScopedDirectory>,
     workspace_id: &str,
-    queens: &BTreeMap<String, String>,
+    registry: &BTreeMap<String, String>,
 ) -> Result<Conversations, HiveError> {
     outside_git(source)?;
     let output = destination
@@ -85,11 +85,11 @@ pub(crate) fn inspect(
         .as_ref()
         .map(|dir| create_directory(dir, "bots"))
         .transpose()?;
-    for (bot_id, bot_slug) in queens {
-        let Some(queen) = open_directory(&bots, bot_id)? else {
+    for (bot_id, bot_slug) in registry {
+        let Some(bot_dir) = open_directory(&bots, bot_id)? else {
             continue;
         };
-        let ids = published_ids(queen.handle())?;
+        let ids = published_ids(bot_dir.handle())?;
         if ids.is_empty() {
             continue;
         }
@@ -99,12 +99,12 @@ pub(crate) fn inspect(
                 "The backup contains too many conversation snapshots.",
             ));
         }
-        let output_queen = output_bots
+        let output_bot_dir = output_bots
             .as_ref()
             .map(|dir| create_directory(dir, bot_id))
             .transpose()?;
         for id in ids {
-            let bytes = read_snapshot(&queen, &id)?;
+            let bytes = read_snapshot(&bot_dir, &id)?;
             let snapshot = Snapshot {
                 workspace_id: workspace_id.to_owned(),
                 bot_id: bot_id.clone(),
@@ -115,8 +115,8 @@ pub(crate) fn inspect(
                 sha256: sha256(&bytes),
             };
             snapshot.validate(&bytes)?;
-            if let Some(output_queen) = &output_queen {
-                write_snapshot(output_queen, &snapshot.conversation_id, &bytes)?;
+            if let Some(output_bot_dir) = &output_bot_dir {
+                write_snapshot(output_bot_dir, &snapshot.conversation_id, &bytes)?;
             }
             files.push(snapshot);
         }
@@ -130,7 +130,7 @@ impl Conversations {
         source: &ScopedDirectory,
         destination: &File,
         workspace_id: &str,
-        queens: &BTreeMap<String, String>,
+        registry: &BTreeMap<String, String>,
     ) -> Result<(), HiveError> {
         if self.files.len() > MAX_SNAPSHOTS {
             return Err(invalid_archive());
@@ -139,7 +139,7 @@ impl Conversations {
         let mut selected = BTreeMap::<_, Vec<_>>::new();
         for snapshot in &self.files {
             if snapshot.workspace_id != workspace_id
-                || queens.get(&snapshot.bot_id) != Some(&snapshot.bot_slug)
+                || registry.get(&snapshot.bot_id) != Some(&snapshot.bot_slug)
                 || !is_uuid_v7(&snapshot.conversation_id)
                 || snapshot.path != relative_path(&snapshot.bot_id, &snapshot.conversation_id)
                 || !paths.insert(&snapshot.path)
@@ -161,11 +161,11 @@ impl Conversations {
         let bots = open_bots(source)?.ok_or_else(invalid_archive)?;
         let output_bots = create_directory(destination, "bots")?;
         for (id, snapshots) in selected {
-            let queen = open_directory(&bots, id)?.ok_or_else(invalid_archive)?;
-            let output_queen = create_directory(&output_bots, id)?;
+            let bot_dir = open_directory(&bots, id)?.ok_or_else(invalid_archive)?;
+            let output_bot_dir = create_directory(&output_bots, id)?;
             for snapshot in snapshots {
-                let bytes = snapshot.read(&queen)?;
-                write_snapshot(&output_queen, &snapshot.conversation_id, &bytes)?;
+                let bytes = snapshot.read(&bot_dir)?;
+                write_snapshot(&output_bot_dir, &snapshot.conversation_id, &bytes)?;
             }
         }
         Ok(())
@@ -194,9 +194,9 @@ fn open_directory(
     Ok(directory)
 }
 
-fn read_snapshot(queen: &ScopedDirectory, id: &str) -> Result<Vec<u8>, HiveError> {
+fn read_snapshot(bot_dir: &ScopedDirectory, id: &str) -> Result<Vec<u8>, HiveError> {
     let name = format!("{id}.md");
-    let file = queen
+    let file = bot_dir
         .open_regular(OsStr::new(&name))?
         .ok_or_else(invalid_archive)?;
     let before = file.metadata().map_err(io_error)?;
@@ -236,11 +236,11 @@ fn create_directory(parent: &File, name: &str) -> Result<File, HiveError> {
     .map_err(|error| io_error(error.into()))
 }
 
-fn write_snapshot(queen: &File, id: &str, bytes: &[u8]) -> Result<(), HiveError> {
+fn write_snapshot(bot_dir: &File, id: &str, bytes: &[u8]) -> Result<(), HiveError> {
     let name = format!("{id}.md");
     let mut file = File::from(
         openat(
-            queen,
+            bot_dir,
             name.as_str(),
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,

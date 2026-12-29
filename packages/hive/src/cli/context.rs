@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 
 use super::{CommonOptions, DoltTargetArgs};
 
@@ -8,13 +8,6 @@ use super::{CommonOptions, DoltTargetArgs};
 pub(crate) enum ContextCommand {
     /// Resolve bounded current workspace context.
     Resolve(ContextResolveArgs),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum ContextRole {
-    Queen,
-    Overlord,
-    Drone,
 }
 
 #[derive(Args, Default)]
@@ -28,9 +21,7 @@ pub(crate) struct ContextResolveArgs {
     /// Exact workflow participant reference.
     #[arg(long, value_name = "REF")]
     pub(crate) actor: Option<String>,
-    /// Role policy to load. A registered Bot implies Queen.
-    #[arg(long, value_enum)]
-    pub(crate) role: Option<ContextRole>,
+    /// Include the verified Soul of this active registered Bot.
     #[arg(long, value_name = "UUID")]
     pub(crate) bot: Option<String>,
     #[arg(long, value_name = "UUID")]

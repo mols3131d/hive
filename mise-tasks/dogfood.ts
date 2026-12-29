@@ -47,15 +47,14 @@ delete env.HIVE_RUNTIME_TEST_BIN;
 delete env.HIVE_TEST_POLICY_ROOT;
 delete env.HIVE_DEV;
 delete env.HIVE_DEV_STOP_NONCE;
-delete env.HIVE_AGENT_ROLE;
 delete env.HIVE_DOLT_USER;
 delete env.HIVE_DOLT_PASSWORD;
 
 const scenarios = [
   "first_ready_issue_survives_interruption_and_restart",
-  "routine_queen_plans_twenty_one_writes_without_decisions",
+  "routine_agent_plans_twenty_one_writes_without_decisions",
   "routine_coordination_handoff_and_independent_review",
-  "installed_agent_roles_preserve_ordinary_workflow",
+  "installed_agent_preserves_ordinary_workflow",
   "record_handoff_from_work_root_and_issue",
 ];
 

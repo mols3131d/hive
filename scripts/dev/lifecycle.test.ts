@@ -196,8 +196,9 @@ test("dev:cli accepts workspace as a value without allowing lifecycle or target 
   checkCliArgs(["--json", "area", "create", "--name", "workspace"]);
   checkCliArgs(["--project", "workspace", "issue", "list"]);
   checkCliArgs(["--format", "json", "workspace", "status"]);
+  checkCliArgs(["--agent", "workspace", "status"]);
   for (const args of [
-    ["--agent", "--agent-role", "queen", "workspace", "stop"],
+    ["--agent", "workspace", "stop"],
     ["--project", "workspace", "workspace", "start"],
     ["workspace", "--json", "stop"],
     ["area", "tree", "--workspace=/other"],

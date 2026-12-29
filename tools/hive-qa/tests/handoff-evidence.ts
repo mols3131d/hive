@@ -33,8 +33,7 @@ export function phaseEvidence(dir: string, phase: string, count: number) {
     count > 0 && commands.length === count && !files.includes("failure.json"),
   );
   const denials = new Map([
-    ["record:invalid-explicit", 2],
-    ["record:drone-denied", 6],
+    ["record:inline-denied", 6],
     ["resume:missing-declaration", 7],
   ]);
   const exits = commands.map((name, index) => {

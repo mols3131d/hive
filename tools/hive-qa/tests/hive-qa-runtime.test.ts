@@ -35,6 +35,10 @@ for (const cli of ["hive-qa.ts", "hive-wsl-qa.ts"]) {
     assert.match(result.stdout, /26\.1\.0/);
     assert.match(result.stdout, /--experimental-ffi/);
     assert.match(result.stdout, /Ubuntu WSL2/);
+    if (cli === "hive-wsl-qa.ts") {
+      assert.match(result.stdout, /supplies --agent/);
+      assert.doesNotMatch(result.stdout, /--(?:agent-)?role/);
+    }
   });
 
   const diagnostics = [
@@ -117,7 +121,7 @@ test("named diagnostics retain only bounded event fields and original stderr lin
     version: 1,
     event: "hive.diagnostic",
     invocation_id: "0123456789abcdef",
-    role: "drone",
+    caller: "agent",
     stage: "operation",
     outcome: "success",
     elapsed_us: 0,
@@ -130,7 +134,9 @@ test("named diagnostics retain only bounded event fields and original stderr lin
       entry({ detail: "canary" }),
       entry({ stage: "canary" }),
       entry({ version: 2 }),
-      entry({ role: "canary" }),
+      entry({ caller: "canary" }),
+      entry({ caller: undefined, role: "operator" }),
+      entry({ stage: "parse" }),
       entry({ invocation_id: "canary" }),
       entry({ elapsed_us: -1 }),
       entry({ response_written: "true" }),
@@ -147,16 +153,19 @@ test("named diagnostics retain only bounded event fields and original stderr lin
   assert.deepEqual(stderr, original);
   assert.equal(summary.events.length, 1);
   assert.equal(summary.events[0].line, 2);
+  assert.equal(summary.events[0].caller, "agent");
+  assert.ok(!("role" in summary.events[0]));
   assert.doesNotMatch(JSON.stringify(summary), /canary/);
   for (const fields of [
     {
       stage: "parse",
-      role: undefined,
+      caller: undefined,
       outcome: "failure",
       error_code: "INVALID_ARGUMENT",
     },
     {
       stage: "commit",
+      caller: "operator",
       outcome: "uncertain",
       error_code: "COMMIT_UNCERTAIN",
       response_written: false,
@@ -164,6 +173,7 @@ test("named diagnostics retain only bounded event fields and original stderr lin
   ]) {
     const event = diagnosticSummary(Buffer.from(`${entry(fields)}\n`))
       .events[0];
+    assert.equal(event.caller, fields.caller);
     assert.equal(event.outcome, fields.outcome);
     assert.equal(event.error_code, fields.error_code);
     assert.equal(event.response_written, fields.response_written ?? true);
@@ -198,15 +208,28 @@ test("only the opted-in manual Hive process receives diagnostics", async () => {
     verifyScope: async (env) => {
       assert.deepEqual(env, { HIVE_DOLT_USER: "fixture" });
     },
-    invoke: async (_name, _args, _cwd, env) => {
+    invoke: async (_name, args, _cwd, env) => {
+      assert.deepEqual(args, [
+        "/qa/bin/hive",
+        "--json",
+        "--agent",
+        "--work-root",
+        "/qa/work",
+        "--workspace",
+        "/qa/ws",
+        "artifact",
+        "list",
+      ]);
       envs.push(env);
       return raw;
     },
   };
   for (const mode of [false, true, false])
-    assert.equal(
-      await manualHive(fixture, "queen", ["artifact", "list"], mode),
-      raw,
+    assert.equal(await manualHive(fixture, ["artifact", "list"], mode), raw);
+  for (const option of ["--role", "--agent-role"])
+    await assert.rejects(
+      manualHive(fixture, ["artifact", "list", option, "queen"]),
+      /not allowed/,
     );
   assert.deepEqual(envs, [
     reader,

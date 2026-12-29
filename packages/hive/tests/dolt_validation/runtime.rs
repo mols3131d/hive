@@ -839,8 +839,9 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     fs::create_dir_all(assets.join("bots/fixture")).unwrap();
     fs::write(
         policy.join("docs/architecture/dolt-mvp-contract.md"),
-        "# Fixture\n\n### Bot and curated memory\n\n| Queen | Synthetic policy |\n\n#### Continuity boundaries and proposed MVP scope\n",
-    ).unwrap();
+        "# Synthetic policy\n\nPrivate policy guidance\n",
+    )
+    .unwrap();
     let soul = assets.join("bots/fixture/SOUL.md");
     fs::write(&soul, "---\nrole: queen\n---\nSynthetic Soul\n").unwrap();
     fs::write(
@@ -1022,6 +1023,23 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         "--issue",
         "#4",
     ];
+    let conversation = fixture_root.join("conversation.md");
+    fs::write(&conversation, "Private conversation body").unwrap();
+    run(
+        &[
+            &[
+                "conversation",
+                "import",
+                "--bot",
+                &bot,
+                "--file",
+                conversation.to_str().unwrap(),
+            ][..],
+            &inspect[2..8],
+        ]
+        .concat(),
+        0,
+    );
     let before = run(&inspect, 0);
     assert_eq!(before["context"]["asset_commit"], asset_pin);
     assert_eq!(
@@ -1029,6 +1047,12 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         started["data"]["committed_identity"]["dolt_commit"]
     );
     assert_eq!(before["context"]["policy_revision"], policy_pin);
+    assert_eq!(before["data"]["sections"][0]["section"], "identity");
+    assert!(
+        before["data"]["sections"][0]["content"]
+            .get("role")
+            .is_none()
+    );
     assert_eq!(
         before["data"]["sections"][0]["content"]["soul"]["body"],
         "Synthetic Soul\n"
@@ -1038,6 +1062,40 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     assert!(!before.to_string().contains("Synthetic handoff"));
     assert!(!before.to_string().contains("Synthetic artifact"));
     assert!(!before.to_string().contains("Synthetic direction"));
+    assert!(!before.to_string().contains("Private policy guidance"));
+    assert!(!before.to_string().contains("Private conversation body"));
+    let limited = run(&[inspect.as_slice(), &["--budget", "1"]].concat(), 2);
+    assert_eq!(limited["error"]["code"], "CONTEXT_LIMIT");
+    assert_eq!(
+        limited["error"]["details"],
+        serde_json::json!({"kind":"soul","id":bot})
+    );
+    let denied = run(&[&["--agent"][..], &inspect].concat(), 6);
+    assert_eq!(denied["error"]["code"], "UNAUTHORIZED");
+    assert!(denied.get("data").is_none());
+
+    let bot_arg = inspect.iter().position(|arg| *arg == "--bot").unwrap();
+    let without_bot = [&inspect[..bot_arg], &inspect[bot_arg + 2..]].concat();
+    let ordinary = run(&without_bot, 0);
+    let agent = run(&[&["--agent"][..], &without_bot].concat(), 0);
+    assert_eq!(agent["data"], ordinary["data"]);
+    assert_eq!(agent["context"]["policy_revision"], policy_pin);
+    assert_eq!(agent["context"]["asset_commit"], asset_pin);
+    assert_eq!(
+        agent["data"]["sections"].as_array().unwrap().as_slice(),
+        &before["data"]["sections"].as_array().unwrap()[1..],
+    );
+    assert_eq!(
+        agent["data"]["inline_bytes"].as_u64().unwrap() + "Synthetic Soul\n".len() as u64,
+        before["data"]["inline_bytes"].as_u64().unwrap()
+    );
+    for private in [
+        "Synthetic Soul",
+        "Private policy guidance",
+        "Private conversation body",
+    ] {
+        assert!(!agent.to_string().contains(private));
+    }
 
     let configured = [&inspect[..2], &inspect[8..]].concat();
     let partial = [&configured[..], &["--database", "db", "--port", &port]].concat();
@@ -1139,6 +1197,8 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let unauthorized = run(&rich, 6);
     assert_eq!(unauthorized["error"]["code"], "UNAUTHORIZED");
     let selected = [rich.as_slice(), &["--include-artifact", artifact.as_str()]].concat();
+    let unbound = [&selected[..bot_arg], &selected[bot_arg + 2..]].concat();
+    assert_eq!(run(&unbound, 6)["error"]["code"], "UNAUTHORIZED");
     let resolved = run(&selected, 0);
     assert_eq!(resolved["context"]["db_commit"], commit);
     assert!(
@@ -2995,5 +3055,5 @@ fn stopped_create_recovery_fixture(
     run(&start, 0);
 }
 
-#[path = "runtime/agent_roles.rs"]
-mod agent_roles;
+#[path = "runtime/agent.rs"]
+mod agent;

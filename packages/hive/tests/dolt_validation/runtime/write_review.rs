@@ -335,10 +335,7 @@ fn installed_write_review_binds_one_request_and_leaves_recovery_to_writes() {
         &refs,
     ]
     .concat();
-    trial.run(
-        &[&["--agent", "--agent-role", "queen"][..], &write].concat(),
-        6,
-    );
+    trial.run(&[&["--agent"][..], &write].concat(), 6);
     assert_eq!(storage_state(&mut reader), committed);
     assert_eq!(trial.run(&write, 0)["data"]["outcome"], "confirmed");
     assert_eq!(
@@ -898,15 +895,19 @@ impl Trial {
     }
 }
 
-const QUEEN: &[&str] = &["--agent", "--agent-role", "queen"];
-const OVERLORD: &[&str] = &["--agent", "--agent-role", "overlord"];
+const AGENT: &[&str] = &["--agent"];
 
 impl Trial {
     // No host decisions, approval files or grants. Closed stdin also catches
     // any unexpected prompt that would prevent autonomous completion.
-    fn routine(&self, role: &[&str], actor: &str, number: u32, args: &[&str]) -> Value {
+    fn routine(&self, actor: &str, number: u32, args: &[&str]) -> Value {
         let result = self.run(
-            &[role, args, &["--actor", actor, "--request-id", &id(number)]].concat(),
+            &[
+                AGENT,
+                args,
+                &["--actor", actor, "--request-id", &id(number)],
+            ]
+            .concat(),
             0,
         );
         assert_eq!(result["data"]["outcome"], "confirmed");
@@ -917,14 +918,14 @@ impl Trial {
 
 #[test]
 #[ignore = "requires pinned Dolt, local TCP and Linux pidfds"]
-fn routine_queen_plans_twenty_one_writes_without_decisions() {
+fn routine_agent_plans_twenty_one_writes_without_decisions() {
     let trial = Trial::start();
     let mut reader = trial.reader();
-    let write = |n, args: &[&str]| trial.routine(QUEEN, "planner", n, args);
+    let write = |n, args: &[&str]| trial.routine("planner", n, args);
     let brief = "Compare synthetic totals and document discrepancies.";
     fs::write(trial.fixture.root.join("work/brief.md"), brief).unwrap();
-    trial.run(&[QUEEN, &["area", "list"]].concat(), 0);
-    trial.run(&[QUEEN, &["project", "list"]].concat(), 0);
+    trial.run(&[AGENT, &["area", "list"]].concat(), 0);
+    trial.run(&[AGENT, &["project", "list"]].concat(), 0);
     let area = write(
         100,
         &["area", "create", "--slug", "checks", "--name", "Checks"],
@@ -958,7 +959,7 @@ fn routine_queen_plans_twenty_one_writes_without_decisions() {
     }
     let preview = trial.run(
         &[
-            QUEEN,
+            AGENT,
             &[
                 "issue",
                 "create",
@@ -1022,7 +1023,7 @@ fn routine_queen_plans_twenty_one_writes_without_decisions() {
         );
         let found = trial.run(
             &[
-                QUEEN,
+                AGENT,
                 &[
                     "operation",
                     "show",
@@ -1048,13 +1049,32 @@ fn routine_queen_plans_twenty_one_writes_without_decisions() {
         "SELECT (SELECT COUNT(*) FROM artifact_areas WHERE area_id = ?),
          (SELECT COUNT(*) FROM issues WHERE area_id = ? AND status = 'backlog'),
          (SELECT COUNT(*) FROM project_issues WHERE project_id = ?),
-         (SELECT COUNT(*) FROM operation_receipts WHERE actor_ref = 'planner' AND authorization_ref = 'routine:queen'
+         (SELECT COUNT(*) FROM operation_receipts WHERE actor_ref = 'planner' AND authorization_ref = 'routine:agent'
           AND kind IN ('issue.create','artifact.create','project.add-issue'))",
          (area_id,area_id,project_id)).unwrap().unwrap();
     assert_eq!(counts, (3, 9, 9, 21));
+    let receipts: Vec<(String, String, String)> = reader
+        .query(
+            "SELECT request_id, kind, CAST(workflow_evidence_json AS CHAR)
+         FROM operation_receipts WHERE actor_ref = 'planner'",
+        )
+        .unwrap();
+    assert_eq!(receipts.len(), 23); // Includes the Area and Project setup.
+    for (request, kind, evidence) in receipts {
+        let proof: Value = serde_json::from_str(&evidence).unwrap();
+        let routine = proof.get("routine").unwrap_or(&proof);
+        assert_eq!(routine["version"], 3);
+        assert_eq!(routine["caller"], "agent");
+        assert_eq!(routine["actor_ref"], "planner");
+        assert_eq!(routine["request_id"], request);
+        assert_eq!(routine["operation"], kind);
+        for key in ["role", "decision", "authorization_ref", "issuer_ref"] {
+            assert!(routine.get(key).is_none(), "{key} in {kind}");
+        }
+    }
     trial.run(
         &[
-            QUEEN,
+            AGENT,
             &[
                 "validate",
                 "--all",
@@ -1076,8 +1096,8 @@ fn routine_queen_plans_twenty_one_writes_without_decisions() {
 fn routine_coordination_handoff_and_independent_review() {
     let trial = Trial::start();
     let mut reader = trial.reader();
-    let planner = |n, args: &[&str]| trial.routine(QUEEN, "planner", n, args);
-    let lead = |n, args: &[&str]| trial.routine(OVERLORD, "lead", n, args);
+    let planner = |n, args: &[&str]| trial.routine("planner", n, args);
+    let lead = |n, args: &[&str]| trial.routine("lead", n, args);
     let area = planner(
         200,
         &["area", "create", "--slug", "checks", "--name", "Checks"],
@@ -1098,10 +1118,9 @@ fn routine_coordination_handoff_and_independent_review() {
     let issue = first["issue_id"].as_str().unwrap();
     let dependent = later["issue_id"].as_str().unwrap();
     let edit = |action: &str, revision: &str, extra: &[&str], actor: &str, n, exit| {
-        let role = if actor == "planner" { QUEEN } else { OVERLORD };
         let result = trial.run(
             &[
-                role,
+                AGENT,
                 &[
                     "issue",
                     action,
@@ -1241,14 +1260,14 @@ fn routine_coordination_handoff_and_independent_review() {
     fs::remove_file(&document).unwrap();
     let scope = format!("area:{area_id}");
     let found = trial.run(
-        &[OVERLORD, &["artifact", "list", "--scope", &scope]].concat(),
+        &[AGENT, &["artifact", "list", "--scope", &scope]].concat(),
         0,
     );
     let report = &found["data"]["items"][0];
     assert_eq!(report["id"], handoff["artifact_id"]);
     let body = trial.run(
         &[
-            OVERLORD,
+            AGENT,
             &[
                 "artifact",
                 "show",
@@ -1261,7 +1280,7 @@ fn routine_coordination_handoff_and_independent_review() {
         0,
     );
     assert_eq!(body["data"]["artifact"]["body"], next);
-    let shown = trial.run(&[OVERLORD, &["issue", "show", issue]].concat(), 0);
+    let shown = trial.run(&[AGENT, &["issue", "show", issue]].concat(), 0);
     let fresh = format!(
         "{issue}={}",
         shown["data"]["issue"]["revision"].as_str().unwrap()
@@ -1342,7 +1361,6 @@ fn routine_relationship_removals_can_be_reversed() {
     let mut reader = trial.reader();
     let area = |n, slug| {
         trial.routine(
-            QUEEN,
             "planner",
             n,
             &["area", "create", "--name", slug, "--slug", slug],
@@ -1354,7 +1372,6 @@ fn routine_relationship_removals_can_be_reversed() {
     let outside = other["area_id"].as_str().unwrap();
     let create = |n, area, kind| {
         trial.routine(
-            OVERLORD,
             "lead",
             n,
             &[
@@ -1373,7 +1390,7 @@ fn routine_relationship_removals_can_be_reversed() {
     let before = storage_state(&mut reader);
     let refused = trial.run(
         &[
-            OVERLORD,
+            AGENT,
             &[
                 "issue",
                 "add-dependency",
@@ -1400,7 +1417,7 @@ fn routine_relationship_removals_can_be_reversed() {
     assert_eq!(before, storage_state(&mut reader));
 
     let show =
-        |issue: &str| trial.run(&[OVERLORD, &["issue", "show", issue]].concat(), 0)["data"].clone();
+        |issue: &str| trial.run(&[AGENT, &["issue", "show", issue]].concat(), 0)["data"].clone();
     let revision = |issue: &str| {
         format!(
             "{issue}={}",
@@ -1409,7 +1426,6 @@ fn routine_relationship_removals_can_be_reversed() {
     };
     let change = |n, action, endpoint, options: &[&str]| {
         trial.routine(
-            OVERLORD,
             "lead",
             n,
             &[

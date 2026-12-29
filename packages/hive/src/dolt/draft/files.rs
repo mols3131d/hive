@@ -190,16 +190,6 @@ impl Draft {
                 .is_none_or(|base| base.link.is_none())
     }
 
-    pub fn writes_issue(&self) -> bool {
-        self.header.record == Record::Issue
-            || (self.adds_link()
-                && self
-                    .header
-                    .link
-                    .as_ref()
-                    .is_some_and(|link| link.relation == Relation::Issue))
-    }
-
     pub fn validate(&self, workspace: &str, area: &str) -> Result<(), HiveError> {
         let h = &self.header;
         if h.workspace_id != workspace

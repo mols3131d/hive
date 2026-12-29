@@ -28,7 +28,7 @@ fn checked(command: &mut Command) {
 
 #[test]
 #[ignore = "requires installed Dolt 2.7.6 and Git 2.56.1"]
-fn conversation_archives_restore_only_explicit_verified_queen_history() {
+fn conversation_archives_restore_only_explicit_verified_bot_history() {
     let fixture = Fixture::new();
     let root = fixture.dir("workspace");
     let state = fixture.dir("state");
@@ -129,8 +129,8 @@ fn conversation_archives_restore_only_explicit_verified_queen_history() {
     };
     checked(db().args(["sql", "-q", &format!(
         "INSERT INTO bots VALUES
-        ('{ACTIVE}', 'active-queen', 'Synthetic Active', '01900000-0000-7000-8000-000000000031', NULL),
-        ('{RETIRED}', 'retired-queen', 'Synthetic Retired', '01900000-0000-7000-8000-000000000032', UTC_TIMESTAMP(6))"
+        ('{ACTIVE}', 'active-bot', 'Synthetic Active', '01900000-0000-7000-8000-000000000031', NULL),
+        ('{RETIRED}', 'retired-bot', 'Synthetic Retired', '01900000-0000-7000-8000-000000000032', UTC_TIMESTAMP(6))"
     )]));
     checked(db().args(["add", "."]));
     checked(db().args([
@@ -138,13 +138,13 @@ fn conversation_archives_restore_only_explicit_verified_queen_history() {
         "--author",
         "Synthetic <test@example.invalid>",
         "-m",
-        "Register synthetic Queens",
+        "Register synthetic Bots",
     ]));
 
     let bots = root.join("conversations/bots");
     private_dir(&bots);
     let mut histories = Vec::new();
-    for (index, (id, slug)) in [(ACTIVE, "active-queen"), (RETIRED, "retired-queen")]
+    for (index, (id, slug)) in [(ACTIVE, "active-bot"), (RETIRED, "retired-bot")]
         .into_iter()
         .enumerate()
     {
@@ -154,9 +154,9 @@ fn conversation_archives_restore_only_explicit_verified_queen_history() {
             &soul,
             format!("---\nworkspace_id: {workspace_id}\nbot_id: {id}\nbot_slug: {slug}\n---\nSynthetic identity\n"),
         ).unwrap();
-        let queen = bots.join(id);
-        private_dir(&queen);
-        fs::write(queen.join(".tmp-unpublished.md"), "unpublished").unwrap();
+        let bot = bots.join(id);
+        private_dir(&bot);
+        fs::write(bot.join(".tmp-unpublished.md"), "unpublished").unwrap();
         for revision in 1..=2 {
             let conversation = format!("01900000-0000-7000-8000-{:012x}", index * 2 + revision);
             let relative = format!("conversations/bots/{id}/{conversation}.md");
@@ -288,7 +288,7 @@ fn conversation_archives_restore_only_explicit_verified_queen_history() {
         ("path", json!("../outside.md")),
         ("workspace_id", json!(UNREGISTERED)),
         ("bot_id", json!(UNREGISTERED)),
-        ("bot_slug", json!("retired-queen")),
+        ("bot_slug", json!("retired-bot")),
         ("conversation_id", json!("invalid")),
         ("sha256", json!("0".repeat(64))),
         ("bytes", json!(5 * 1024 * 1024)),

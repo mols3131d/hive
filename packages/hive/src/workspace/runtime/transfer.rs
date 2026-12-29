@@ -499,12 +499,11 @@ fn inspect(
         scratch.path(),
         &scratch.path().join("assets.bundle"),
         |asset, assets, recheck_assets| {
-            let queens =
-                validate_restored_records(&installed, &db, &revision, id, schema, |path| {
-                    installed.read_committed_soul(assets, asset, path)
-                })?;
+            let bots = validate_restored_records(&installed, &db, &revision, id, schema, |path| {
+                installed.read_committed_soul(assets, asset, path)
+            })?;
             let conversations_sha256 = if include {
-                let section = conversation_archive::inspect(&workspace.root, None, id, &queens)?;
+                let section = conversation_archive::inspect(&workspace.root, None, id, &bots)?;
                 Some(conversation_digest(&section)?)
             } else {
                 None
