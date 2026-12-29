@@ -152,7 +152,7 @@ Configuration, binding, and descriptor files use strict parsing and safe-open gu
 ```yaml
 version: 2
 workspace_id: 0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b
-schema_version: 3
+schema_version: 4
 policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 ```
 
@@ -160,7 +160,7 @@ policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`          | integer | Required; must equal `2`. Any other integer fails with `SCHEMA_INCOMPATIBLE`; non-integer fails with `INVALID_CONFIG`.                                        |
 | `workspace_id`     | string  | Required immutable canonical lowercase UUID. Match the exact committed `workspace_meta.workspace_id` in `db/`.                                                |
-| `schema_version`   | integer | Required. Use `1` (initial), `2` (Project slugs) or `3` (Task snapshots). Match the committed ledger and schema in `db/`.                                     |
+| `schema_version`   | integer | Required. Use `1` (initial), `2` (Project slugs), `3` (Task snapshots) or `4` (named documents). Match the committed ledger and schema in `db/`.              |
 | `policy_revision`  | string  | Required; 40-character lowercase hexadecimal `hive-system` commit SHA pinning the reviewed policy revision.                                                   |
 | `bootstrap_layout` | string  | Optional. New installations write `dolt-native-v1`. A missing field preserves descriptor-only inspection behavior. Other values return `SCHEMA_INCOMPATIBLE`. |
 
