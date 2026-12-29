@@ -328,3 +328,6 @@ fn named_backup_retains_bindings_and_invalid_positions_fail_closed() {
         );
     });
 }
+
+#[path = "task_acceptance.rs"]
+mod task_acceptance;
