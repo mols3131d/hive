@@ -383,7 +383,11 @@ pub(super) fn recover_unknown_long(
         );
     // When the command has positional IDs, first let those slots consume
     // ordinary tokens. Try a separated unknown-option value if that fails.
-    let modes: &[bool] = if positional_write {
+    let modes: &[bool] = if positional_write
+        || matches!(
+            (domain, action),
+            ("task", "show") | ("workspace", "readiness")
+        ) {
         &[false, true]
     } else {
         &[accept_value]
@@ -895,6 +899,45 @@ mod tests {
             for suffix in ["--actor=--json", "-- --json", "--json=false"] {
                 invalid(&format!("{input} {suffix}"), Format::Text);
             }
+        }
+    }
+
+    #[test]
+    fn separated_unknown_values_preserve_late_output_and_original_rejection() {
+        for (input, expected) in [
+            ("hive task show X --task T", "task show"),
+            ("hive task show --task X", "task show"),
+            (
+                "hive workspace readiness --unknown value",
+                "workspace readiness",
+            ),
+        ] {
+            for suffix in ["--json", "--format json"] {
+                let args = format!("{input} {suffix}")
+                    .split_whitespace()
+                    .map(Into::into)
+                    .collect();
+                let Err(ParseFailure::Invalid {
+                    format,
+                    command,
+                    message,
+                }) = parse_args(args)
+                else {
+                    panic!("expected invalid invocation: {input}");
+                };
+                assert_eq!(format, Format::Json, "{input}");
+                assert_eq!(command.as_deref(), Some(expected));
+                assert_eq!(message, "An argument or command is not recognized.");
+            }
+            invalid(&format!("{input} -- --json"), Format::Text);
+        }
+        for input in [
+            "hive task show X --task=--json",
+            "hive workspace readiness --unknown=--json",
+            "hive task show X --task T --workspace=--json",
+            "hive workspace readiness --unknown value --actor=--json",
+        ] {
+            invalid(input, Format::Text);
         }
     }
 

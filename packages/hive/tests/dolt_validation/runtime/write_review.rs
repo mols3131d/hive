@@ -417,7 +417,17 @@ impl Trial {
         if exit == 0 {
             assert_eq!(report["data"]["outcome"], "confirmed");
             let receipt = stored_receipt(&mut reader, request);
-            assert_eq!(receipt.0, binding["operation"]);
+            let public = args[..2].join(".");
+            assert_eq!(binding["operation"], public);
+            assert_eq!(report["data"]["kind"], public);
+            assert_eq!(report["data"]["request_id"], request);
+            // The receipt retains the historical operation used by the fingerprint.
+            let stored = match (args[0], args[1]) {
+                ("task", action) => format!("issue.{action}"),
+                ("project", "add-task") => "project.add-issue".to_owned(),
+                _ => public,
+            };
+            assert_eq!(receipt.0, stored);
             assert_eq!(receipt.1, binding["actor_ref"]);
             assert_eq!(receipt.2, binding["fingerprint"]);
             assert_eq!(receipt.4, before.0);
