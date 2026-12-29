@@ -1,5 +1,5 @@
 ---
-description: "Review Hive Web task coverage, navigation options, proposed Hive integration and acceptance tests."
+description: "Review Hive Web task coverage, navigation options, local Hive integration and acceptance tests."
 ---
 
 # Hive Web MVP design
@@ -8,7 +8,7 @@ A developer adds an existing Task to a Project, reads a linked report and
 returns to the same list. They should be able to finish in a standalone
 browser or an embedded IDE or ADE browser without copying identifiers or
 opening a terminal. See the [product brief](../../packages/hive-web/PRODUCT.md)
-and [#181](https://github.com/mols3131d/hive-system/issues/181).
+and [#181](https://github.com/mols3131d/hive/issues/181).
 
 Start with synthetic records. The first MVP uses Home for work status and
 resuming work. Developers can add existing Tasks to Projects and read
@@ -54,12 +54,28 @@ when the developer selects both filters.
 4. Back returns to the Task at the document link. Back again returns to the
    originating list with its filters, selected row, scroll and keyboard focus.
 
+### Reading a Task
+
+Enter a workspace number such as `42` or `#42` on **Tasks**. The lookup
+uses the workspace list even when filters hide the Task. Back restores the
+filters and focus. Open a named Markdown document from the saved schema.
+Unwritten and restricted entries have no link. Storage schema 3 can show
+the expected names without reporting bindings. A Task without a saved
+schema still shows its body and directly linked Artifacts.
+
+The launcher passes the saved definition from `task show` to
+`config task-schema --snapshot` in a private temporary file. It checks
+the echoed definition and displays the ordered Skill list once per Task.
+Local RPI and Lite settings and optional host observations are independent.
+An unreported Skill has unknown availability. A missing or disabled Skill
+leaves authorized documents readable. See [Task schemas](tasks.md).
+
 ### Reading a report with multiple links
 
 A Task can list a report that also links to a Resource. The
 [Artifact reader](../../packages/hive/src/dolt/artifact.rs) checks every
 direct link before returning the body. Neither the list nor a denial
-identifies missing scopes. Start with the selected Task. If Hive denies the body,
+identifies missing scopes. Start with the selected direct scope. If Hive denies the body,
 keep only permitted metadata and let the developer explicitly select
 additional Areas, Projects, Tasks or Resources from records they can
 independently browse. For example, let them choose a Resource from
@@ -117,10 +133,13 @@ ten pages of 100 records per list and reports when that limit is reached.
   The launcher verifies the effective Project scope on every page. The Task
   picker filters the operator's workspace Task list by owning Area and omits
   members of the selected Project. Changing a Project never moves a Task.
-- Task bodies and their directly linked Artifact metadata load on demand. The
-  Artifact read starts with the selected Task. When Hive denies a read, the
-  user can choose additional Areas, Projects, or Resources independently listed
-  by Hive. The denial does not reveal the missing scopes or document body.
+- Task bodies and directly linked Artifact metadata load on demand.
+  **Artifacts** accepts one Task, Area, Project or Resource as its starting
+  scope. An Area or Project can have documents independent of any Task.
+  Before opening the body, the launcher checks that the selected scope
+  lists the Artifact at the same commit. A denial reveals neither the
+  missing scopes nor the document body. Additional selections apply only
+  to that read and are absent from the URL.
 - Setting an operator reference at launch enables three guarded writes. Hive
   executes `area create --direct`, `project create`, or `project add-task`.
   The launcher sends the original parent revision or both membership revisions

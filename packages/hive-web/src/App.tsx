@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Check,
@@ -23,15 +22,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { ArtifactBrowser } from "./ArtifactBrowser";
+import { documentExtras, taskByNumber } from "./artifact-scope";
 import { type DialogKind, TaskDialog } from "./Dialogs";
+import { demoWorkflow } from "./demo-workflows";
 import { readMessage, useLiveRead } from "./live";
 import {
   type HiveSession,
-  maxAdditionalScopes,
   membersSchema,
   type PlanningInput,
-  recordId,
-  reportSchema,
   reportsSchema,
   taskDetailSchema,
   taskTypes,
@@ -45,9 +44,9 @@ import {
   tasks as demoTasks,
   linkTask,
   type Project,
-  projectLabel,
   readBoard,
   readLastTask,
+  recordLabel,
   rememberTask,
   type Status,
   saveBoard,
@@ -55,6 +54,7 @@ import {
   type Task,
   taskProjects,
 } from "./model";
+import { Page } from "./Page";
 import { planningLink, planningMessage, writeMessage } from "./Planning";
 import {
   link,
@@ -64,6 +64,7 @@ import {
   returnPositions,
   type View,
 } from "./routes";
+import { WorkflowPanel } from "./TaskWorkflow";
 
 const Markdown = lazy(() => import("./Markdown"));
 const nav = [
@@ -79,32 +80,48 @@ function listen(onChange: () => void) {
   return () => window.removeEventListener("hashchange", onChange);
 }
 
-function Page({
-  title,
-  children,
-  actions,
-  back,
+function TaskLookup({
+  tasks,
+  onOpen,
 }: {
-  title: string;
-  children: ReactNode;
-  actions?: ReactNode;
-  back?: string;
+  tasks: Task[];
+  onOpen: (id: number) => void;
 }) {
+  const [error, setError] = useState(false);
   return (
-    <>
-      {back && (
-        <a className="back" href={back}>
-          <ArrowLeft size={16} /> 돌아가기
-        </a>
+    <form
+      className="task-lookup"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get("number");
+        const task = taskByNumber(tasks, String(value ?? ""));
+        if (!task) {
+          setError(true);
+          return;
+        }
+        onOpen(task.id);
+      }}
+    >
+      <label htmlFor="task-number">Task 번호</label>
+      <input
+        id="task-number"
+        name="number"
+        placeholder="#42"
+        inputMode="numeric"
+        onChange={() => setError(false)}
+        required
+        aria-invalid={error}
+        aria-describedby={error ? "lookup-error" : undefined}
+      />
+      <button type="submit" className="button secondary">
+        열기
+      </button>
+      {error && (
+        <span role="alert" id="lookup-error">
+          이 워크스페이스에서 해당 Task를 찾을 수 없습니다.
+        </span>
       )}
-      <header className="page-heading">
-        <h1 tabIndex={-1} id="page-title">
-          {title}
-        </h1>
-        {actions && <div className="heading-actions">{actions}</div>}
-      </header>
-      {children}
-    </>
+    </form>
   );
 }
 
@@ -217,10 +234,6 @@ export function App({
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [notice, setNotice] = useState("");
   const [noticeLink, setNoticeLink] = useState<string>();
-  const [reportScopes, setReportScopes] = useState<{
-    route: string;
-    values: string[];
-  }>();
   const positions = useRef(new Map<string, Position>());
   const priorRoute = useRef(current);
   const pendingPosition = useRef<Position | undefined>(undefined);
@@ -229,9 +242,6 @@ export function App({
   const projects = session?.projects ?? demoBoard?.projects ?? [];
   const project = projects.find((entry) => entry.id === route.id);
   const task = tasks.find((entry) => String(entry.id) === route.id);
-  const artifact = session
-    ? undefined
-    : demoArtifacts.find((entry) => entry.id === route.id);
   const projectFilter = route.query.get("project") ?? "";
   const areaFilter = route.query.get("area") ?? "";
   const statusFilter = route.query.get("status") ?? "";
@@ -253,6 +263,7 @@ export function App({
       : "");
   const activeProject = projects.find(
     (entry) =>
+      route.view !== "artifacts" &&
       entry.id === (route.view === "projects" ? project?.id : selectedProject),
   );
   const membership = useLiveRead(
@@ -261,10 +272,6 @@ export function App({
     membersSchema,
   );
   const viewedTask = route.view === "tasks" ? task : undefined;
-  const reportTask =
-    route.view === "artifacts"
-      ? tasks.find((entry) => String(entry.id) === route.query.get("task"))
-      : viewedTask;
   const taskDetail = useLiveRead(
     session,
     viewedTask?.recordId ? `task/${viewedTask.recordId}` : null,
@@ -272,21 +279,8 @@ export function App({
   );
   const reportList = useLiveRead(
     session,
-    reportTask?.recordId && !(route.view === "artifacts" && route.id)
-      ? `reports/${reportTask.recordId}`
-      : null,
+    viewedTask?.recordId ? `reports/${viewedTask.recordId}` : null,
     reportsSchema,
-  );
-  const reportId = recordId.safeParse(route.id);
-  if (reportScopes && reportScopes.route !== current)
-    setReportScopes(undefined);
-  const report = useLiveRead(
-    session,
-    route.view === "artifacts" && reportTask?.recordId && reportId.success
-      ? `report/${reportTask.recordId}/${reportId.data}`
-      : null,
-    reportSchema,
-    reportScopes?.route === current ? reportScopes.values : undefined,
   );
   const board: Board = demoBoard ?? {
     areas: session?.areas ?? [],
@@ -360,6 +354,11 @@ export function App({
       heading?.focus({ preventScroll: true });
     }
 
+    restoreFocus();
+  });
+
+  function restoreFocus() {
+    const heading = document.getElementById("page-title");
     const before = pendingPosition.current;
     if (!before?.id || document.activeElement !== heading) {
       pendingPosition.current = undefined;
@@ -371,7 +370,7 @@ export function App({
       window.scrollTo({ top: before.scroll, behavior: "instant" });
       pendingPosition.current = undefined;
     }
-  });
+  }
 
   useEffect(() => {
     function rememberPosition(event: MouseEvent) {
@@ -662,7 +661,7 @@ export function App({
                   {!session &&
                     `　Project · ${
                       taskProjects(board, resume.id)
-                        .map((entry) => entry.name)
+                        .map((entry) => recordLabel(board.projects, entry))
                         .join(", ") || "미소속"
                     }`}
                 </p>
@@ -733,6 +732,14 @@ export function App({
           <section className="panel">
             <div className="panel-header">
               <h2>소유 Task</h2>
+              <a
+                className="text-link"
+                id="area-artifacts"
+                href={link("artifacts", { area: area.id, from: current })}
+              >
+                <FileText size={16} />
+                Area 문서
+              </a>
             </div>
             <TaskList
               board={board}
@@ -788,7 +795,7 @@ export function App({
       );
       return (
         <Page
-          title={projectLabel(board.projects, project)}
+          title={recordLabel(board.projects, project)}
           back={link("projects")}
           actions={
             canWrite &&
@@ -807,6 +814,14 @@ export function App({
           <section className="panel">
             <div className="panel-header">
               <h2>소속 Task</h2>
+              <a
+                className="text-link"
+                id="project-artifacts"
+                href={link("artifacts", { project: project.id, from: current })}
+              >
+                <FileText size={16} />
+                Project 문서
+              </a>
               {(!session || membership?.data?.truncated === false) && (
                 <span className="muted">{members.length}건</span>
               )}
@@ -852,7 +867,7 @@ export function App({
             >
               <Layers3 size={19} />
               <div>
-                <b>{projectLabel(board.projects, entry)}</b>
+                <b>{recordLabel(board.projects, entry)}</b>
                 {!session && (
                   <small>
                     소속 Task {board.memberships[entry.id]?.length ?? 0}건
@@ -904,7 +919,21 @@ export function App({
               labeledTasks?.data?.tasks.includes(entry.recordId))),
       );
       return (
-        <Page title="Tasks">
+        <Page
+          title="Tasks"
+          actions={
+            <TaskLookup
+              tasks={tasks}
+              onOpen={(id) => {
+                positions.current.set(current, {
+                  id: "task-number",
+                  scroll: window.scrollY,
+                });
+                location.hash = link(`tasks/${id}`, { from: current });
+              }}
+            />
+          }
+        >
           <section className="panel">
             <div className="filters">
               <label>
@@ -918,7 +947,7 @@ export function App({
                   <option value="">전체</option>
                   {board.projects.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {projectLabel(board.projects, entry)}
+                      {recordLabel(board.projects, entry)}
                     </option>
                   ))}
                 </select>
@@ -1038,9 +1067,22 @@ export function App({
         </Page>
       );
     }
-    const related = session
+    const workflow = session
+      ? taskDetail?.data?.workflow
+      : demoWorkflow(task.id);
+    const allReports = session
       ? reportList?.data?.items
-      : demoArtifacts.filter((entry) => entry.taskId === task.id);
+      : demoArtifacts.filter(
+          (entry) =>
+            entry.scope.kind === "task" && entry.scope.id === String(task.id),
+        );
+    // A pending detail can still move a report into a named schema slot.
+    // With a failed detail, keep independently authorized reports available.
+    const bindings =
+      session && !taskDetail ? undefined : (workflow?.documents ?? null);
+    const related = documentExtras(allReports, bindings);
+    const openDocument = (id: string) =>
+      link(`artifacts/${id}`, { from: current, task: String(task.id) });
     const relatedProjects = session
       ? projects.filter(
           (entry) =>
@@ -1102,7 +1144,7 @@ export function App({
                     )}
                     {relatedProjects.map((entry) => (
                       <a key={entry.id} href={link(`projects/${entry.id}`)}>
-                        {entry.name}
+                        {recordLabel(board.projects, entry)}
                       </a>
                     ))}
                     {(!session || taskDetail?.data) &&
@@ -1114,6 +1156,9 @@ export function App({
                   </dd>
                 </div>
               </dl>
+              {workflow !== undefined && (
+                <WorkflowPanel workflow={workflow} onDocument={openDocument} />
+              )}
               {session && !taskDetail?.data ? (
                 taskDetail?.error ? (
                   <p role="alert">{readMessage(taskDetail.error)}</p>
@@ -1144,43 +1189,48 @@ export function App({
                 </>
               )}
             </section>
-            <section className="panel list-panel">
-              <div className="panel-header">
-                <h2>연결된 Artifacts</h2>
-              </div>
-              {!related ? (
-                reportList?.error ? (
-                  <p className="empty" role="alert">
-                    {readMessage(reportList.error)}
-                  </p>
+            {(!related ||
+              related.length > 0 ||
+              !workflow?.documents?.length) && (
+              <section className="panel list-panel">
+                <div className="panel-header">
+                  <h2>
+                    {workflow?.documents?.length
+                      ? "그 외 연결된 Artifacts"
+                      : "연결된 Artifacts"}
+                  </h2>
+                </div>
+                {!related ? (
+                  reportList?.error ? (
+                    <p className="empty" role="alert">
+                      {readMessage(reportList.error)}
+                    </p>
+                  ) : (
+                    <p className="empty" role="status">
+                      연결 문서를 불러오는 중입니다.
+                    </p>
+                  )
+                ) : related.length ? (
+                  related.map((entry) => (
+                    <a
+                      className="item-link"
+                      key={entry.id}
+                      id={`document-${entry.id}`}
+                      href={openDocument(entry.id)}
+                    >
+                      <FileText size={19} />
+                      <div>
+                        <b>{entry.title}</b>
+                        <small>Markdown</small>
+                      </div>
+                      <ArrowRight size={16} />
+                    </a>
+                  ))
                 ) : (
-                  <p className="empty" role="status">
-                    연결 문서를 불러오는 중입니다.
-                  </p>
-                )
-              ) : related.length ? (
-                related.map((entry) => (
-                  <a
-                    className="item-link"
-                    key={entry.id}
-                    id={`related-${entry.id}`}
-                    href={link(`artifacts/${entry.id}`, {
-                      from: current,
-                      task: session ? String(task.id) : undefined,
-                    })}
-                  >
-                    <FileText size={19} />
-                    <div>
-                      <b>{entry.title}</b>
-                      <small>Markdown</small>
-                    </div>
-                    <ArrowRight size={16} />
-                  </a>
-                ))
-              ) : (
-                <p className="empty">직접 연결된 Artifact가 없습니다.</p>
-              )}
-            </section>
+                  <p className="empty">직접 연결된 Artifact가 없습니다.</p>
+                )}
+              </section>
+            )}
           </div>
         </div>
       </Page>
@@ -1188,192 +1238,15 @@ export function App({
   }
 
   function artifactView() {
-    const list = session ? reportList?.data?.items : demoArtifacts;
-    const detail = session ? report?.data : artifact;
-    const owner = session ? reportTask?.id : artifact?.taskId;
-    if (route.id) {
-      const missingScope = session && (!reportTask || !reportId.success);
-      const summary = report?.error ? readMessage(report.error) : null;
-      return (
-        <Page
-          title={detail?.title ?? "Artifact"}
-          back={returnLink(
-            route.query.get("from"),
-            link("artifacts", { task: owner ? String(owner) : undefined }),
-          )}
-        >
-          <section className="panel document report">
-            {detail && owner ? (
-              <>
-                <p className="report-origin">
-                  <FileText size={16} /> Markdown <span>·</span>{" "}
-                  <a href={link(`tasks/${owner}`)}>Task #{owner}</a>
-                </p>
-                <Suspense
-                  fallback={<p className="muted">문서를 불러오는 중입니다.</p>}
-                >
-                  <Markdown body={detail.body} />
-                </Suspense>
-              </>
-            ) : missingScope || !session ? (
-              <p role="alert">
-                문서를 열 수 없습니다. 연결된 Task에서 다시 선택해 주세요.
-              </p>
-            ) : summary ? (
-              <>
-                <p role="alert">{summary}</p>
-                {report?.error === "UNAUTHORIZED" && (
-                  <form
-                    className="report-scopes"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const form = new FormData(event.currentTarget);
-                      const values = form
-                        .getAll("scope")
-                        .filter(
-                          (value): value is string => typeof value === "string",
-                        );
-                      setReportScopes({ route: current, values });
-                    }}
-                  >
-                    <label htmlFor="report-scopes">추가 조회 범위</label>
-                    <select
-                      id="report-scopes"
-                      name="scope"
-                      multiple
-                      size={5}
-                      required
-                      defaultValue={reportScopes?.values}
-                      onChange={(event) => {
-                        event.target.setCustomValidity(
-                          event.target.selectedOptions.length >
-                            maxAdditionalScopes
-                            ? `범위를 최대 ${maxAdditionalScopes}개까지 선택해 주세요.`
-                            : "",
-                        );
-                      }}
-                    >
-                      <optgroup label="Areas">
-                        {board.areas.map((entry) => (
-                          <option key={entry.id} value={`area:${entry.id}`}>
-                            {areaPath(board, entry.id)}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Projects">
-                        {board.projects.map((entry) => (
-                          <option key={entry.id} value={`project:${entry.id}`}>
-                            {entry.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="Tasks">
-                        {session?.tasks
-                          .filter(
-                            (entry) => entry.recordId !== reportTask?.recordId,
-                          )
-                          .map((entry) => (
-                            <option
-                              key={entry.recordId}
-                              value={`task:${entry.recordId}`}
-                            >
-                              #{entry.id} {entry.title}
-                            </option>
-                          ))}
-                      </optgroup>
-                      {session?.resources.length ? (
-                        <optgroup label="Resources">
-                          {session.resources.map((entry) => (
-                            <option
-                              key={entry.id}
-                              value={`resource:${entry.id}`}
-                            >
-                              {entry.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ) : null}
-                    </select>
-                    <button className="button secondary" type="submit">
-                      선택한 범위로 열기
-                    </button>
-                  </form>
-                )}
-              </>
-            ) : (
-              <p className="muted" role="status">
-                문서를 불러오는 중입니다.
-              </p>
-            )}
-          </section>
-        </Page>
-      );
-    }
     return (
-      <Page
-        title="Artifacts"
-        actions={
-          session && (
-            <label className="scope-picker">
-              <span>연결된 Task</span>
-              <select
-                value={reportTask?.id ?? ""}
-                onChange={(event) => {
-                  location.hash = link("artifacts", {
-                    task: event.target.value,
-                  });
-                }}
-              >
-                <option value="">Task 선택</option>
-                {tasks.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    #{entry.id} {entry.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )
-        }
-      >
-        <section className="panel list-panel">
-          {session && !reportTask ? (
-            <p className="empty">
-              Task를 선택하면 직접 연결된 문서를 볼 수 있습니다.
-            </p>
-          ) : !list ? (
-            reportList?.error ? (
-              <p className="empty" role="alert">
-                {readMessage(reportList.error)}
-              </p>
-            ) : (
-              <p className="empty" role="status">
-                연결 문서를 불러오는 중입니다.
-              </p>
-            )
-          ) : list.length ? (
-            list.map((entry) => (
-              <a
-                className="item-link"
-                key={entry.id}
-                id={`related-${entry.id}`}
-                href={link(`artifacts/${entry.id}`, {
-                  from: current,
-                  task: reportTask ? String(reportTask.id) : undefined,
-                })}
-              >
-                <FileText size={19} />
-                <div>
-                  <b>{entry.title}</b>
-                  <small>Markdown</small>
-                </div>
-                <ArrowRight size={16} />
-              </a>
-            ))
-          ) : (
-            <p className="empty">선택한 Task에 직접 연결된 문서가 없습니다.</p>
-          )}
-        </section>
-      </Page>
+      <ArtifactBrowser
+        key={current}
+        restoreFocus={restoreFocus}
+        current={current}
+        session={session}
+        board={board}
+        tasks={tasks}
+      />
     );
   }
 

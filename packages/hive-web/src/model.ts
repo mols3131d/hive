@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Selection } from "./artifact-scope";
 
 const areaSchema = z.object({
   id: z.string(),
@@ -21,12 +22,23 @@ const boardSchema = z.object({
 export type Board = z.infer<typeof boardSchema>;
 export type Area = z.infer<typeof areaSchema>;
 export type Project = z.infer<typeof projectSchema>;
-export function projectLabel(projects: Project[], project: Project) {
-  return projects.some(
-    (entry) => entry.id !== project.id && entry.name === project.name,
-  )
-    ? `${project.name} · ${project.slug ?? project.id}`
-    : project.name;
+type NamedRecord = {
+  id: string;
+  name: string;
+  slug?: string | null;
+  parentId?: string | null;
+};
+
+export function recordLabel(records: NamedRecord[], record: NamedRecord) {
+  const duplicate = records.some(
+    (entry) =>
+      entry.id !== record.id &&
+      entry.parentId === record.parentId &&
+      entry.name === record.name,
+  );
+  return duplicate
+    ? `${record.name} · ${record.slug ?? record.id}`
+    : record.name;
 }
 export const statuses = {
   backlog: "대기",
@@ -49,7 +61,7 @@ export type Task = {
 };
 export type Artifact = {
   id: string;
-  taskId: number;
+  scope: Selection;
   title: string;
   body: string;
 };
@@ -108,8 +120,32 @@ export const tasks: Task[] = [
 
 export const artifacts: Artifact[] = [
   {
+    id: "quality-rules",
+    scope: { kind: "area", id: "quality" },
+    title: "데이터 품질 기준",
+    body: "## 품질 검사 순서\n\n1. 집계 기간을 확인합니다.\n2. 원본의 일별 건수와 대조합니다.\n3. 누락된 날짜를 기록합니다.",
+  },
+  {
+    id: "quarter-scope",
+    scope: { kind: "project", id: "quarter" },
+    title: "분기별 개선 범위",
+    body: "## 이번 분기 목표\n\n월별 집계를 검증하고, 여러 언어로 작성한 보고서를 검토합니다.",
+  },
+  {
+    id: "monthly-plan",
+    scope: { kind: "task", id: "42" },
+    title: "월별 검증 계획",
+    body: "## 비교 기준\n\n같은 시간대를 기준으로 **원본과 집계 건수**를 비교합니다.\n\n- 누락 날짜 확인\n- 일별 중복 확인",
+  },
+  {
+    id: "workspace-check",
+    scope: { kind: "task", id: "28" },
+    title: "ワークスペースの確認結果",
+    body: "## 検証結果\n\n正しいワークスペースで作業を再開できました。",
+  },
+  {
     id: "monthly-report",
-    taskId: 42,
+    scope: { kind: "task", id: "42" },
     title: "집계 검증 보고서",
     body: [
       "## 월별 비교 결과",
@@ -135,13 +171,13 @@ export const artifacts: Artifact[] = [
   },
   {
     id: "markdown-check",
-    taskId: 37,
+    scope: { kind: "task", id: "37" },
     title: "Markdown 표시 검증 노트",
     body: "## 표시 확인\n\n한국어, 日本語, 中文이 같은 문서에 포함됩니다.\n\n- **“완료”**로 바뀐 상태\n- 영문 1~3일 범위와 ~~취소~~",
   },
   {
     id: "rendering-examples",
-    taskId: 37,
+    scope: { kind: "task", id: "37" },
     title: "코드·흐름도·수식 예시",
     body: [
       "## 코드 강조",
@@ -192,7 +228,7 @@ export function areaPath(board: Board, id: string) {
   let area = board.areas.find((entry) => entry.id === id);
   while (area && !seen.has(area.id)) {
     seen.add(area.id);
-    segments.unshift(area.name);
+    segments.unshift(recordLabel(board.areas, area));
     const parentId = area.parentId;
     area = board.areas.find((entry) => entry.id === parentId);
   }

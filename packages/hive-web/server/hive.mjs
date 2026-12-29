@@ -10,6 +10,11 @@ import {
   taskStatus,
   taskTypes,
 } from "../src/live-contract.ts";
+import {
+  inspectWorkflow,
+  parseHostSkills,
+  workflowFields,
+} from "./workflow.ts";
 
 const output = z.object({
   ok: z.literal(true),
@@ -63,7 +68,7 @@ function invoke(binary, workspace, args) {
   return new Promise((resolve, reject) => {
     execFile(
       binary,
-      ["--json", "--workspace", workspace, ...args],
+      ["--json", ...args],
       {
         cwd: workspace,
         timeout: 10_000,
@@ -115,15 +120,26 @@ function flattenAreas(nodes, parentId = null, result = []) {
   return result;
 }
 
-export async function connectHive(binary, workspace, actor) {
-  const status = await invoke(binary, workspace, ["workspace", "status"]);
-  const { workspace_id: workspaceId, development } = z
-    .object({ workspace_id: z.uuid(), development: z.boolean().default(false) })
+export async function connectHive(binary, workspace, actor, hostReports = []) {
+  const observations = parseHostSkills(hostReports);
+  const run = (args) => invoke(binary, workspace, args);
+  const inWorkspace = (args) => run(["--workspace", workspace, ...args]);
+  const status = await inWorkspace(["workspace", "status"]);
+  const {
+    workspace_id: workspaceId,
+    development,
+    storage_schema_version: storageVersion,
+  } = z
+    .object({
+      workspace_id: z.uuid(),
+      development: z.boolean().default(false),
+      storage_schema_version: z.number().int().positive().optional(),
+    })
     .parse(status.data);
 
   async function read(args, dataSchema, expectedCommit) {
     const result = output.parse(
-      await invoke(binary, workspace, [...args, "--workspace-id", workspaceId]),
+      await inWorkspace([...args, "--workspace-id", workspaceId]),
     );
     if (result.context.workspace_id !== workspaceId)
       throw new ReadError("WORKSPACE_CHANGED");
@@ -148,6 +164,8 @@ export async function connectHive(binary, workspace, actor) {
         commit,
       );
       if (expectedScope) checkScope(context, expectedScope, id);
+      else if (context.scope !== undefined)
+        throw new ReadError("SCOPE_MISMATCH");
       if (data.observed_revision !== commit)
         throw new ReadError("SNAPSHOT_CHANGED");
       rows.push(...data.items);
@@ -159,12 +177,10 @@ export async function connectHive(binary, workspace, actor) {
     throw new ReadError("PAGE_LIMIT");
   }
 
-  function listReports(task, commit) {
-    return list(
-      ["artifact", "list", "--scope", `task:${task}`],
-      reportItem,
-      commit,
-    );
+  // Artifact responses carry no scope. Verify the selected direct link via
+  // this exact list at the same commit before asking Hive to check body access.
+  function listReports(primary, commit) {
+    return list(["artifact", "list", "--scope", primary], reportItem, commit);
   }
 
   function listLabels(commit) {
@@ -380,6 +396,7 @@ export async function connectHive(binary, workspace, actor) {
         ["task", "show", id],
         z.object({
           task: taskItem.extend({
+            ...workflowFields.shape,
             body: z.string().nullable().optional(),
             acceptance_criteria: z.string().nullable().optional(),
           }),
@@ -390,27 +407,35 @@ export async function connectHive(binary, workspace, actor) {
       if (context.scope !== "task" || data.task.id !== id)
         throw new ReadError("SCOPE_MISMATCH");
       return {
+        workflow: await inspectWorkflow(
+          data.task,
+          storageVersion,
+          observations,
+          run,
+        ),
         body: data.task.body ?? null,
         acceptanceCriteria: data.task.acceptance_criteria ?? null,
         projects: data.projects.items,
         projectsTruncated: data.projects.truncated,
       };
     },
-    async reports(task, commit) {
-      return { items: await listReports(task, commit) };
+    async reports(record, commit, kind = "task") {
+      return { items: await listReports(`${kind}:${record}`, commit) };
     },
-    async report(task, id, commit, scopes) {
-      const items = await listReports(task, commit);
+    async report(record, id, commit, scopes, kind = "task") {
+      const primary = `${kind}:${record}`;
+      const items = await listReports(primary, commit);
       if (!items.some((item) => item.id === id))
         throw new ReadError("NOT_FOUND");
-      const { data } = await read(
+      const { data, context } = await read(
         [
           "artifact",
           "show",
           id,
-          "--scope",
-          `task:${task}`,
-          ...[...new Set(scopes)].flatMap((scope) => ["--scope", scope]),
+          ...[...new Set([primary, ...scopes])].flatMap((scope) => [
+            "--scope",
+            scope,
+          ]),
         ],
         z.object({
           artifact: reportItem.extend({ body: z.string() }),
@@ -418,7 +443,8 @@ export async function connectHive(binary, workspace, actor) {
         }),
         commit,
       );
-      if (data.artifact.id !== id) throw new ReadError("SCOPE_MISMATCH");
+      if (context.scope !== undefined || data.artifact.id !== id)
+        throw new ReadError("SCOPE_MISMATCH");
       if (data.observed_revision !== commit)
         throw new ReadError("SNAPSHOT_CHANGED");
       return data.artifact;
