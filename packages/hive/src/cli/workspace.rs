@@ -92,6 +92,8 @@ pub(crate) enum WorkspaceCommand {
     MigrateProjectSlugs,
     /// Upgrade a stopped schema 2 workspace to store Task schema snapshots.
     MigrateTaskSchemas,
+    /// Upgrade a stopped schema 3 workspace to bind named Task Artifacts.
+    MigrateTaskArtifacts,
     /// Recover a previous boot's launch or resolve a pending request after a verified stop.
     Recover {
         /// Clear a stale Linux launch after a reboot. Refuse pending requests and exit proofs.
@@ -154,7 +156,8 @@ impl WorkspaceAction {
                 | WorkspaceCommand::Stop
                 | WorkspaceCommand::Recover { .. }
                 | WorkspaceCommand::MigrateProjectSlugs
-                | WorkspaceCommand::MigrateTaskSchemas,
+                | WorkspaceCommand::MigrateTaskSchemas
+                | WorkspaceCommand::MigrateTaskArtifacts,
             ) => {
                 if common.workspace.is_none() || common.project.is_some() {
                     return Err(

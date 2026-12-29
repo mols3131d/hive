@@ -535,7 +535,7 @@ fn reports_strict_schema_errors_without_disclosing_inputs() {
             "SCHEMA_INCOMPATIBLE",
         ),
         (
-            DESCRIPTOR.replace("schema_version: 1", "schema_version: 4"),
+            DESCRIPTOR.replace("schema_version: 1", "schema_version: 5"),
             4,
             "SCHEMA_INCOMPATIBLE",
         ),

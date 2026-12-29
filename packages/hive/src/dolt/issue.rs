@@ -14,6 +14,7 @@ pub(crate) use list::{IssueView, list};
 use serde::Serialize;
 use serde_json::json;
 
+use super::artifact::named;
 use crate::error::{ErrorCode, HiveError};
 use crate::task_schema::TaskSchema;
 
@@ -85,35 +86,33 @@ pub(super) struct IssueDetail {
     resolution_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     schema: Option<TaskSchema>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    documents: Option<Vec<named::Document>>,
 }
 
 impl IssueDetail {
     // Only full reads include the selected definition. Draft edits and
     // handoff discovery need neither its contents nor its context budget.
-    pub(super) fn load_schema(&mut self, snapshot: &mut Snapshot) -> Result<usize, HiveError> {
+    pub(super) fn load_schema(
+        &mut self,
+        snapshot: &mut Snapshot,
+        area: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<usize, HiveError> {
         if snapshot.storage_schema_version < super::TASK_SCHEMA_VERSION {
             return Ok(0);
         }
-        let rows: Vec<(String, String)> = snapshot.exec_rows(
-            |commit| format!(
-                "SELECT issue_id, schema_json FROM task_schemas AS OF '{commit}' WHERE issue_id = ?"
-            ),
-            (&self.id,),
-        )?;
-        let Some((id, bytes)) = rows.first() else {
+        let head = snapshot.commit.clone();
+        let Some((schema, bytes)) = named::schema(snapshot, &head, &self.id)? else {
             return Ok(0);
         };
-        if id != &self.id {
-            return Err(HiveError::new(
-                ErrorCode::InvalidRecord,
-                "The Task schema owner does not match the selected Issue.",
-            ));
-        }
-        self.schema = Some(
-            TaskSchema::from_snapshot(bytes.as_bytes())
-                .map_err(|message| HiveError::new(ErrorCode::InvalidRecord, message))?,
-        );
-        Ok(bytes.len())
+        self.documents = named::documents(snapshot, &self.id, &schema, area, project)?;
+        self.schema = Some(schema);
+        let document_bytes = self
+            .documents
+            .as_ref()
+            .map_or(0, |items| json!(items).to_string().len());
+        Ok(bytes + document_bytes)
     }
 
     pub(super) fn inline_bytes(&self) -> usize {
@@ -296,7 +295,7 @@ fn show_in_snapshot(
 ) -> Result<IssueShowData, HiveError> {
     let meta = load_issue_meta(snapshot, selector)?;
     let mut issue = load_issue_detail(snapshot, meta.clone(), MAX_INLINE_BYTES)?;
-    issue.load_schema(snapshot)?;
+    issue.load_schema(snapshot, None, None)?;
     let mut diagnostics = Diagnostics::default();
     let claim_id = validate_issue_and_claim(snapshot, &meta, &mut diagnostics)?;
     let children = load_child_ids(snapshot, &issue.id, &mut diagnostics)?;
@@ -446,6 +445,7 @@ fn load_issue_detail(
         closed_by_ref,
         resolution_note,
         schema: None,
+        documents: None,
     };
 
     if issue.inline_bytes() > byte_limit {
@@ -784,6 +784,7 @@ mod tests {
             closed_by_ref: None,
             resolution_note: None,
             schema: None,
+            documents: None,
         };
         assert_eq!(issue.inline_bytes(), 8);
     }

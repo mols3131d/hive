@@ -86,11 +86,13 @@ impl Draft {
                 linked::Input {
                     link: linked::Link {
                         area_id: area.to_owned(),
+                        document_index: link.document_index,
                         issue_id: (link.relation == Relation::Issue).then(|| link.id.clone()),
                         expected_target_revision: link.revision.clone(),
                         artifact_id: base.map(|b| b.id.clone()),
                         expected_artifact_revision: base.map(|b| b.revision.clone()),
                     },
+                    name: link.name.as_deref(),
                     actor,
                     request: request_id,
                     kind: &h.kind,

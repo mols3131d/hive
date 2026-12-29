@@ -5,7 +5,12 @@ use sha2::{Digest, Sha256};
 use super::{Snapshot, incompatible_schema, query_rows};
 use crate::error::HiveError;
 
-pub(crate) const STORAGE_SCHEMA_VERSION: u32 = TASK_SCHEMA_VERSION;
+pub(crate) const STORAGE_SCHEMA_VERSION: u32 = TASK_ARTIFACT_VERSION;
+pub(crate) const TASK_ARTIFACT_VERSION: u32 = 4;
+pub(crate) const TASK_ARTIFACT_MIGRATION: &str =
+    include_str!("../../assets/schema/dolt/0004_task_artifacts.sql");
+const TASK_ARTIFACT_DIGEST: &str =
+    include_str!("../../assets/schema/dolt/0004_task_artifacts.sha256");
 pub(crate) const TASK_SCHEMA_VERSION: u32 = 3;
 pub(crate) const TASK_SCHEMA_MIGRATION: &str =
     include_str!("../../assets/schema/dolt/0003_task_schemas.sql");
@@ -35,6 +40,7 @@ pub(crate) const MIGRATIONS: &[(u32, &[u8])] = &[
         PROJECT_SLUG_MIGRATION.as_bytes(),
     ),
     (TASK_SCHEMA_VERSION, TASK_SCHEMA_MIGRATION.as_bytes()),
+    (TASK_ARTIFACT_VERSION, TASK_ARTIFACT_MIGRATION.as_bytes()),
 ];
 // Read one past the last known version so later, unsupported entries cannot hide.
 pub(crate) const LEDGER_LIMIT: usize = MIGRATIONS.len() + 1;
@@ -52,6 +58,15 @@ pub(crate) fn schema_ledger(version: u32) -> Vec<(u32, String)> {
         .collect()
 }
 
+const ADDED_TABLES: &[(u32, &str, &str)] = &[
+    (TASK_SCHEMA_VERSION, "task_schemas", TASK_SCHEMA_DIGEST),
+    (
+        TASK_ARTIFACT_VERSION,
+        "task_artifacts",
+        TASK_ARTIFACT_DIGEST,
+    ),
+];
+
 pub(crate) fn schema_tables(version: u32) -> impl Iterator<Item = (&'static str, &'static str)> {
     initial_schema_tables()
         .map(move |(table, digest)| {
@@ -62,8 +77,11 @@ pub(crate) fn schema_tables(version: u32) -> impl Iterator<Item = (&'static str,
             }
         })
         .chain(
-            (version >= TASK_SCHEMA_VERSION)
-                .then_some(("task_schemas", TASK_SCHEMA_DIGEST.trim_end())),
+            ADDED_TABLES
+                .iter()
+                .filter_map(move |&(since, name, digest)| {
+                    (version >= since).then_some((name, digest.trim_end()))
+                }),
         )
 }
 
@@ -115,13 +133,15 @@ impl Snapshot {
                     "The committed migration ledger does not match a supported storage schema.",
                 )
             })?;
-        let has_task_schemas = tables
-            .iter()
-            .any(|(name, kind)| name == "task_schemas" && kind == "BASE TABLE");
-        if has_task_schemas != (self.storage_schema_version >= TASK_SCHEMA_VERSION) {
-            return Err(incompatible_schema(
-                "The committed task_schemas table and migration ledger disagree.",
-            ));
+        for &(since, table, _) in ADDED_TABLES {
+            let present = tables
+                .iter()
+                .any(|(name, kind)| name == table && kind == "BASE TABLE");
+            if present != (self.storage_schema_version >= since) {
+                return Err(incompatible_schema(format!(
+                    "The committed {table} table and migration ledger disagree."
+                )));
+            }
         }
         Ok(())
     }
@@ -157,10 +177,15 @@ fn storage_upgrades_preserve_published_sql_digests() {
         2,
         "db89c0b36a93173ba46dbdefdc4a3568262cbdaacb9d0393bc620df07c30f242".to_owned(),
     );
+    let snapshots = (
+        3,
+        "bdf93cbc09e13acca065a6bc2b62729f3d0a27909c5b480fe4e6d6c5d6e655fb".to_owned(),
+    );
     assert_eq!(schema_ledger(1), std::slice::from_ref(&initial));
-    let legacy = [initial, slugs];
-    assert_eq!(schema_ledger(2), legacy);
+    let legacy = [initial, slugs, snapshots];
+    assert_eq!(schema_ledger(2), &legacy[..2]);
+    assert_eq!(schema_ledger(3), legacy);
     let fresh = schema_ledger(STORAGE_SCHEMA_VERSION);
-    assert_eq!(&fresh[..2], legacy);
-    assert_eq!(fresh[2].0, 3);
+    assert_eq!(&fresh[..3], legacy);
+    assert_eq!(fresh[3].0, 4);
 }

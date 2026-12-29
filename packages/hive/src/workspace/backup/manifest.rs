@@ -156,7 +156,7 @@ mod tests {
         assert!(Manifest::parse(duplicate.as_bytes()).is_none());
         for (field, value) in [
             ("unknown", json!(1)),
-            ("storage_schema_version", json!(4)),
+            ("storage_schema_version", json!(5)),
             ("dolt_version", json!("unsupported")),
             ("dolt_commit", json!("z".repeat(32))),
             ("asset_git_commit", json!("A".repeat(40))),

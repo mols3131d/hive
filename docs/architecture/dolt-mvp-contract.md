@@ -720,7 +720,7 @@ The Linux [draft commands](../guides/worktree-drafts.md) use the registered work
 
 Issue creation without criteria keeps the existing fingerprint. A draft create with criteria uses compact UTF-8 JSON `[2,"issue.create",workspace_id,area_id,actor_ref,type,title,body_sha256,acceptance_sha256]` with the existing version 2 marker. Reviewed requests use the version 1 evidence envelope. The nonblank criteria fit 65,535 bytes. Title, body and criteria together fit 256 KiB. The receipt verifier checks the exact initial criteria at the introducing commit. Issue edits use the existing `issue.update` field selection and guards. Directory writes exclude lifecycle transitions and Directives.
 
-Standalone and Area-linked Artifact creation and ordinary Artifact body edits retain their existing bindings. For reviewed writes, the following operations use a version 1 request-bound decision with a `link` object containing `area_id`, `issue_id`, `expected_target_revision`, `artifact_id` and `expected_artifact_revision`. The Area is the Issue owner for an Issue link. Only a direct Area link inserts an Area join. The fingerprint is lowercase SHA-256 of compact UTF-8 JSON `[1,operation,workspace_id,actor_ref,area_id,issue_id,expected_target_revision,artifact_id,expected_artifact_revision,kind,title,body_sha256]`. The body digest covers exact Markdown bytes. Use JSON null for inapplicable fields.
+Standalone and Area-linked Artifact creation and ordinary Artifact body edits retain their existing bindings. For reviewed writes, the following operations use a version 1 request-bound decision with a `link` object containing `area_id`, `issue_id`, `expected_target_revision`, `artifact_id` and `expected_artifact_revision`. The Area is the Issue owner for an Issue link. Only a direct Area link inserts an Area join. For ordinary links the fingerprint is lowercase SHA-256 of compact UTF-8 JSON `[1,operation,workspace_id,actor_ref,area_id,issue_id,expected_target_revision,artifact_id,expected_artifact_revision,kind,title,body_sha256]`. The body digest covers exact Markdown bytes. Use JSON null for inapplicable fields.
 
 | Operation                   | Base and effect                                                                                                            |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -729,7 +729,18 @@ Standalone and Area-linked Artifact creation and ordinary Artifact body edits re
 | `artifact.link-area`        | Null Issue ID. Save a standalone Artifact at its expected revision and add the Area link at the expected Area revision.    |
 | `artifact.update-for-issue` | Null target revision. Replace only the body of the Artifact with that single Issue link and advance the Artifact revision. |
 
-Each link insertion requires active Area ancestry, checks the scoped target and advances its revision in the same transaction as the Artifact and receipt. Adding an Issue link requires both the Issue and Artifact in scope. A body-only change requires authorization for the Artifact. Project membership and Claim state never change here. Confirm, replay and recover with a version 3 Artifact marker carrying the operation kind, Area and Artifact IDs, fingerprint and receipt digest. Verify the complete direct link set, affected rows and exact revisions against the original history edge. New launches add only INSERT on `artifact_issues` to the existing writer grants. If that grant is missing, stop and start explicitly with the updated binary after resolving any pending request.
+For a [named document](tasks.md#write-a-named-document), `artifact.create-for-issue`
+also includes `document_index` in `request.binding.link`. This zero-based
+position selects the exact name in the immutable Task schema. Check the
+name in `request.content.name` and copy the complete binding for review.
+Hash the compact UTF-8 JSON array
+`["task-document",ordinary_payload,document_index,name]` using the same
+SHA-256 encoding. The second element is the ordinary array above, nested
+before hashing. The introducing commit must also add the matching row to
+`task_artifacts`. Later edits keep the original binding and use the ordinary
+`artifact.update-for-issue` payload.
+
+Each link insertion requires active Area ancestry, checks the scoped target and advances its revision in the same transaction as the Artifact and receipt. Adding an Issue link requires both the Issue and Artifact in scope. A body-only change requires authorization for the Artifact. Project membership and Claim state never change here. Confirm, replay and recover with a version 3 Artifact marker carrying the operation kind, Area and Artifact IDs, fingerprint and receipt digest. Verify the complete direct link set, affected rows and exact revisions against the original history edge. The writer needs INSERT on `artifact_issues` and, for named creation on storage schema 4, INSERT on `task_artifacts`. If a required grant is missing, stop and start explicitly with the updated binary after resolving any pending request.
 
 #### 4. Installation, backup and restore
 

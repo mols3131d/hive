@@ -166,6 +166,15 @@ impl Receipt {
         if exists.is_empty() {
             return Err(workflow::unverified());
         }
+        if let Some(index) = self.link.document_index {
+            named::check_slot(
+                snapshot,
+                &head,
+                self.link.target().1,
+                index,
+                Some(&self.result.artifact_id),
+            )?;
+        }
         verify_direct(
             snapshot,
             &head,
@@ -189,6 +198,14 @@ impl Receipt {
         verify_direct(snapshot, base, id, existing.then(|| link.target()))?;
         verify_direct(snapshot, introduced, id, Some(link.target()))?;
 
+        let name = if let Some(index) = link.document_index {
+            let issue = link.target().1;
+            named::check_slot(snapshot, base, issue, index, None)?;
+            named::check_slot(snapshot, introduced, issue, index, Some(id))?;
+            Some(named::name_at(snapshot, base, issue, index)?)
+        } else {
+            None
+        };
         let before = Artifact::read(snapshot, base, id)?;
         let after = Artifact::read(snapshot, introduced, id)?.ok_or_else(workflow::unverified)?;
         let valid = match (&link.expected_artifact_revision, before) {
@@ -212,13 +229,13 @@ impl Receipt {
             || after.revision != result.artifact_revision
             || after.updated != receipt.created_at
             || link.fingerprint(
-                self.operation,
                 &snapshot.workspace_id,
                 &receipt.actor_ref,
                 &after.kind,
                 &after.title,
                 &after.hash,
-            ) != receipt.fingerprint
+                name.as_deref(),
+            )? != receipt.fingerprint
         {
             return Err(workflow::unverified());
         }
@@ -251,6 +268,9 @@ impl Receipt {
             }
             let (table, join, _) = link.target().0.tables();
             delta.extend([(table, 0, 0, 1), (join, 1, 0, 0)]);
+            if link.document_index.is_some() {
+                delta.push(("task_artifacts", 1, 0, 0));
+            }
             delta.sort_unstable();
         } else {
             let owners: Vec<String> = snapshot.exec_rows(

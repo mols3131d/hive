@@ -36,6 +36,13 @@ hive --json draft new artifact --title "Comparison" --scope "issue:$issue_id"
 hive --json draft new artifact --title "Area report" --scope "area:$area_id"
 ```
 
+To fill an unwritten [Task document](../architecture/tasks.md#write-a-named-document),
+add the exact name, for example `--name plan.md`, to the Issue-scoped creation
+command. Check `issue show` for the saved schema and current document state.
+Keep the generated name and index together. If another writer fills that
+position first, read the bound Artifact and edit it by ID and revision.
+A matching title alone creates an ordinary link.
+
 To link an existing standalone Artifact, replace its top-level `"link": null` with a typed link. Use the exact UUIDv7 and revision from `issue show` for an Issue. For an Area, use `area show` to obtain the current ID and revision. An Artifact-to-Issue link looks like this.
 
 ```json
@@ -76,7 +83,7 @@ Both callers can prepare local files. Hive applies the [same operation checks](.
 - Each item commits separately. Read `data.items` on success. If a batch fails, check `context.items` for individual results and `error` for the overall failure. In text mode, stderr lists each request UUID and its outcome in selection order.
 - A rejected item shows `failed`. Its record stays unchanged and independent requests can still succeed. If Hive cannot establish a write outcome, the affected request shows `uncertain` and the batch exits with code 8, even after an earlier refusal. Later requests show `not_attempted`. Treat the uncertain request as potentially committed. If an authorized retry cannot verify the stored result or evidence, including its version and contents, preserve the files and any pending marker. Stop and investigate the committed history before retrying. Never issue a fresh ID just to bypass uncertainty.
 - Preserve the original files and IDs. Retry with the same selection, actor, caller and any required current evidence. A verified replay returns the original commit and result. If a pending write cannot be reconciled, stop and follow [workspace recovery](../architecture/dolt-workspace-contract.md#workspace-start-stop-and-recovery). Older launches may require an explicit stop and start with the updated binary before an Issue link can be written.
-- On a stale revision, keep the local file. For an existing record, run `draft edit` again to obtain a fresh copy. For a new Artifact with a stale link target, run `draft new artifact` again with the intended `--scope`. Compare both versions, transfer the intended changes manually and refresh the decision for a reviewed write. Never patch just the revision or reuse an accepted request ID for new content.
+- On a stale revision, keep the local file. For an existing record, run `draft edit` again to obtain a fresh copy. For a new Artifact with a stale link target, run `draft new artifact` again with the intended `--scope` and any original `--name` after checking the document state. Compare both versions, transfer the intended changes manually and refresh the decision for a reviewed write. Never patch just the revision or reuse an accepted request ID for new content.
 - Files remain after success. Move completed files to private storage outside the scanned folders once you have verified their outcomes. Scans allow 64 Markdown files, 8 MiB in total, 768 KiB per file and 4,096 entries per directory including dot entries. Symlinks, hard links and duplicate request IDs cannot select a write. Artifact bodies allow 64 KiB. Issue bodies allow 256 KiB, with a 65,535-byte criteria limit. Changed Issue text together must fit 256 KiB when editing or creating with criteria.
 
 ## Verify an installation with synthetic data

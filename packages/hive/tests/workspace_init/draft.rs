@@ -893,6 +893,8 @@ fn check_creation_ancestry(archive: &str, with_criteria: bool) {
     assert_eq!(fs::read(&marker).unwrap(), pending);
 }
 
+#[path = "draft/named.rs"]
+mod named;
 #[path = "draft/receipts.rs"]
 mod receipts;
 

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::dolt::{MAX_ROWS_PER_TABLE, is_uuid_v7};
 use crate::error::{ErrorCode, HiveError};
@@ -9,7 +9,8 @@ fn validate_task_schemas(
     snapshot: &mut RecordReader<'_>,
     issue_ids: &HashSet<&str>,
     diagnostics: &mut Diagnostics,
-) -> Result<(), HiveError> {
+) -> Result<HashMap<String, usize>, HiveError> {
+    let mut counts = HashMap::new();
     // Each snapshot can be 65,535 bytes. Read at most 16 MiB of schema text
     // at a time, ordered by the primary key at the same pinned commit.
     const PAGE: usize = 256;
@@ -38,9 +39,11 @@ fn validate_task_schemas(
                     "The work record for this Task schema is missing.",
                 );
             }
-            if schema.len() > 65_535
-                || crate::task_schema::TaskSchema::from_snapshot(schema.as_bytes()).is_err()
+            if schema.len() <= 65_535
+                && let Ok(schema) = crate::task_schema::TaskSchema::from_snapshot(schema.as_bytes())
             {
+                counts.insert(id, schema.artifacts.len());
+            } else {
                 diagnostics.add(
                     "INVALID_TASK_SCHEMA",
                     "task_schemas",
@@ -53,7 +56,7 @@ fn validate_task_schemas(
             break;
         }
     }
-    Ok(())
+    Ok(counts)
 }
 
 pub(super) fn validate(
@@ -63,8 +66,26 @@ pub(super) fn validate(
     storage_schema_version: u32,
     diagnostics: &mut Diagnostics,
 ) -> Result<(), HiveError> {
+    let mut bindings = BTreeSet::new();
     if storage_schema_version >= crate::dolt::TASK_SCHEMA_VERSION {
-        validate_task_schemas(snapshot, issue_ids, diagnostics)?;
+        let counts = validate_task_schemas(snapshot, issue_ids, diagnostics)?;
+        if storage_schema_version >= crate::dolt::TASK_ARTIFACT_VERSION {
+            for (issue, index, artifact) in snapshot.records::<(String, u16, String)>(
+                "task_artifacts",
+                "issue_id, document_index, artifact_id",
+                "issue_id, document_index",
+            )? {
+                if usize::from(index) >= counts.get(&issue).copied().unwrap_or(0) {
+                    diagnostics.add(
+                        "INVALID_TASK_DOCUMENT",
+                        "task_artifacts",
+                        &[&issue, &artifact],
+                        "A named document must refer to a position in its Task schema.",
+                    );
+                }
+                bindings.insert((artifact, issue));
+            }
+        }
     }
     let project_columns = if storage_schema_version >= crate::dolt::PROJECT_SLUG_SCHEMA_VERSION {
         "id, status, CAST(slug AS CHAR)"
@@ -158,6 +179,9 @@ pub(super) fn validate(
         ),
     ] {
         for (left, right) in snapshot.records::<(String, String)>(table, columns, columns)? {
+            if table == "artifact_issues" && !bindings.is_empty() {
+                bindings.remove(&(left.clone(), right.clone()));
+            }
             let ids = [left.as_str(), right.as_str()];
             let left_canonical = is_uuid_v7(&left);
             let right_canonical = is_uuid_v7(&right);
@@ -180,6 +204,14 @@ pub(super) fn validate(
                 );
             }
         }
+    }
+    for (artifact, issue) in bindings {
+        diagnostics.add(
+            "MISSING_REFERENCE",
+            "task_artifacts",
+            &[&issue, &artifact],
+            "The direct Issue link for this named Artifact is missing.",
+        );
     }
     directives::validate(snapshot, area_ids, &project_ids, diagnostics)
 }

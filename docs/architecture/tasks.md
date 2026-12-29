@@ -122,9 +122,33 @@ installation note can remain outside any Task. A person can read a report
 in `findings.md` directly, including the evidence and recommended action,
 without chat history, a Skill or a separate Report record.
 
+### Write a named document
+
+With [storage schema 4](dolt-schema.md#named-task-documents) and a saved
+definition, use the exact name in `schema.artifacts`. For example, start
+a local draft and inspect it after editing the returned file.
+
+```sh
+hive --json draft new artifact --scope "issue:$issue_id" --name plan.md --title Plan
+hive --json draft status --actor "$actor"
+```
+
+Check the name in the request content and the zero-based document index
+in the link before applying the draft with the usual approval or routine
+write. Omitting `--name` creates an ordinary link. For a bound document use
+`draft edit artifact "$artifact_id" --scope "issue:$issue_id"` to start a
+new edit at its current revision. Re-read the record after a conflict.
+
+Both `issue show` and the full Issue context return `documents` in schema
+order. Each entry has a name and a state. Only `unwritten` accepts a first
+write. A `bound` entry includes `artifact_id` and `revision`. A `restricted`
+entry requires additional link scopes to read the Artifact. The document
+list counts against the full context budget. Records without a schema
+and older storage versions omit the list.
+
 ## Inspect a handoff
 
-On storage schema 3, `issue show` returns the saved definition in
+On storage schema 3 or later, `issue show` returns the saved definition in
 `data.issue.schema`. A full `context resolve` for the same authorized work
 record returns it in the `issue` section under `content.record.schema`.
 A missing field means no selection. Discovery with `--list-handoffs`

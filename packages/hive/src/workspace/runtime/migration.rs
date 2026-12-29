@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::dolt::{
-    LEDGER_LIMIT, PROJECT_SLUG_MIGRATION, PROJECT_SLUG_SCHEMA_VERSION, TASK_SCHEMA_MIGRATION,
-    TASK_SCHEMA_VERSION, is_commit_hash,
+    LEDGER_LIMIT, PROJECT_SLUG_MIGRATION, PROJECT_SLUG_SCHEMA_VERSION, TASK_ARTIFACT_MIGRATION,
+    TASK_ARTIFACT_VERSION, TASK_SCHEMA_MIGRATION, TASK_SCHEMA_VERSION, is_commit_hash,
     offline_maintenance::{
         store_revisions, verify_db, verify_db_schema_at, verify_maintenance_db, verify_table_shape,
     },
@@ -41,6 +41,14 @@ pub(super) const TASK_SCHEMAS: Migration = Migration {
     table: "task_schemas",
     sql: TASK_SCHEMA_MIGRATION,
     commit: "Add optional Task schema snapshots (schema 0003)",
+};
+
+pub(super) const TASK_ARTIFACTS: Migration = Migration {
+    from: TASK_SCHEMA_VERSION,
+    to: TASK_ARTIFACT_VERSION,
+    table: "task_artifacts",
+    sql: TASK_ARTIFACT_MIGRATION,
+    commit: "Add named Task Artifact bindings (schema 0004)",
 };
 
 #[derive(Serialize, Deserialize)]
@@ -83,9 +91,16 @@ pub(super) fn run(
     }
     let current = workspace.storage_schema_version();
     if current < step.from {
+        let next = match current {
+            1 => "migrate-project-slugs",
+            PROJECT_SLUG_SCHEMA_VERSION => "migrate-task-schemas",
+            _ => return Err(interrupted()),
+        };
         return Err(HiveError::new(
             ErrorCode::SchemaIncompatible,
-            "Run hive workspace migrate-project-slugs on the stopped schema 1 workspace before migrating Task schemas.",
+            format!(
+                "Apply storage upgrades in order. Run hive workspace {next} on the stopped schema {current} workspace next."
+            ),
         ));
     }
     let scratch = tempfile::Builder::new()
@@ -306,10 +321,13 @@ fn verify_extension(
                 "SELECT EXISTS(SELECT 1 FROM projects AS OF '{reference}' WHERE slug IS NOT NULL) AS assigned"
             ),
         ),
-        TASK_SCHEMA_VERSION => (
-            json!({"from_table_name":"", "to_table_name":"task_schemas", "diff_type":"added",
+        TASK_SCHEMA_VERSION | TASK_ARTIFACT_VERSION => (
+            json!({"from_table_name":"", "to_table_name":step.table, "diff_type":"added",
                    "data_change":false, "schema_change":true}),
-            format!("SELECT EXISTS(SELECT 1 FROM task_schemas AS OF '{reference}') AS assigned"),
+            format!(
+                "SELECT EXISTS(SELECT 1 FROM {} AS OF '{reference}') AS assigned",
+                step.table
+            ),
         ),
         _ => return Err(interrupted()),
     };
