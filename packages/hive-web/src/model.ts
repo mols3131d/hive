@@ -22,12 +22,23 @@ const boardSchema = z.object({
 export type Board = z.infer<typeof boardSchema>;
 export type Area = z.infer<typeof areaSchema>;
 export type Project = z.infer<typeof projectSchema>;
-export function projectLabel(projects: Project[], project: Project) {
-  return projects.some(
-    (entry) => entry.id !== project.id && entry.name === project.name,
-  )
-    ? `${project.name} · ${project.slug ?? project.id}`
-    : project.name;
+type NamedRecord = {
+  id: string;
+  name: string;
+  slug?: string | null;
+  parentId?: string | null;
+};
+
+export function recordLabel(records: NamedRecord[], record: NamedRecord) {
+  const duplicate = records.some(
+    (entry) =>
+      entry.id !== record.id &&
+      entry.parentId === record.parentId &&
+      entry.name === record.name,
+  );
+  return duplicate
+    ? `${record.name} · ${record.slug ?? record.id}`
+    : record.name;
 }
 export const statuses = {
   backlog: "대기",
@@ -217,7 +228,7 @@ export function areaPath(board: Board, id: string) {
   let area = board.areas.find((entry) => entry.id === id);
   while (area && !seen.has(area.id)) {
     seen.add(area.id);
-    segments.unshift(area.name);
+    segments.unshift(recordLabel(board.areas, area));
     const parentId = area.parentId;
     area = board.areas.find((entry) => entry.id === parentId);
   }

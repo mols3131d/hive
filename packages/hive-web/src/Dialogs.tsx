@@ -9,7 +9,7 @@ import {
 } from "react";
 import { readMessage, useLiveRead } from "./live";
 import { type HiveSession, membersSchema } from "./live-contract";
-import { areaPath, type Board, projectLabel, type Task } from "./model";
+import { areaPath, type Board, recordLabel, type Task } from "./model";
 
 export type DialogKind = "area" | "project" | "add-task";
 
@@ -173,7 +173,7 @@ export function TaskDialog({
                 <option value="">Project 선택</option>
                 {projects.map((entry) => (
                   <option key={entry.id} value={entry.id}>
-                    {projectLabel(board.projects, entry)}
+                    {recordLabel(board.projects, entry)}
                   </option>
                 ))}
               </select>

@@ -17,7 +17,7 @@ import {
   areaPath,
   artifacts,
   type Board,
-  projectLabel,
+  recordLabel,
   type Task,
 } from "./model";
 import { Page } from "./Page";
@@ -35,6 +35,7 @@ type BrowserProps = {
 };
 
 function sources({ session, board, tasks }: BrowserProps): Source[] {
+  const resources = session?.resources ?? [];
   return [
     ...tasks.map(
       (task): Source => ({
@@ -59,16 +60,16 @@ function sources({ session, board, tasks }: BrowserProps): Source[] {
         kind: "project",
         id: project.id,
         record: project.id,
-        label: projectLabel(board.projects, project),
+        label: recordLabel(board.projects, project),
         href: link(`projects/${project.id}`),
       }),
     ),
-    ...(session?.resources ?? []).map(
-      ({ id, name }): Source => ({
+    ...resources.map(
+      (resource): Source => ({
         kind: "resource",
-        id,
-        record: id,
-        label: name,
+        id: resource.id,
+        record: resource.id,
+        label: recordLabel(resources, resource),
       }),
     ),
   ];

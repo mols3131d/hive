@@ -29,9 +29,10 @@ function isScopeKind(value: string): value is ScopeKind {
 }
 
 export function documentExtras<T extends { id: string }>(
-  items: T[],
-  documents: TaskWorkflow["documents"],
+  items: T[] | undefined,
+  documents: TaskWorkflow["documents"] | undefined,
 ) {
+  if (!items || documents === undefined) return;
   const bound = new Set(
     documents?.flatMap((doc) =>
       doc.state === "bound" && doc.artifactId ? [doc.artifactId] : [],
@@ -44,6 +45,6 @@ export function taskByNumber<T extends { id: number }>(
   tasks: T[],
   query: string,
 ) {
-  const number = /^#?([1-9][0-9]*)$/.exec(query.trim())?.[1];
+  const number = /^#?0*([1-9][0-9]*)$/.exec(query.trim())?.[1];
   return tasks.find((task) => String(task.id) === number);
 }

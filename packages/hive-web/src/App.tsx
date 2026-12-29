@@ -44,9 +44,9 @@ import {
   tasks as demoTasks,
   linkTask,
   type Project,
-  projectLabel,
   readBoard,
   readLastTask,
+  recordLabel,
   rememberTask,
   type Status,
   saveBoard,
@@ -661,7 +661,7 @@ export function App({
                   {!session &&
                     `　Project · ${
                       taskProjects(board, resume.id)
-                        .map((entry) => entry.name)
+                        .map((entry) => recordLabel(board.projects, entry))
                         .join(", ") || "미소속"
                     }`}
                 </p>
@@ -795,7 +795,7 @@ export function App({
       );
       return (
         <Page
-          title={projectLabel(board.projects, project)}
+          title={recordLabel(board.projects, project)}
           back={link("projects")}
           actions={
             canWrite &&
@@ -867,7 +867,7 @@ export function App({
             >
               <Layers3 size={19} />
               <div>
-                <b>{projectLabel(board.projects, entry)}</b>
+                <b>{recordLabel(board.projects, entry)}</b>
                 {!session && (
                   <small>
                     소속 Task {board.memberships[entry.id]?.length ?? 0}건
@@ -947,7 +947,7 @@ export function App({
                   <option value="">전체</option>
                   {board.projects.map((entry) => (
                     <option key={entry.id} value={entry.id}>
-                      {projectLabel(board.projects, entry)}
+                      {recordLabel(board.projects, entry)}
                     </option>
                   ))}
                 </select>
@@ -1076,8 +1076,11 @@ export function App({
           (entry) =>
             entry.scope.kind === "task" && entry.scope.id === String(task.id),
         );
-    const related =
-      allReports && documentExtras(allReports, workflow?.documents ?? null);
+    // A pending detail can still move a report into a named schema slot.
+    // With a failed detail, keep independently authorized reports available.
+    const bindings =
+      session && !taskDetail ? undefined : (workflow?.documents ?? null);
+    const related = documentExtras(allReports, bindings);
     const openDocument = (id: string) =>
       link(`artifacts/${id}`, { from: current, task: String(task.id) });
     const relatedProjects = session
@@ -1141,7 +1144,7 @@ export function App({
                     )}
                     {relatedProjects.map((entry) => (
                       <a key={entry.id} href={link(`projects/${entry.id}`)}>
-                        {entry.name}
+                        {recordLabel(board.projects, entry)}
                       </a>
                     ))}
                     {(!session || taskDetail?.data) &&
@@ -1212,7 +1215,7 @@ export function App({
                     <a
                       className="item-link"
                       key={entry.id}
-                      id={`related-${entry.id}`}
+                      id={`document-${entry.id}`}
                       href={openDocument(entry.id)}
                     >
                       <FileText size={19} />
