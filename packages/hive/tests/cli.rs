@@ -4216,6 +4216,7 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
         ("config show --scope bad", "config show"),
         ("project list --bogus", "project list"),
         ("artifact list --bogus", "artifact list"),
+        ("artifact list --kind bad", "artifact list"),
         ("conversation list --bogus", "conversation list"),
         (
             "project create --name A --name B --actor a --request-id r",

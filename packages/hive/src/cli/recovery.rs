@@ -78,7 +78,7 @@ pub(super) fn partial_matches(
 // Retired options and repeated markers never enter the dispatch grammar.
 // Preserve their original boundaries for every output probe, including when
 // another option also fails validation or requests help.
-fn caller_error_options(
+pub(super) fn caller_error_options(
     cli: &clap::Command,
     args: &[OsString],
     kind: ErrorKind,
