@@ -23,13 +23,14 @@ fn seed(device: &Device, root: &Path) -> String {
 }
 
 fn connect(d: &Device, cwd: &Path, root: &Path, id: &str, port: &str) {
+    d.bindings(root, id, "trial", "kit");
     d.hive(
         cwd,
         &[
             "config",
             "setup",
-            "--workspace",
-            path(root),
+            "--workspace-slug",
+            "trial",
             "--workspace-id",
             id,
             "--database",
@@ -216,9 +217,9 @@ fn draft_mixed_decisions_retry_and_two_worktrees() {
     let a = &d.repo;
     let b = &d.worktree("second");
     let (created, item) = with_running(&d, &root, |port| {
-        for cwd in [a, b] {
-            connect(&d, cwd, &root, &workspace, port);
-        }
+        connect(&d, a, &root, &workspace, port);
+        seed_legacy_selection(b, &root, &workspace, AREA);
+        verified_work_root_report(&d, b, &workspace, port);
         let first = File::open(&d, a, &["edit", "task", ISSUE]);
         assert_eq!(first.item(&status(&d, a, AGENT))["state"], "unchanged");
         assert_eq!(status(&d, b, AGENT)["data"]["items"], json!([]));

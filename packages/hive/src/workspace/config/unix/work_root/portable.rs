@@ -372,7 +372,7 @@ mod tests {
             fs::create_dir(&store.0).unwrap();
             let root = WorkRoot::open(&path, "cli", Some(&store)).unwrap();
             let check = Cell::new(0);
-            let result = root.publish_unconfigured(Some(&store), |locked| {
+            let result = root.publish_unconfigured(&store, |locked| {
                 store.attach_checked(locked, &synthetic_scope(), || {
                     check.set(check.get() + 1);
                     if check.get() == replace_at {
@@ -407,9 +407,7 @@ mod tests {
             let replacement = WorkRoot::open(&path, "cli", Some(&store)).unwrap();
             assert!(replacement.attachment.is_none());
             replacement
-                .publish_unconfigured(Some(&store), |locked| {
-                    store.attach(locked, &synthetic_scope())
-                })
+                .publish_unconfigured(&store, |locked| store.attach(locked, &synthetic_scope()))
                 .unwrap();
             assert!(
                 WorkRoot::open(&path, "cli", Some(&store))
@@ -431,7 +429,7 @@ mod tests {
         let checks = Cell::new(0);
         let mut replacement_scope = synthetic_scope();
         replacement_scope.project_id = "01900000-0000-7000-8000-000000000004".into();
-        let result = root.publish_unconfigured(Some(&store), |locked| {
+        let result = root.publish_unconfigured(&store, |locked| {
             store.attach_checked(locked, &synthetic_scope(), || {
                 checks.set(checks.get() + 1);
                 if checks.get() == 2 {
@@ -450,7 +448,7 @@ mod tests {
                     .unwrap();
                     let replacement = WorkRoot::open(&path, "cli", Some(&store)).unwrap();
                     replacement
-                        .publish_unconfigured(Some(&store), |locked| {
+                        .publish_unconfigured(&store, |locked| {
                             store.attach(locked, &replacement_scope)
                         })
                         .unwrap();
@@ -474,10 +472,8 @@ mod tests {
         fs::create_dir(&path).unwrap();
         fs::create_dir(&store.0).unwrap();
         let root = WorkRoot::open(&path, "cli", Some(&store)).unwrap();
-        root.publish_unconfigured(Some(&store), |locked| {
-            store.attach(locked, &synthetic_scope())
-        })
-        .unwrap();
+        root.publish_unconfigured(&store, |locked| store.attach(locked, &synthetic_scope()))
+            .unwrap();
         fs::rename(&path, &moved).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(

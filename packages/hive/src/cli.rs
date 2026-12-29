@@ -326,6 +326,13 @@ fn command_tree() -> clap::Command {
         .subcommand_required(true)
         .mut_subcommands(add_leaf_options),
     )
+    // Parse the retired setup selector for a migration diagnostic, but do not
+    // advertise it as an alternative to an XDG selection.
+    .mut_subcommand("config", |command| {
+        command.mut_subcommand("setup", |setup| {
+            setup.mut_arg("workspace", |arg| arg.hide(true))
+        })
+    })
     .mut_subcommands(review::configure)
 }
 

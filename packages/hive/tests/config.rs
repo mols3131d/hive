@@ -2289,3 +2289,70 @@ fn non_git_discovery_skips_unrelated_links_and_rejects_a_linked_candidate() {
     );
     assert!(!child.join(".local").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn new_work_roots_require_an_xdg_selection_before_opening_the_workspace() {
+    let fixture = Sandbox::new();
+    let root = fixture.0.join("invocation");
+    write(
+        &fixture.0.join("xdg/hive/config.yml"),
+        "version: 1\noutput: {format: json}\n",
+    );
+    let before = snapshot(&fixture.0);
+    for args in [
+        &["config", "setup"][..],
+        &[
+            "--workspace",
+            "synthetic-private",
+            "config",
+            "setup",
+            "--json",
+        ],
+        &[
+            "config",
+            "setup",
+            "--workspace",
+            "synthetic-private",
+            "--workspace-id",
+            STATUS_WORKSPACE_ID,
+            "--database",
+            "db",
+            "--port",
+            "3306",
+            "--area",
+            AREA,
+            "--project",
+            PROJECT_V2,
+        ],
+    ] {
+        let output = fixture.run(args);
+        assert_redacted(&output, &["synthetic-private"]);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["command"], "config setup");
+        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
+        let message = report["error"]["message"].as_str().unwrap();
+        assert!(message.contains("--workspace-slug") && message.contains("--from-file"));
+    }
+    let help = fixture.run(&["config", "setup", "--help"]);
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("--workspace-slug") && help.contains("--from-file"));
+    assert!(!help.contains("--workspace <PATH>"));
+    let text = fixture.run(&["config", "setup", "--format", "text"]);
+    assert_eq!(text.status.code(), Some(2));
+    assert!(text.stdout.is_empty());
+    assert!(
+        String::from_utf8(text.stderr)
+            .unwrap()
+            .contains("--workspace-slug")
+    );
+    // Operator validation must not preempt the agent authorization boundary.
+    let agent = fixture.run(&["--agent", "--json", "config", "setup"]);
+    assert_eq!(agent.status.code(), Some(6));
+    assert!(!root.join(".local").exists());
+    assert!(!fixture.0.join("xdg/hive/work-roots").exists());
+    assert_unchanged(&fixture.0, &before);
+}

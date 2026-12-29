@@ -82,6 +82,12 @@ try {
   stopBeta = true;
   assert.notEqual(first.workspace_id, second.workspace_id);
   assert.notEqual(first.port, second.port);
+  for (const { work_root: root } of [first, second]) {
+    const hive = resolve(root, "../../.config/hive");
+    assert.ok(info(join(hive, "scope-bindings.yml")));
+    assert.equal(fs.readdirSync(join(hive, "work-roots")).length, 1);
+    assert.ok(!info(join(root, ".local/hive/hive.yml")));
+  }
   assert.ok(
     first.work_root.endsWith("/alpha/workspaces/sample") &&
       second.work_root.endsWith("/beta/workspaces/sample"),

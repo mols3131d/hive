@@ -32,6 +32,7 @@ import {
   regular,
   uuid,
   verifyInstallation,
+  workspaceAlias,
 } from "./prepare-fixture.ts";
 
 export { SEED, SHA, seed, uuid } from "./prepare-fixture.ts";
@@ -495,10 +496,10 @@ export class Sandbox {
           "--json",
           "--work-root",
           this.work,
-          "--workspace",
-          this.workspace,
           "config",
           "setup",
+          "--workspace-slug",
+          workspaceAlias,
           "--area",
           this.fixture.area,
           "--project",

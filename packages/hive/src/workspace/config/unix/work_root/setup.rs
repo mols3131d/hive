@@ -1,32 +1,26 @@
 //! Resolve setup input and publish only after checking the launch and locking the work root.
 
-use std::io::{self, IsTerminal, Write};
+use std::io;
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::output::{add_project_selection, output_preferences};
 use super::portable::{Binding, Portable, Store};
-use super::storage::{publish_legacy, reopen_work_root};
-use super::{
-    Effective, WorkRoot, check_separation, io_error, setup_required, validate_scope_ids,
-    workspace_inspection,
-};
-use crate::cli::{CommonOptions, ConfigSetupArgs, DoltTargetArgs, Format};
+use super::storage::reopen_work_root;
+use super::{Effective, WorkRoot, check_separation, workspace_inspection};
+use crate::cli::{CommonOptions, ConfigSetupArgs, Format};
 use crate::config_file::ScopedDirectory;
 use crate::dolt::{
-    DoltTarget, PROJECT_SLUG_SCHEMA_VERSION, ScopeRef, Snapshot, area_slug_path, is_uuid_v7,
+    PROJECT_SLUG_SCHEMA_VERSION, ScopeRef, Snapshot, area_slug_path, is_uuid_v7,
     read_project_selection, resolve_area_path, resolve_project_slug, valid_project_slug,
     verify_scope_at,
 };
 use crate::error::{ErrorCode, HiveError};
-use crate::local_path::{
-    absolute_env, current_dir, development, json_path, namespace, resolve_path,
-};
-use crate::workspace::config::read_explicit;
-use crate::workspace::config::unix::{UserSource, config_parent, invalid, read_user};
+use crate::local_path::{absolute_env, current_dir, namespace, resolve_path};
+use crate::workspace::config::unix::UserSource;
 use crate::workspace::runtime::{RuntimeTarget, with_exclusive_owned_snapshot};
 
 pub(in crate::workspace::config) fn setup(
@@ -37,91 +31,23 @@ pub(in crate::workspace::config) fn setup(
     let result = (|| {
         let home = absolute_env("HOME");
         let user = output_preferences(options, home.as_deref(), &mut format)?;
-        let root = WorkRoot::discover(options.work_root.as_deref(), home.as_deref())?;
-        let store = Store::discover(home.as_deref());
-        root.check_unconfigured(store.as_ref())?;
-        if args.workspace_slug.is_some() || args.from_file.is_some() {
-            let context = SetupContext {
-                root: &root,
-                options,
-                user: user.as_ref(),
-                format,
-                home: home.as_deref(),
-            };
-            return setup_portable(&context, args);
-        }
-        if development() {
-            return Err(invalid(
-                "Use --workspace-slug or --from-file for development work roots.",
+        if options.workspace.is_some()
+            || (args.workspace_slug.is_none() && args.from_file.is_none())
+        {
+            return Err(HiveError::new(
+                ErrorCode::InvalidArgument,
+                "New work roots use XDG settings. Replace path-based setup with --workspace-slug ALIAS --area AREA --project PROJECT or --from-file PATH. Existing selections remain readable.",
             ));
         }
-        let project = options.project.as_ref().map(|project| project.as_str());
-        let (workspace, area, project) =
-            match (options.workspace.as_deref(), args.area.as_deref(), project) {
-                (Some(workspace), Some(area), Some(project)) => {
-                    (workspace.to_owned(), area.to_owned(), project.to_owned())
-                }
-                _ if format == Format::Text
-                    && io::stdin().is_terminal()
-                    && io::stderr().is_terminal() =>
-                {
-                    let user = match user.as_ref() {
-                        Some(config) => Some(resolve_default(config, home.as_deref())?),
-                        None if options.workspace.is_none() => read_user(home.as_deref())?
-                            .as_ref()
-                            .map(|config| resolve_default(config, home.as_deref()))
-                            .transpose()?,
-                        None => None,
-                    }
-                    .flatten();
-                    let workspace = match options.workspace.as_deref() {
-                        Some(workspace) => workspace.to_owned(),
-                        None => {
-                            if let Some(path) = user {
-                                eprintln!("Global workspace candidate: {}", json_path(&path)?);
-                            }
-                            PathBuf::from(prompt("Hive data workspace path")?)
-                        }
-                    };
-                    let area = choose_id(args.area.as_deref(), "Area UUID")?;
-                    let project = choose_id(project, "Project UUID")?;
-                    (workspace, area, project)
-                }
-                _ => return Err(setup_required(&root)),
-            };
-        validate_scope_ids(
-            Some(&area),
-            Some(&project),
-            ErrorCode::InvalidArgument,
-            "cli",
-        )?;
-        let target = setup_target(&args.dolt_target)?;
-        let workspace = read_explicit(&workspace)?;
-        check_separation(&root, &workspace)?;
-        let effective = Effective {
-            workspace,
-            workspace_source: "cli",
-            work_root: Some(root.directory.path.clone()),
-            saved_workspace: true,
-            area: Some(area),
-            area_source: "cli",
-            project: Some(project),
-            project_source: "cli",
-            binding: None,
+        let root = WorkRoot::discover(options.work_root.as_deref(), home.as_deref())?;
+        let context = SetupContext {
+            root: &root,
+            options,
+            user: user.as_ref(),
+            format,
+            home: home.as_deref(),
         };
-        with_exclusive_owned_snapshot(
-            &effective.workspace,
-            target,
-            |snapshot| effective.verify(snapshot),
-            |commit| {
-                root.publish_unconfigured(store.as_ref(), |_| {
-                    let report =
-                        effective.report(&root, options, user.as_ref(), format, Some(&commit))?;
-                    publish_legacy(&root, &effective)?;
-                    Ok(report)
-                })
-            },
-        )
+        setup_portable(&context, args)
     })();
     (format, result)
 }
@@ -170,6 +96,7 @@ fn resolve_setup_project(
 
 fn setup_portable(context: &SetupContext<'_>, args: &ConfigSetupArgs) -> Result<Value, HiveError> {
     let store = Store::required(context.home)?;
+    context.root.check_unconfigured(&store)?;
     let file = args
         .from_file
         .as_ref()
@@ -242,7 +169,7 @@ fn setup_portable(context: &SetupContext<'_>, args: &ConfigSetupArgs) -> Result<
                 project_selection,
             ))
         },
-        |(selection, commit, area_path, project_selection)| context.root.publish_unconfigured(Some(&store), |locked_root| {
+        |(selection, commit, area_path, project_selection)| context.root.publish_unconfigured(&store, |locked_root| {
             let current_binding = store.binding(&binding.workspace_id, true)?;
             if current_binding != binding {
                 return Err(HiveError::new(
@@ -293,45 +220,9 @@ fn setup_portable(context: &SetupContext<'_>, args: &ConfigSetupArgs) -> Result<
     })
 }
 
-fn setup_target(args: &DoltTargetArgs) -> Result<DoltTarget<'_>, HiveError> {
-    if args.workspace_id.is_none() || args.database.is_none() || args.port.is_none() {
-        return Err(HiveError::new(
-            ErrorCode::InvalidArgument,
-            "Config setup requires the running workspace's --workspace-id UUID --database NAME --port PORT.",
-        ));
-    }
-    DoltTarget::parse(args)
-}
-
-fn resolve_default(config: &UserSource, home: Option<&Path>) -> Result<Option<PathBuf>, HiveError> {
-    config
-        .workspace
-        .as_deref()
-        .map(|path| resolve_path(path, config_parent(&config.path), home))
-        .transpose()
-}
-
-fn choose_id(value: Option<&str>, label: &str) -> Result<String, HiveError> {
-    value.map_or_else(|| prompt(label), |value| Ok(value.to_owned()))
-}
-
-fn prompt(label: &str) -> Result<String, HiveError> {
-    eprint!("{label}: ");
-    io::stderr().flush().map_err(io_error)?;
-    let mut input = String::new();
-    io::stdin().read_line(&mut input).map_err(io_error)?;
-    if input.trim().is_empty() {
-        return Err(HiveError::new(
-            ErrorCode::InvalidArgument,
-            "Setup cancelled before saving the work-root settings.",
-        ));
-    }
-    Ok(input.trim().to_owned())
-}
-
 impl WorkRoot {
-    fn check_unconfigured(&self, store: Option<&Store>) -> Result<(), HiveError> {
-        let current = Self::open(&self.directory.path, self.source, store)?;
+    fn check_unconfigured(&self, store: &Store) -> Result<(), HiveError> {
+        let current = Self::open(&self.directory.path, self.source, Some(store))?;
         if !self.directory.same_directory(&current.directory)? {
             return Err(HiveError::new(
                 ErrorCode::ConcurrentChange,
@@ -352,11 +243,11 @@ impl WorkRoot {
 
     pub(super) fn publish_unconfigured<T>(
         &self,
-        store: Option<&Store>,
+        store: &Store,
         publish: impl FnOnce(&ScopedDirectory) -> Result<T, HiveError>,
     ) -> Result<T, HiveError> {
         // The workspace lifecycle lock is already held. The directory inode
-        // serializes both formats across workspace UUIDs and XDG locations.
+        // serializes setup across workspace UUIDs and XDG locations.
         // Use a separate open description so dropping it releases the lock.
         let locked = reopen_work_root(&self.directory)?;
         // A data workspace can also be used as an unrelated work root. A

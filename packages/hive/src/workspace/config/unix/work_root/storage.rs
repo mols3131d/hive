@@ -2,12 +2,10 @@
 
 use std::ffi::OsStr;
 
-use serde_json::json;
-
-use super::{Effective, VERSION, WorkRoot, io_error};
+use super::io_error;
 use crate::config_file::{MAX_FILE_BYTES, ScopedDirectory};
 use crate::error::{ErrorCode, HiveError};
-use crate::local_path::{development, json_path};
+use crate::local_path::development;
 use crate::workspace::config::publication::{self, Failure};
 use crate::workspace::config::unix::invalid;
 
@@ -37,32 +35,6 @@ pub(super) fn legacy_settings(root: &ScopedDirectory) -> Result<Option<Vec<u8>>,
         ],
         MAX_FILE_BYTES,
     )
-}
-
-pub(super) fn publish_legacy(root: &WorkRoot, effective: &Effective) -> Result<(), HiveError> {
-    // JSON string scalars are valid quoted YAML scalars and escape paths.
-    let work_root = json!(json_path(&root.directory.path)?);
-    let workspace = json!(json_path(&effective.workspace.root.path)?);
-    let data = format!(
-        "version: {VERSION}\nwork_root: {work_root}\nworkspace: {workspace}\nworkspace_id: {}\narea_id: {}\nproject_id: {}\n",
-        effective.workspace.workspace_id(),
-        effective.area.as_deref().expect("setup Area"),
-        effective.project.as_deref().expect("setup Project"),
-    );
-    if data.len() > MAX_FILE_BYTES {
-        return Err(invalid(
-            "The work-root settings exceed the configuration size limit.",
-        ));
-    }
-    let local = ensure_directory(&root.directory, OsStr::new(".local"))?;
-    let hive = ensure_directory(&local, OsStr::new("hive"))?;
-    publish_file(&hive, OsStr::new("hive.yml"), data.as_bytes())?;
-    for directory in [&local, &root.directory] {
-        directory.directory_file().sync_all().map_err(|_| {
-            HiveError::new(ErrorCode::UnknownWriteOutcome, "The work-root settings may have been saved. Inspect them with hive config show --scope work-root.")
-        })?;
-    }
-    Ok(())
 }
 
 pub(super) fn publish_file(
