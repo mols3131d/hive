@@ -6,24 +6,31 @@ import { type Product, QAError } from "../platform/runtime.ts";
 import { parsePlainQaYaml } from "../platform/yaml.ts";
 
 const CATALOG = join(import.meta.dirname, "catalog.yml");
+export const taskSchema = {
+  name: "hivetask-rpi-lite",
+  artifacts: ["plan.md", "result.md"],
+  skills: ["hivetask-rpi-lite"],
+} as const;
+
 const assertions = {
-  saved: ["saved issue and artifact identity", "other target issue refused"],
-  partial: ["Issue and Artifact selections unchanged by partial override"],
+  saved: ["saved task and artifact identity", "other target task refused"],
+  partial: ["Task and Artifact selections unchanged by partial override"],
   restart: [
     "verified stop",
     "stale endpoint rejected",
     "identity and snapshot preserved",
   ],
   denied: [
-    "operator and agent honor denied Issue approval",
+    "operator and agent honor denied Task approval",
     "agent cannot list Bots",
     "both targets unchanged",
   ],
   wrong_target: ["target refusal", "both targets unchanged"],
-  issue_replay: [
+  task_replay: [
     "new receipt",
     "same result and commit on replay",
     "read confirmed revision",
+    "read confirmed schema",
   ],
   artifact_replay: [
     "new receipt",
@@ -64,7 +71,7 @@ export interface WriteIntent {
   area_id: string;
   actor: string;
   generation: string;
-  kind: "artifact" | "issue";
+  kind: "artifact" | "task";
   body_sha256: string;
   purpose?: string;
   selector?: string | null;
@@ -81,7 +88,7 @@ export interface CaseTarget {
   targetArgs(): (string | number)[];
   takeSnapshot(name: string): Promise<{
     working: Product;
-    issue: unknown;
+    task: unknown;
     artifacts: unknown;
     committed: unknown;
   }>;
@@ -117,7 +124,7 @@ export class Cases {
   async saved(variant: string) {
     const fixture = this.#targets.target(variant);
     const scope = fixture.records;
-    const issue = await fixture.cli("issue-saved", ["issue", "show", "#1"]);
+    const task = await fixture.cli("task-saved", ["task", "show", "#1"]);
     const artifact = await fixture.cli("artifact-saved", [
       "artifact",
       "show",
@@ -131,8 +138,8 @@ export class Cases {
       "--scope",
       `area:${scope.area}`,
     ]);
-    require(issue.data.issue.id ===
-      scope.issue, "Saved scope selected the wrong Issue.");
+    require(task.data.task.id ===
+      scope.issue, "Saved scope selected the wrong Task.");
     require(JSON.stringify(artifact.data).includes(
       scope.artifact,
     ), "Saved scope selected the wrong Artifact.");
@@ -141,19 +148,19 @@ export class Cases {
     ), "Saved scope Artifacts omitted the fixture record.");
     const other = this.#targets.target(variant === "a" ? "b" : "a");
     const refusal = await fixture.cli(
-      "other-issue",
-      ["issue", "show", other.records.issue],
+      "other-task",
+      ["task", "show", other.records.issue],
       3,
     );
     require(refusal.error.code ===
-      "NOT_FOUND", "A/B Issue scope was not isolated.");
+      "NOT_FOUND", "A/B Task scope was not isolated.");
   }
 
   async partial() {
     const fixture = this.#targets.target("a");
     const scope = fixture.records;
     for (const [name, args] of [
-      ["issue", ["issue", "show", "#1"]],
+      ["task", ["task", "show", "#1"]],
       [
         "artifact",
         ["artifact", "show", scope.artifact, "--scope", `area:${scope.area}`],
@@ -187,7 +194,7 @@ export class Cases {
       committed,
       await fixture.runtimeIdentity(),
     ), "Restart changed committed workspace identity.");
-    await fixture.cli("fresh-reader", ["issue", "show", "#1"]);
+    await fixture.cli("fresh-reader", ["task", "show", "#1"]);
   }
 
   async refuse(mode: "wrong_target" | "denied") {
@@ -198,7 +205,7 @@ export class Cases {
       await b.takeSnapshot(`before-${b.slug}`),
     ];
     const [args, intent] = a.writeArgs(
-      "issue",
+      "task",
       randomUUID(),
       mode === "wrong_target",
     );
@@ -207,12 +214,12 @@ export class Cases {
     const result = await a.cli("write-rejected", [...args, ...overrides], null);
     if (mode === "denied") {
       const denied = await a.cli(
-        "agent-issue-rejected",
+        "agent-task-rejected",
         ["--agent", ...args],
         7,
       );
       require(denied.error.code ===
-        "AUTHORITY_UNVERIFIED", "The agent bypassed a denied Issue approval.");
+        "AUTHORITY_UNVERIFIED", "The agent bypassed a denied Task approval.");
       const bots = await a.cli(
         "agent-bots-rejected",
         ["--agent", "bot", "list"],
@@ -240,7 +247,7 @@ export class Cases {
     ), "A/B records, commit or working state changed on rejection.");
   }
 
-  async replay(kind: "issue" | "artifact") {
+  async replay(kind: "task" | "artifact") {
     const fixture = this.#targets.target("a");
     const [input, intent] = fixture.writeArgs(kind, randomUUID());
     const args = ["--agent", ...input];
@@ -253,15 +260,19 @@ export class Cases {
     require(equal(first.result, again.result) &&
       first.confirmed_commit ===
         again.confirmed_commit, "Replay did not reuse the original result and confirmed commit.");
-    if (kind === "issue") {
+    if (kind === "task") {
       const record = await fixture.cli("read-created", [
-        "issue",
+        "task",
         "show",
-        first.result.issue_id,
+        first.result.task_id,
       ]);
-      require(record.data.issue.revision ===
+      require(equal(
+        record.data.task.schema,
+        taskSchema,
+      ), "Task schema differs from the approved definition.");
+      require(record.data.task.revision ===
         first.result
-          .issue_revision, "Confirmed Issue revision did not match the subsequent read.");
+          .task_revision, "Confirmed Task revision did not match the subsequent read.");
     } else {
       const record = await fixture.cli("read-created", [
         "artifact",
@@ -287,8 +298,8 @@ export class Cases {
       case "denied":
       case "wrong_target":
         return this.refuse(action);
-      case "issue_replay":
-        return this.replay("issue");
+      case "task_replay":
+        return this.replay("task");
       case "artifact_replay":
         return this.replay("artifact");
     }

@@ -5,6 +5,7 @@ import {
   type CaseTarget,
   ProductFailure,
   type Target,
+  taskSchema,
   type WriteIntent,
 } from "../cases/cases.ts";
 import {
@@ -59,7 +60,18 @@ export function syntheticCreateInput(
         title,
         writeBodyHash,
       ]
-    : [1, "issue.create", workspace, area, ACTOR, "task", title, writeBodyHash];
+    : [
+        3,
+        "issue.create", // Persisted operation, also used in the pending marker.
+        workspace,
+        area,
+        ACTOR,
+        "task",
+        title,
+        writeBodyHash,
+        null,
+        [taskSchema.name, taskSchema.artifacts, taskSchema.skills],
+      ];
   const fingerprint = hash(JSON.stringify(signature));
   const args = [
     kind,
@@ -78,7 +90,7 @@ export function syntheticCreateInput(
     request,
     ...(artifact
       ? ["--kind", "report", "--if-match", `${area}=${revision}`]
-      : ["--type", "task"]),
+      : ["--type", "task", "--builtin", taskSchema.name]),
   ];
   return {
     directory,
@@ -295,7 +307,7 @@ export class Fixture {
       cli: (step, args, expected) =>
         this.cli(step, args, {
           expected,
-          caseRead: ["issue show", "artifact show", "artifact list"].includes(
+          caseRead: ["task show", "artifact show", "artifact list"].includes(
             args.slice(0, 2).join(" "),
           ),
         }),
@@ -331,8 +343,8 @@ export class Fixture {
   }
 
   private async takeSnapshot(name: string) {
-    const show = await this.cli(`${name}-issue`, [
-      "issue",
+    const show = await this.cli(`${name}-task`, [
+      "task",
       "show",
       this.qa.fixture.issue,
     ]);
@@ -346,7 +358,7 @@ export class Fixture {
       explicit: true,
     });
     return {
-      issue: show.data,
+      task: show.data,
       artifacts: artifacts.data,
       committed: doctor.data.committed_identity,
       working: doctor.data.working_set,

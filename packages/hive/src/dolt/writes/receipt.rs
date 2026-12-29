@@ -210,16 +210,16 @@ impl PlanningInspection<'_> {
             context: json!({
                 "workspace_id": snapshot.workspace_id,
                 "db_commit": commit,
-                "scope": verified.scope,
+                "scope": super::public::fields(verified.scope),
             }),
             data: json!({
                 "request_id": self.request,
-                "kind": receipt.kind,
+                "kind": super::public::operation(&receipt.kind),
                 "outcome": "confirmed",
                 "base_commit": receipt.base_commit,
                 "confirmed_commit": introduced,
                 "runtime_pending": pending,
-                "result": verified.result,
+                "result": super::public::fields(verified.result),
             }),
         })
     }

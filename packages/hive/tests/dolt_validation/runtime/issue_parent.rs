@@ -39,7 +39,7 @@ impl Edit {
         let now = fixture_now();
         let grant = |(area, issue, revision): &Endpoint| {
             json!({
-                "endpoint": {"area_id": area, "issue_id": issue, "expected_issue_revision": revision},
+                "endpoint": {"area_id": area, "task_id": issue, "expected_task_revision": revision},
                 "decision": "allow", "evidence_id": "fixture-endpoint", "revision": "v1",
                 "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
                 "valid_from": fixture_timestamp(now - time::Duration::hours(1)),
@@ -50,10 +50,10 @@ impl Edit {
         let evidence = json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": "issue.set-parent", "workspace_id": workspace,
+                "version": 1, "operation": "task.set-parent", "workspace_id": workspace,
                 "request_id": request, "fingerprint": fingerprint, "actor_ref": ACTOR,
                 "authorization_ref": "fixture-parent-authorization",
-                "issue": grant(&issue), "old_parent": old_parent.as_ref().map(grant),
+                "task": grant(&issue), "old_parent": old_parent.as_ref().map(grant),
                 "parent": parent.as_ref().map(grant),
             }
         });
@@ -70,7 +70,7 @@ impl Edit {
         let file = root.join(format!("parent-{}.json", self.request));
         fs::write(&file, self.evidence.to_string()).unwrap();
         let mut args = [
-            "issue",
+            "task",
             "set-parent",
             &self.issue.1,
             "--workspace-id",
@@ -167,7 +167,7 @@ pub(super) fn exercise(
     let submit = |args: &[String]| run(&args.iter().map(String::as_str).collect::<Vec<_>>());
     let edit = |edit: &Edit, exit| {
         let (code, report) = submit(&edit.args(root, port));
-        assert_eq!(report["command"], "issue set-parent");
+        assert_eq!(report["command"], "task set-parent");
         assert_eq!(code, exit, "{report}");
         if exit == 0 {
             let old = edit.old_parent.as_ref();
@@ -176,7 +176,7 @@ pub(super) fn exercise(
                 report["context"]["scope"],
                 json!({
                     "area_id": edit.issue.0,
-                    "issue_id": edit.issue.1,
+                    "task_id": edit.issue.1,
                     "old_parent_id": old.map(|endpoint| &endpoint.1),
                     "old_parent_area_id": old.map(|endpoint| &endpoint.0),
                     "parent_id": new.map(|endpoint| &endpoint.1),
@@ -349,7 +349,7 @@ pub(super) fn exercise(
     assert_eq!(moved["data"]["base_commit"], base.0);
     assert_eq!(parent_of(&mut reader, &child.1), Some(parent.1.clone()));
     for (number, prior, key) in [
-        (11, child, "issue"),
+        (11, child, "task"),
         (10, old, "old_parent"),
         (13, parent, "parent"),
     ] {
@@ -357,7 +357,7 @@ pub(super) fn exercise(
         assert_ne!(current.2, prior.2);
         assert_eq!(
             moved["data"]["result"][key],
-            json!({"area_id": prior.0, "issue_id": prior.1, "issue_revision": current.2})
+            json!({"area_id": prior.0, "task_id": prior.1, "task_revision": current.2})
         );
     }
     assert_eq!(endpoint(&mut reader, 12), accepted);
@@ -514,9 +514,9 @@ pub(super) fn exercise(
         "UPDATE issues SET parent_id = NULL, revision = '{}', title = 'Unexpected title' WHERE id = '{}';
          UPDATE issues SET revision = '{}' WHERE id = '{}';
          INSERT INTO operation_receipts VALUES ('{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}');",
-        result["issue"]["issue_revision"].as_str().unwrap(),
+        result["task"]["task_revision"].as_str().unwrap(),
         clear.issue.1,
-        result["old_parent"]["issue_revision"].as_str().unwrap(),
+        result["old_parent"]["task_revision"].as_str().unwrap(),
         clear.old_parent.as_ref().unwrap().1,
         clear.request, receipt.0, receipt.2, receipt.1, receipt.3, receipt.6, receipt.4, receipt.7, timestamp,
     ))), None);

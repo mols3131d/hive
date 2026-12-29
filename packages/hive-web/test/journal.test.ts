@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ReadError } from "../server/hive.mjs";
 import { openJournal } from "../server/journal.mjs";
-import type { PlanningInput, WriteStatus } from "../src/live-contract.ts";
+import {
+  additionalScope,
+  type PlanningInput,
+  planningInput,
+  type WriteStatus,
+} from "../src/live-contract.ts";
 
 test("a development copy cannot resume requests from the original workspace", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "hive-web-copy-"));
@@ -139,5 +144,78 @@ test("a lost planning response survives reopening the launcher and reads the ori
     if (previous === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = previous;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("only saved membership requests accept legacy names and retain their original binding", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hive-web-membership-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = root;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const id = randomUUID();
+  const actor = "fixture-operator";
+  const workspaceId = randomUUID();
+  const fingerprint = "c".repeat(64);
+  const input = {
+    kind: "membership",
+    project: "01950000-0000-7000-8000-000000000001",
+    projectRevision: "p1",
+    task: "01950000-0000-7000-8000-000000000002",
+    taskRevision: "t1",
+    area: "01950000-0000-7000-8000-000000000003",
+  } as const;
+  const { task, taskRevision, ...common } = input;
+  const legacy = { ...common, issue: task, issueRevision: taskRevision };
+  assert.deepEqual(planningInput.parse(input), input);
+  assert.equal(planningInput.safeParse(legacy).success, false);
+  assert.equal(
+    planningInput.safeParse({ ...legacy, task, taskRevision }).success,
+    false,
+  );
+  assert.equal(additionalScope.safeParse(`task:${task}`).success, true);
+  assert.equal(additionalScope.safeParse(`issue:${task}`).success, false);
+  const confirmed = {
+    id,
+    kind: input.kind,
+    state: "confirmed",
+    record: input.project,
+    task,
+    runtimePending: false,
+  };
+  const journal = await openJournal(
+    {
+      workspaceId,
+      async inspect(request: string, saved: PlanningInput, expected: string) {
+        assert.equal(request, id);
+        assert.deepEqual(saved, input);
+        assert.equal(expected, fingerprint);
+        return confirmed;
+      },
+    },
+    actor,
+  );
+  try {
+    const account = createHash("sha256").update(actor).digest("hex");
+    const path = join(
+      root,
+      "hive-web",
+      workspaceId,
+      account,
+      `${id}.request.json`,
+    );
+    await writeFile(
+      path,
+      JSON.stringify({ input: { ...legacy, task }, fingerprint }),
+    );
+    await assert.rejects(journal.retry(id), { name: "ZodError" });
+    await writeFile(path, JSON.stringify({ input: legacy, fingerprint }));
+    assert.deepEqual(await journal.retry(id), confirmed);
+    assert.deepEqual(await journal.submit(id, input), confirmed);
+  } finally {
+    await journal.close();
   }
 });

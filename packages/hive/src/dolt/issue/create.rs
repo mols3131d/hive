@@ -17,7 +17,7 @@ pub(crate) fn write(
         let _ = (common, args);
         Err(DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,
-            "Issue create requires a verified Linux workspace runtime.",
+            "Task create requires a verified Linux workspace runtime.",
         )))
     }
 }
@@ -28,4 +28,4 @@ mod linux;
 pub(in crate::dolt) use linux::{CreateResult, KIND, check_scope, verify_effect};
 
 #[cfg(target_os = "linux")]
-pub(in crate::dolt) use linux::{Input, write_resolved};
+pub(in crate::dolt) use linux::{Input, require_storage, write_resolved};

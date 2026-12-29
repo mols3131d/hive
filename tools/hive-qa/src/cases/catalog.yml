@@ -12,7 +12,7 @@ suites:
     - cli.runtime.restart:default
     - cli.scope.reject_wrong_workspace:default
     - cli.write.denied:default
-    - cli.issue.replay:default
+    - cli.task.replay:default
     - cli.artifact.replay:default
 
 cases:
@@ -43,9 +43,9 @@ cases:
     action: denied
     targets: [a, b]
 
-  cli.issue.replay:
+  cli.task.replay:
     version: 1
-    action: issue_replay
+    action: task_replay
     targets: [a]
     requires_approval: true
 

@@ -178,7 +178,7 @@ fn reads_committed_projects_and_bounded_cross_area_membership() {
         "selected description"
     );
     assert_eq!(
-        summary["data"]["issues"],
+        summary["data"]["tasks"],
         json!({"items": [], "truncated": false})
     );
     let detail = run("show", &[&archived], 0);
@@ -194,7 +194,7 @@ fn reads_committed_projects_and_bounded_cross_area_membership() {
         detail["data"],
         json!({
             "project": {"id": archived, "name": "Archived", "description": null, "status": "archived", "revision": revision},
-            "issues": {"items": members, "truncated": true},
+            "tasks": {"items": members, "truncated": true},
         })
     );
 

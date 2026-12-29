@@ -7,6 +7,8 @@ use super::DoltTargetArgs;
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Record {
+    #[value(name = "task")]
+    #[serde(rename = "task", alias = "issue")]
     Issue,
     Artifact,
 }
@@ -23,28 +25,31 @@ pub(crate) struct Selection {
 #[derive(Subcommand)]
 pub(crate) enum DraftCommand {
     /// Start a local Markdown file without writing to Hive.
+    /// For a Task, supply exactly one of --builtin or --schema-file.
     New {
         record: Record,
         #[arg(long)]
         title: String,
-        /// Issue type (default task) or Artifact kind (default report).
+        /// Task type (default task) or Artifact kind (default report).
         #[arg(long)]
         kind: Option<String>,
-        /// Explicit Artifact link to create, area:UUID or issue:UUID.
+        /// Explicit Artifact link to create, area:UUID or task:UUID.
         #[arg(long)]
         scope: Option<String>,
-        /// Exact Markdown name from the selected Issue's saved Task schema.
+        /// Exact Markdown name from the selected Task’s saved schema.
         #[arg(long, requires = "scope")]
         name: Option<String>,
+        #[command(flatten)]
+        schema: super::issue::SchemaSelection,
         #[command(flatten)]
         selection: Selection,
     },
     /// Copy one record and its base revision into a fresh local file.
     Edit {
         record: Record,
-        /// Exact Issue or Artifact UUIDv7.
+        /// Task UUIDv7 or quoted '#number', or Artifact UUIDv7.
         id: String,
-        /// Existing direct Artifact link, area:UUID or issue:UUID.
+        /// Existing direct Artifact link, area:UUID or task:UUID.
         #[arg(long)]
         scope: Option<String>,
         #[command(flatten)]

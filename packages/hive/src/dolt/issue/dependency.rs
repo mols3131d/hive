@@ -17,7 +17,7 @@ pub(crate) fn write(
         let _ = (common, args, action);
         Err(DoltFailure::without_context(crate::error::HiveError::new(
             crate::error::ErrorCode::NotImplemented,
-            "Issue dependency edits require a verified Linux workspace runtime.",
+            "Task dependency edits require a verified Linux workspace runtime.",
         )))
     }
 }

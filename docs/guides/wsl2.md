@@ -386,7 +386,7 @@ runtime. It verifies the same generation and request. A verified receipt
 does not change a previous interruption or missing exit status. If the
 installed CLI cannot prove the result, preserve the fixture and evidence.
 
-For an interrupted Issue creation, QA checks whether the original approval
+For an interrupted Task creation, QA checks whether the original approval
 window covers `invocation.json`'s `started` value, a local timestamp recorded
 before spawning Hive. Hive evaluates approval at its own observation times
 during the write. Receipt verification confirms the exact request's committed

@@ -37,7 +37,7 @@ export const statuses = {
   cancelled: "취소",
 };
 export type Status = keyof typeof statuses;
-export type Issue = {
+export type Task = {
   id: number;
   title: string;
   areaId: string;
@@ -49,12 +49,12 @@ export type Issue = {
 };
 export type Artifact = {
   id: string;
-  issueId: number;
+  taskId: number;
   title: string;
   body: string;
 };
 
-export const issues: Issue[] = [
+export const tasks: Task[] = [
   {
     id: 42,
     title: "월별 집계 검증",
@@ -102,14 +102,14 @@ export const issues: Issue[] = [
     title: "跨区域项目检查",
     areaId: "reporting",
     status: "todo",
-    body: "把现有 Issue 加入项目，并确认所属 Area 未变。",
+    body: "把现有 Task 加入项目，并确认所属 Area 未变。",
   },
 ];
 
 export const artifacts: Artifact[] = [
   {
     id: "monthly-report",
-    issueId: 42,
+    taskId: 42,
     title: "집계 검증 보고서",
     body: [
       "## 월별 비교 결과",
@@ -135,13 +135,13 @@ export const artifacts: Artifact[] = [
   },
   {
     id: "markdown-check",
-    issueId: 37,
+    taskId: 37,
     title: "Markdown 표시 검증 노트",
     body: "## 표시 확인\n\n한국어, 日本語, 中文이 같은 문서에 포함됩니다.\n\n- **“완료”**로 바뀐 상태\n- 영문 1~3일 범위와 ~~취소~~",
   },
   {
     id: "rendering-examples",
-    issueId: 37,
+    taskId: 37,
     title: "코드·흐름도·수식 예시",
     body: [
       "## 코드 강조",
@@ -199,27 +199,27 @@ export function areaPath(board: Board, id: string) {
   return segments.join(" / ") || "Area 미확인";
 }
 
-export function issueProjects(board: Board, issueId: number) {
+export function taskProjects(board: Board, taskId: number) {
   return board.projects.filter((project) =>
-    board.memberships[project.id]?.includes(issueId),
+    board.memberships[project.id]?.includes(taskId),
   );
 }
 
-export function linkIssue(board: Board, projectId: string, issueId: number) {
+export function linkTask(board: Board, projectId: string, taskId: number) {
   const members = board.memberships[projectId];
   if (
     !board.projects.some((project) => project.id === projectId) ||
-    !issues.some((issue) => issue.id === issueId)
+    !tasks.some((task) => task.id === taskId)
   ) {
     return {
       ok: false as const,
-      message: "Project 또는 Issue를 다시 선택해 주세요.",
+      message: "Project 또는 Task를 다시 선택해 주세요.",
     };
   }
-  if (members?.includes(issueId)) {
+  if (members?.includes(taskId)) {
     return {
       ok: false as const,
-      message: "이미 이 Project에 포함된 Issue입니다.",
+      message: "이미 이 Project에 포함된 Task입니다.",
     };
   }
   return {
@@ -228,7 +228,7 @@ export function linkIssue(board: Board, projectId: string, issueId: number) {
       ...board,
       memberships: {
         ...board.memberships,
-        [projectId]: [...(members ?? []), issueId],
+        [projectId]: [...(members ?? []), taskId],
       },
     },
   };
@@ -258,11 +258,11 @@ export function saveBoard(board: Board) {
   }
 }
 
-export function readLastIssue() {
+export function readLastTask() {
   try {
     const stored = localStorage.getItem("hive-web-prototype.last-issue");
     if (stored !== null)
-      return issues.some((issue) => issue.id === Number(stored))
+      return tasks.some((task) => task.id === Number(stored))
         ? Number(stored)
         : null;
   } catch {
@@ -271,7 +271,7 @@ export function readLastIssue() {
   return 42;
 }
 
-export function rememberIssue(id: number) {
+export function rememberTask(id: number) {
   try {
     localStorage.setItem("hive-web-prototype.last-issue", String(id));
   } catch {

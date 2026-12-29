@@ -88,12 +88,32 @@ pub(super) struct IssueDetail {
     schema: Option<TaskSchema>,
     #[serde(skip_serializing_if = "Option::is_none")]
     documents: Option<Vec<named::Document>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    next_steps: Vec<&'static str>,
 }
 
 impl IssueDetail {
     // Only full reads include the selected definition. Draft edits and
     // handoff discovery need neither its contents nor its context budget.
     pub(super) fn load_schema(
+        &mut self,
+        snapshot: &mut Snapshot,
+        area: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<usize, HiveError> {
+        let bytes = self.load_documents(snapshot, area, project)?;
+        // Static guidance counts toward the serialized envelope, not the
+        // inline budget for the selected record bodies.
+        self.next_steps = crate::task_resume::next_steps(
+            &self.status,
+            &self.kind,
+            self.schema.is_some(),
+            self.documents.is_some(),
+        );
+        Ok(bytes)
+    }
+
+    fn load_documents(
         &mut self,
         snapshot: &mut Snapshot,
         area: Option<&str>,
@@ -149,7 +169,7 @@ impl SelectedIssue {
         if !is_uuid_v7(&meta.0) || !is_uuid_v7(&meta.2) {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The selected Issue has an invalid ID or owning Area.",
+                "The selected Task has an invalid ID or owning Area.",
             ));
         }
         Ok(Self { meta })
@@ -183,7 +203,7 @@ impl SelectedIssue {
         if !diagnostics.items.is_empty() || revision.trim().is_empty() {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The selected Issue or its current Claim is invalid.",
+                "The selected Task or its current Claim is invalid.",
             ));
         }
         Ok(claimed)
@@ -198,6 +218,7 @@ struct BoundedIds {
 
 #[derive(Serialize)]
 struct IssueShowData {
+    #[serde(rename = "task")]
     issue: IssueDetail,
     #[serde(skip_serializing_if = "Option::is_none")]
     claim_id: Option<String>,
@@ -216,7 +237,7 @@ impl IssueShowData {
         serde_json::to_value(self).map_err(|_| {
             HiveError::new(
                 ErrorCode::InternalError,
-                "Failed to build Issue response value.",
+                "Failed to build Task response value.",
             )
         })
     }
@@ -235,7 +256,7 @@ pub(super) fn show_selected(
         let context = json!({
             "workspace_id": workspace_id,
             "db_commit": snapshot.commit,
-            "scope": "issue",
+            "scope": "task",
         });
 
         match show_in_snapshot(snapshot, &selector).and_then(IssueShowData::into_response) {
@@ -278,7 +299,7 @@ fn revision_in_snapshot(
     if revision.trim().is_empty() {
         return Err(HiveError::new(
             ErrorCode::StaleRevision,
-            "The selected committed Issue revision could not be verified.",
+            "The selected committed Task revision could not be verified.",
         ));
     }
     Ok(IssueRevision {
@@ -381,14 +402,14 @@ fn show_in_snapshot(
     let encoded = serde_json::to_vec(&detail).map_err(|_| {
         HiveError::new(
             ErrorCode::InternalError,
-            "Failed to encode Issue details as JSON.",
+            "Failed to encode Task details as JSON.",
         )
     })?;
     if encoded.len() > MAX_RESPONSE_BYTES {
         return Err(HiveError::new(
             ErrorCode::ContextLimit,
             format!(
-                "The selected Issue response exceeds the maximum payload size of {MAX_RESPONSE_BYTES} bytes."
+                "The selected Task response exceeds the maximum payload size of {MAX_RESPONSE_BYTES} bytes."
             ),
         ));
     }
@@ -419,7 +440,7 @@ fn load_issue_detail(
         return Err(HiveError::new(
             ErrorCode::ContextLimit,
             format!(
-                "The selected Issue exceeds the maximum inline detail size of {byte_limit} bytes."
+                "The selected Task exceeds the maximum inline detail size of {byte_limit} bytes."
             ),
         ));
     }
@@ -446,13 +467,14 @@ fn load_issue_detail(
         resolution_note,
         schema: None,
         documents: None,
+        next_steps: Vec::new(),
     };
 
     if issue.inline_bytes() > byte_limit {
         return Err(HiveError::new(
             ErrorCode::ContextLimit,
             format!(
-                "The selected Issue exceeds the maximum inline detail size of {byte_limit} bytes."
+                "The selected Task exceeds the maximum inline detail size of {byte_limit} bytes."
             ),
         ));
     }
@@ -474,7 +496,7 @@ pub(super) fn parse_selector(value: &str) -> Result<IssueSelector, HiveError> {
     }
     Err(HiveError::new(
         ErrorCode::InvalidArgument,
-        "Supply a canonical lowercase UUIDv7 or positive decimal #number Issue selector.",
+        "Supply a canonical lowercase UUIDv7 or positive decimal #number Task selector.",
     ))
 }
 
@@ -505,7 +527,7 @@ fn load_issue_meta(
     if rows.len() > 1 {
         return Err(HiveError::new(
             ErrorCode::SchemaIncompatible,
-            "Dolt returned multiple rows for a unique Issue selector.",
+            "Dolt returned multiple rows for a unique Task selector.",
         ));
     }
     let Some(row) = rows.pop() else {
@@ -537,7 +559,7 @@ fn load_issue_text(snapshot: &mut Snapshot, id: &str) -> Result<IssueTextRow, Hi
         0 => Err(not_found()),
         _ => Err(HiveError::new(
             ErrorCode::SchemaIncompatible,
-            "Dolt returned multiple rows for a unique Issue selector.",
+            "Dolt returned multiple rows for a unique Task selector.",
         )),
     }
 }
@@ -545,7 +567,7 @@ fn load_issue_text(snapshot: &mut Snapshot, id: &str) -> Result<IssueTextRow, Hi
 fn not_found() -> HiveError {
     HiveError::new(
         ErrorCode::NotFound,
-        "The requested Issue was not found at the selected Dolt commit.",
+        "The requested Task was not found at the selected Dolt commit.",
     )
 }
 
@@ -574,10 +596,10 @@ fn validate_issue(meta: &IssueMetaRow, diagnostics: &mut Diagnostics) {
     diagnostics.check_id("issues", id, &[]);
     if *number == 0 {
         diagnostics.add(
-            "INVALID_ISSUE_NUMBER",
+            "INVALID_TASK_NUMBER",
             "issues",
             &[id],
-            "Issue numbers must be positive and unique within the workspace.",
+            "Task numbers must be positive and unique within the workspace.",
         );
     }
     if !is_uuid_v7(area_id) {
@@ -588,27 +610,27 @@ fn validate_issue(meta: &IssueMetaRow, diagnostics: &mut Diagnostics) {
             diagnostics.check_id("issues", parent_id, &[id]);
         } else if parent_id == id {
             diagnostics.add(
-                "ISSUE_PARENT_CYCLE",
+                "TASK_PARENT_CYCLE",
                 "issues",
                 &[id],
-                "Issue parentage contains a cycle.",
+                "Task parentage contains a cycle.",
             );
         }
     }
     if !is_issue_type(kind) {
         diagnostics.add(
-            "INVALID_ISSUE_TYPE",
+            "INVALID_TASK_TYPE",
             "issues",
             &[id],
-            "Use a canonical lowercase Issue type.",
+            "Use a canonical lowercase Task type.",
         );
     }
     let Some(status) = IssueStatus::parse(status) else {
         diagnostics.add(
-            "INVALID_ISSUE_STATUS",
+            "INVALID_TASK_STATUS",
             "issues",
             &[id],
-            "Use a canonical lowercase Issue status.",
+            "Use a canonical lowercase Task status.",
         );
         return;
     };
@@ -616,19 +638,19 @@ fn validate_issue(meta: &IssueMetaRow, diagnostics: &mut Diagnostics) {
         && !(0..=3).contains(priority)
     {
         diagnostics.add(
-            "INVALID_ISSUE_PRIORITY",
+            "INVALID_TASK_PRIORITY",
             "issues",
             &[id],
-            "Issue priority must be between 0 and 3 when set.",
+            "Task priority must be between 0 and 3 when set.",
         );
     }
     let required_fields = if status.is_terminal() { 3 } else { 0 };
     if *closure_fields != required_fields {
         diagnostics.add(
-            "INVALID_ISSUE_CLOSURE",
+            "INVALID_TASK_CLOSURE",
             "issues",
             &[id],
-            "Done and cancelled Issues require all closure fields. Other statuses require them to be unset.",
+            "Done and cancelled Tasks require all closure fields. Other statuses require them to be unset.",
         );
     }
 }
@@ -661,7 +683,7 @@ fn load_claim_id(
             "INVALID_CLAIM_STATE",
             "issue_claims",
             &[id],
-            "An active Claim is required exactly when a non-epic Issue is in progress.",
+            "An active Claim is required exactly when a non-epic Task is in progress.",
         );
     }
     Ok(rows.into_iter().next().map(|(_, claim_id)| claim_id))
@@ -759,7 +781,7 @@ mod tests {
         );
         let mut diagnostics = Diagnostics::default();
         validate_issue(&meta, &mut diagnostics);
-        assert_eq!(diagnostics.items[0].code, "INVALID_ISSUE_STATUS");
+        assert_eq!(diagnostics.items[0].code, "INVALID_TASK_STATUS");
     }
 
     #[test]
@@ -785,6 +807,7 @@ mod tests {
             resolution_note: None,
             schema: None,
             documents: None,
+            next_steps: Vec::new(),
         };
         assert_eq!(issue.inline_bytes(), 8);
     }

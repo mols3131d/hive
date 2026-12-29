@@ -18,8 +18,8 @@ pub(crate) struct ResourceListArgs {
     /// Select Resources directly linked to this Area UUIDv7.
     #[arg(long, value_name = "ID", allow_negative_numbers = true)]
     pub(crate) area: Option<String>,
-    /// Select Resources directly linked to this Issue UUIDv7.
-    #[arg(long, value_name = "ID", allow_negative_numbers = true)]
+    /// Select Resources directly linked to this Task UUIDv7.
+    #[arg(long = "task", value_name = "ID", allow_negative_numbers = true)]
     pub(crate) issue: Option<String>,
     /// Page size (default 25, maximum 100).
     #[arg(long, default_value = "25", allow_negative_numbers = true)]

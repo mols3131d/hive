@@ -145,7 +145,7 @@ impl EvidenceFile {
             return Ok(checked);
         }
         let issue = selection.issue.ok_or_else(|| {
-            unauthorized("Current body declarations require an explicitly selected Issue.")
+            unauthorized("Current body declarations require an explicitly selected Task.")
         })?;
         let invocation_id = selection.invocation_id.ok_or_else(workflow::unverified)?;
         let binding = CurrentBinding {
@@ -179,7 +179,7 @@ impl EvidenceFile {
                     })
             {
                 return Err(unauthorized(
-                    "Current body declarations must match the exact selected Area and Issue.",
+                    "Current body declarations must match the exact selected Area and Task.",
                 ));
             }
             exact_scope.get_or_insert((declaration.area_id.clone(), declaration.issue_id.clone()));
@@ -302,12 +302,12 @@ mod tests {
                     "workspace_id": workspace,
                     "actor_ref": "fixture-actor",
                     "area_id": area,
-                    "issue_id": issue,
+                    "task_id": issue,
                     "invocation_id": invocation,
                     "db_commit": "a".repeat(32),
                     "operations": ["read_handoff_body"],
                     "record": {
-                        "kind": "issue_update",
+                        "kind": "task_update",
                         "id": "01900000-0000-7000-8000-000000000005",
                         "revision": "a".repeat(32)
                     },

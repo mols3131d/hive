@@ -27,14 +27,14 @@ import { type DialogKind, TaskDialog } from "./Dialogs";
 import { readMessage, useLiveRead } from "./live";
 import {
   type HiveSession,
-  issueDetailSchema,
-  issueTypes,
   maxAdditionalScopes,
   membersSchema,
   type PlanningInput,
   recordId,
   reportSchema,
   reportsSchema,
+  taskDetailSchema,
+  taskTypes,
   type WriteStatus,
 } from "./live-contract";
 import {
@@ -42,18 +42,18 @@ import {
   areaPath,
   type Board,
   artifacts as demoArtifacts,
-  issues as demoIssues,
-  type Issue,
-  issueProjects,
-  linkIssue,
+  tasks as demoTasks,
+  linkTask,
   type Project,
   projectLabel,
   readBoard,
-  readLastIssue,
-  rememberIssue,
+  readLastTask,
+  rememberTask,
   type Status,
   saveBoard,
   statuses,
+  type Task,
+  taskProjects,
 } from "./model";
 import { planningLink, planningMessage, writeMessage } from "./Planning";
 import {
@@ -70,7 +70,7 @@ const nav = [
   { view: "home", label: "Home", icon: HomeIcon },
   { view: "areas", label: "Areas", icon: FolderTree },
   { view: "projects", label: "Projects", icon: Layers3 },
-  { view: "issues", label: "Issues", icon: ClipboardList },
+  { view: "tasks", label: "Tasks", icon: ClipboardList },
   { view: "artifacts", label: "Artifacts", icon: FileText },
 ] as const;
 
@@ -117,7 +117,7 @@ function StatusBadge({ status }: { status: Status }) {
   );
 }
 
-function IssueList({
+function TaskList({
   board,
   entries,
   current,
@@ -125,44 +125,43 @@ function IssueList({
   projectId,
 }: {
   board: Board;
-  entries: Issue[];
+  entries: Task[];
   current: number | null;
   from: string;
   projectId?: string;
 }) {
   if (!entries.length)
-    return <p className="empty">이 범위에 표시할 Issue가 없습니다.</p>;
+    return <p className="empty">이 범위에 표시할 Task가 없습니다.</p>;
   return (
     <div className="table-frame">
       <table>
         <thead>
           <tr>
-            <th>Issue</th>
+            <th>Task</th>
             <th className="owner-col">소유 Area</th>
             <th>상태</th>
           </tr>
         </thead>
         <tbody>
-          {entries.map((issue) => (
+          {entries.map((task) => (
             <tr
-              key={issue.id}
-              className={current === issue.id ? "last-issue" : undefined}
+              key={task.id}
+              className={current === task.id ? "last-task" : undefined}
             >
               <td>
                 <a
-                  id={`row-issue-${issue.id}`}
-                  href={link(`issues/${issue.id}`, {
+                  id={`row-task-${task.id}`}
+                  href={link(`tasks/${task.id}`, {
                     from,
                     project: projectId,
                   })}
                 >
-                  <span className="issue-number">#{issue.id}</span>{" "}
-                  {issue.title}
+                  <span className="task-number">#{task.id}</span> {task.title}
                 </a>
               </td>
-              <td className="owner-col">{areaPath(board, issue.areaId)}</td>
+              <td className="owner-col">{areaPath(board, task.areaId)}</td>
               <td>
-                <StatusBadge status={issue.status} />
+                <StatusBadge status={task.status} />
               </td>
             </tr>
           ))}
@@ -212,8 +211,8 @@ export function App({
   const route = readRoute(hash);
   const current = hash || link("home");
   const [demoBoard, setBoard] = useState(() => (session ? null : readBoard()));
-  const [lastIssue, setLastIssue] = useState(() =>
-    session ? null : readLastIssue(),
+  const [lastTask, setLastTask] = useState(() =>
+    session ? null : readLastTask(),
   );
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [notice, setNotice] = useState("");
@@ -226,10 +225,10 @@ export function App({
   const priorRoute = useRef(current);
   const pendingPosition = useRef<Position | undefined>(undefined);
 
-  const issues: Issue[] = session?.issues ?? demoIssues;
+  const tasks: Task[] = session?.tasks ?? demoTasks;
   const projects = session?.projects ?? demoBoard?.projects ?? [];
   const project = projects.find((entry) => entry.id === route.id);
-  const issue = issues.find((entry) => String(entry.id) === route.id);
+  const task = tasks.find((entry) => String(entry.id) === route.id);
   const artifact = session
     ? undefined
     : demoArtifacts.find((entry) => entry.id === route.id);
@@ -240,9 +239,9 @@ export function App({
   const priorityFilter = route.query.get("priority") ?? "";
   const labelFilter = route.query.get("label") ?? "";
   const activeLabel = session?.labels.find((entry) => entry.id === labelFilter);
-  const labeledIssues = useLiveRead(
+  const labeledTasks = useLiveRead(
     session,
-    route.view === "issues" && !route.id && activeLabel
+    route.view === "tasks" && !route.id && activeLabel
       ? `label/${activeLabel.id}`
       : null,
     membersSchema,
@@ -261,20 +260,20 @@ export function App({
     activeProject ? `project/${activeProject.id}` : null,
     membersSchema,
   );
-  const viewedIssue = route.view === "issues" ? issue : undefined;
-  const reportIssue =
+  const viewedTask = route.view === "tasks" ? task : undefined;
+  const reportTask =
     route.view === "artifacts"
-      ? issues.find((entry) => String(entry.id) === route.query.get("issue"))
-      : viewedIssue;
-  const issueDetail = useLiveRead(
+      ? tasks.find((entry) => String(entry.id) === route.query.get("task"))
+      : viewedTask;
+  const taskDetail = useLiveRead(
     session,
-    viewedIssue?.recordId ? `issue/${viewedIssue.recordId}` : null,
-    issueDetailSchema,
+    viewedTask?.recordId ? `task/${viewedTask.recordId}` : null,
+    taskDetailSchema,
   );
   const reportList = useLiveRead(
     session,
-    reportIssue?.recordId && !(route.view === "artifacts" && route.id)
-      ? `reports/${reportIssue.recordId}`
+    reportTask?.recordId && !(route.view === "artifacts" && route.id)
+      ? `reports/${reportTask.recordId}`
       : null,
     reportsSchema,
   );
@@ -283,8 +282,8 @@ export function App({
     setReportScopes(undefined);
   const report = useLiveRead(
     session,
-    route.view === "artifacts" && reportIssue?.recordId && reportId.success
-      ? `report/${reportIssue.recordId}/${reportId.data}`
+    route.view === "artifacts" && reportTask?.recordId && reportId.success
+      ? `report/${reportTask.recordId}/${reportId.data}`
       : null,
     reportSchema,
     reportScopes?.route === current ? reportScopes.values : undefined,
@@ -295,18 +294,18 @@ export function App({
     memberships:
       activeProject && membership?.data
         ? {
-            [activeProject.id]: issues
+            [activeProject.id]: tasks
               .filter(
                 (entry) =>
                   entry.recordId &&
-                  membership.data.issues.includes(entry.recordId),
+                  membership.data.tasks.includes(entry.recordId),
               )
               .map((entry) => entry.id),
           }
         : {},
   };
   const area = board.areas.find((entry) => entry.id === route.id);
-  const resume = issues.find((entry) => entry.id === lastIssue);
+  const resume = tasks.find((entry) => entry.id === lastTask);
 
   function membershipState() {
     if (!session || !activeProject) return null;
@@ -319,13 +318,13 @@ export function App({
     if (!membership?.data)
       return (
         <p className="empty" role="status">
-          소속 Issue를 불러오는 중입니다.
+          소속 Task를 불러오는 중입니다.
         </p>
       );
     if (membership.data.truncated)
       return (
         <p className="empty">
-          Hive에서 반환한 처음 25개 소속 Issue를 표시합니다.
+          Hive에서 반환한 처음 25개 소속 Task를 표시합니다.
         </p>
       );
     return null;
@@ -419,8 +418,8 @@ export function App({
     if (result.state === "refused") return writeMessage(result.code);
     setDialog(null);
     if (result.state === "confirmed" && !result.runtimePending) {
-      const issueNumber = session?.issues.find(
-        (entry) => entry.recordId === result.issue,
+      const taskNumber = session?.tasks.find(
+        (entry) => entry.recordId === result.task,
       )?.id;
       const target =
         result.kind === "membership" &&
@@ -430,8 +429,8 @@ export function App({
           : planningLink(result);
       setNotice(planningMessage(result));
       setNoticeLink(
-        issueNumber
-          ? link(`issues/${issueNumber}`, {
+        taskNumber
+          ? link(`tasks/${taskNumber}`, {
               from: target,
               project: result.record,
             })
@@ -486,38 +485,38 @@ export function App({
     );
   }
 
-  function addExisting(projectId: string, issueId: number) {
+  function addExisting(projectId: string, taskId: number) {
     if (session) {
       const project = session.projects.find((entry) => entry.id === projectId);
-      const issue = session.issues.find((entry) => entry.id === issueId);
-      if (!project || !issue) return "Project 또는 Issue를 다시 선택해 주세요.";
+      const task = session.tasks.find((entry) => entry.id === taskId);
+      if (!project || !task) return "Project 또는 Task를 다시 선택해 주세요.";
       return runPlanning({
         kind: "membership",
         project: project.id,
         projectRevision: project.revision,
-        issue: issue.recordId,
-        issueRevision: issue.revision,
-        area: issue.areaId,
+        task: task.recordId,
+        taskRevision: task.revision,
+        area: task.areaId,
       });
     }
-    const result = linkIssue(board, projectId, issueId);
+    const result = linkTask(board, projectId, taskId);
     if (!result.ok) return result.message;
     const name = result.board.projects.find(
       (entry) => entry.id === projectId,
     )?.name;
     update(
       result.board,
-      `#${issueId} Issue를 ${name}에 추가했습니다. 소유 Area는 유지됩니다.`,
+      `#${taskId} Task를 ${name}에 추가했습니다. 소유 Area는 유지됩니다.`,
       link(`projects/${projectId}`),
     );
   }
 
   useEffect(() => {
-    if (viewedIssue) {
-      setLastIssue(viewedIssue.id);
-      if (!session) rememberIssue(viewedIssue.id);
+    if (viewedTask) {
+      setLastTask(viewedTask.id);
+      if (!session) rememberTask(viewedTask.id);
     }
-  }, [viewedIssue, session]);
+  }, [viewedTask, session]);
 
   function home() {
     if (
@@ -540,10 +539,10 @@ export function App({
       );
     }
     const entries = activeProject
-      ? issues.filter((entry) =>
+      ? tasks.filter((entry) =>
           board.memberships[activeProject.id]?.includes(entry.id),
         )
-      : issues;
+      : tasks;
     const fullCount =
       !session || !activeProject || membership?.data?.truncated === false;
     const mainStatuses = (["in-progress", "review", "done"] as const).map(
@@ -582,7 +581,7 @@ export function App({
               <h2 id="overview-title">작업 현황</h2>
               <span className="muted">
                 {activeProject?.name ?? "워크스페이스"}
-                {fullCount && ` · Issue ${entries.length}건`}
+                {fullCount && ` · Task ${entries.length}건`}
               </span>
             </div>
             <div className="metrics">
@@ -591,7 +590,7 @@ export function App({
                   key={status}
                   data-status={status}
                   className="metric"
-                  href={link("issues", { project: activeProject?.id, status })}
+                  href={link("tasks", { project: activeProject?.id, status })}
                 >
                   <span>{statuses[status]}</span>
                   {fullCount && <strong>{count}</strong>}
@@ -622,9 +621,9 @@ export function App({
                     type="button"
                     className="button primary wide"
                     disabled={writeBlocked}
-                    onClick={() => setDialog("add-issue")}
+                    onClick={() => setDialog("add-task")}
                   >
-                    <span>기존 Issue 추가</span>
+                    <span>기존 Task 추가</span>
                     <ArrowUpRight size={18} />
                   </button>
                   <button
@@ -662,34 +661,34 @@ export function App({
                   소유 Area · {areaPath(board, resume.areaId)}
                   {!session &&
                     `　Project · ${
-                      issueProjects(board, resume.id)
+                      taskProjects(board, resume.id)
                         .map((entry) => entry.name)
                         .join(", ") || "미소속"
                     }`}
                 </p>
               </>
             ) : (
-              <p className="muted">아직 열어본 Issue가 없습니다.</p>
+              <p className="muted">아직 열어본 Task가 없습니다.</p>
             )}
           </div>
           <a
             className="text-link"
-            id="resume-issue"
+            id="resume-task"
             href={
               resume
-                ? link(`issues/${resume.id}`, { from: current })
-                : link("issues")
+                ? link(`tasks/${resume.id}`, { from: current })
+                : link("tasks")
             }
           >
-            {resume ? "Issue 열기" : "Issue 찾기"} <ArrowRight size={16} />
+            {resume ? "Task 열기" : "Task 찾기"} <ArrowRight size={16} />
           </a>
         </section>
         <section className="panel">
           <div className="panel-header">
-            <h2>현재 범위의 Issue</h2>
+            <h2>현재 범위의 Task</h2>
             <a
               className="text-link"
-              href={link("issues", { project: activeProject?.id })}
+              href={link("tasks", { project: activeProject?.id })}
             >
               목록 보기 <ArrowRight size={16} />
             </a>
@@ -699,10 +698,10 @@ export function App({
             !activeProject ||
             (membership?.data &&
               (entries.length > 0 || !membership.data.truncated))) && (
-            <IssueList
+            <TaskList
               board={board}
               entries={entries.slice(0, 5)}
-              current={lastIssue}
+              current={lastTask}
               from={current}
               projectId={activeProject?.id}
             />
@@ -733,12 +732,12 @@ export function App({
         >
           <section className="panel">
             <div className="panel-header">
-              <h2>소유 Issue</h2>
+              <h2>소유 Task</h2>
             </div>
-            <IssueList
+            <TaskList
               board={board}
-              entries={issues.filter((entry) => entry.areaId === area.id)}
-              current={lastIssue}
+              entries={tasks.filter((entry) => entry.areaId === area.id)}
+              current={lastTask}
               from={current}
             />
           </section>
@@ -784,7 +783,7 @@ export function App({
 
   function projectView() {
     if (project) {
-      const members = issues.filter((entry) =>
+      const members = tasks.filter((entry) =>
         board.memberships[project.id]?.includes(entry.id),
       );
       return (
@@ -798,16 +797,16 @@ export function App({
                 type="button"
                 className="button primary"
                 disabled={writeBlocked}
-                onClick={() => setDialog("add-issue")}
+                onClick={() => setDialog("add-task")}
               >
-                <Plus size={17} /> 기존 Issue 추가
+                <Plus size={17} /> 기존 Task 추가
               </button>
             )
           }
         >
           <section className="panel">
             <div className="panel-header">
-              <h2>소속 Issue</h2>
+              <h2>소속 Task</h2>
               {(!session || membership?.data?.truncated === false) && (
                 <span className="muted">{members.length}건</span>
               )}
@@ -816,10 +815,10 @@ export function App({
             {(!session ||
               (membership?.data &&
                 (members.length > 0 || !membership.data.truncated))) && (
-              <IssueList
+              <TaskList
                 board={board}
                 entries={members}
-                current={lastIssue}
+                current={lastTask}
                 from={current}
                 projectId={project.id}
               />
@@ -856,7 +855,7 @@ export function App({
                 <b>{projectLabel(board.projects, entry)}</b>
                 {!session && (
                   <small>
-                    소속 Issue {board.memberships[entry.id]?.length ?? 0}건
+                    소속 Task {board.memberships[entry.id]?.length ?? 0}건
                   </small>
                 )}
               </div>
@@ -871,25 +870,25 @@ export function App({
     );
   }
 
-  function issueView() {
-    if (route.id && !issue) {
+  function taskView() {
+    if (route.id && !task) {
       return (
-        <Page title="Issue를 찾을 수 없습니다" back={link("issues")}>
+        <Page title="Task를 찾을 수 없습니다" back={link("tasks")}>
           <p className="empty">
-            현재 워크스페이스에서 이 Issue를 조회할 수 없습니다.
+            현재 워크스페이스에서 이 Task를 조회할 수 없습니다.
           </p>
         </Page>
       );
     }
-    if (!issue) {
+    if (!task) {
       function changeFilter(name: string, value: string) {
         const query = new URLSearchParams(route.query);
         if (value) query.set(name, value);
         else query.delete(name);
-        location.hash = link("issues", Object.fromEntries(query));
+        location.hash = link("tasks", Object.fromEntries(query));
       }
 
-      const entries = issues.filter(
+      const entries = tasks.filter(
         (entry) =>
           (!projectFilter ||
             board.memberships[projectFilter]?.includes(entry.id)) &&
@@ -902,10 +901,10 @@ export function App({
           (!session ||
             !labelFilter ||
             (entry.recordId &&
-              labeledIssues?.data?.issues.includes(entry.recordId))),
+              labeledTasks?.data?.tasks.includes(entry.recordId))),
       );
       return (
-        <Page title="Issues">
+        <Page title="Tasks">
           <section className="panel">
             <div className="filters">
               <label>
@@ -967,7 +966,7 @@ export function App({
                       }
                     >
                       <option value="">전체</option>
-                      {issueTypes.options.map((type) => (
+                      {taskTypes.options.map((type) => (
                         <option key={type} value={type}>
                           {type}
                         </option>
@@ -1010,27 +1009,27 @@ export function App({
               )}
             </div>
             {membershipState()}
-            {session && labelFilter && !labeledIssues?.data && (
+            {session && labelFilter && !labeledTasks?.data && (
               <p
                 className="empty"
-                role={!activeLabel || labeledIssues?.error ? "alert" : "status"}
+                role={!activeLabel || labeledTasks?.error ? "alert" : "status"}
               >
                 {!activeLabel
                   ? "선택한 레이블을 찾을 수 없습니다."
-                  : labeledIssues?.error
-                    ? readMessage(labeledIssues.error)
-                    : "레이블에 연결된 Issue를 불러오는 중입니다."}
+                  : labeledTasks?.error
+                    ? readMessage(labeledTasks.error)
+                    : "레이블에 연결된 Task를 불러오는 중입니다."}
               </p>
             )}
-            {(!session || !labelFilter || labeledIssues?.data) &&
+            {(!session || !labelFilter || labeledTasks?.data) &&
               (!session ||
                 !activeProject ||
                 (membership?.data &&
                   (entries.length > 0 || !membership.data.truncated))) && (
-                <IssueList
+                <TaskList
                   board={board}
                   entries={entries}
-                  current={lastIssue}
+                  current={lastTask}
                   from={current}
                   projectId={projectFilter}
                 />
@@ -1041,46 +1040,45 @@ export function App({
     }
     const related = session
       ? reportList?.data?.items
-      : demoArtifacts.filter((entry) => entry.issueId === issue.id);
+      : demoArtifacts.filter((entry) => entry.taskId === task.id);
     const relatedProjects = session
       ? projects.filter(
           (entry) =>
-            issueDetail?.data?.projects.includes(entry.id) ||
+            taskDetail?.data?.projects.includes(entry.id) ||
             (entry.id === projectFilter &&
-              board.memberships[entry.id]?.includes(issue.id)),
+              board.memberships[entry.id]?.includes(task.id)),
         )
-      : issueProjects(board, issue.id);
-    const issueBody = session ? issueDetail?.data?.body : issue.body;
-    const contextIssues = projectFilter
-      ? issues.filter((entry) =>
+      : taskProjects(board, task.id);
+    const taskBody = session ? taskDetail?.data?.body : task.body;
+    const contextTasks = projectFilter
+      ? tasks.filter((entry) =>
           board.memberships[projectFilter]?.includes(entry.id),
         )
       : [];
     return (
       <Page
-        title={`#${issue.id} ${issue.title}`}
-        back={returnLink(route.query.get("from"), link("issues"))}
-        actions={<StatusBadge status={issue.status} />}
+        title={`#${task.id} ${task.title}`}
+        back={returnLink(route.query.get("from"), link("tasks"))}
+        actions={<StatusBadge status={task.status} />}
       >
-        <div className={contextIssues.length ? "detail-grid" : undefined}>
-          {!!contextIssues.length && (
+        <div className={contextTasks.length ? "detail-grid" : undefined}>
+          {!!contextTasks.length && (
             <aside className="panel detail-list">
               <div className="panel-header">
-                <h2>Project의 Issue</h2>
+                <h2>Project의 Task</h2>
               </div>
-              {contextIssues.map((entry) => (
+              {contextTasks.map((entry) => (
                 <a
-                  className={entry.id === issue.id ? "current" : undefined}
+                  className={entry.id === task.id ? "current" : undefined}
                   key={entry.id}
-                  href={link(`issues/${entry.id}`, {
+                  href={link(`tasks/${entry.id}`, {
                     project: projectFilter,
                     from:
                       route.query.get("from") ??
-                      link("issues", { project: projectFilter }),
+                      link("tasks", { project: projectFilter }),
                   })}
                 >
-                  <span className="issue-number">#{entry.id}</span>{" "}
-                  {entry.title}
+                  <span className="task-number">#{entry.id}</span> {entry.title}
                 </a>
               ))}
             </aside>
@@ -1091,51 +1089,49 @@ export function App({
                 <div>
                   <dt>소유 Area</dt>
                   <dd>
-                    <a href={link(`areas/${issue.areaId}`)}>
-                      {areaPath(board, issue.areaId)}
+                    <a href={link(`areas/${task.areaId}`)}>
+                      {areaPath(board, task.areaId)}
                     </a>
                   </dd>
                 </div>
                 <div>
                   <dt>소속 Projects</dt>
                   <dd>
-                    {session && !issueDetail?.data && (
-                      <span>
-                        {issueDetail?.error ? "조회 불가" : "조회 중"}
-                      </span>
+                    {session && !taskDetail?.data && (
+                      <span>{taskDetail?.error ? "조회 불가" : "조회 중"}</span>
                     )}
                     {relatedProjects.map((entry) => (
                       <a key={entry.id} href={link(`projects/${entry.id}`)}>
                         {entry.name}
                       </a>
                     ))}
-                    {(!session || issueDetail?.data) &&
+                    {(!session || taskDetail?.data) &&
                       !relatedProjects.length &&
                       "미소속"}
-                    {issueDetail?.data?.projectsTruncated && (
+                    {taskDetail?.data?.projectsTruncated && (
                       <span>일부 소속만 표시</span>
                     )}
                   </dd>
                 </div>
               </dl>
-              {session && !issueDetail?.data ? (
-                issueDetail?.error ? (
-                  <p role="alert">{readMessage(issueDetail.error)}</p>
+              {session && !taskDetail?.data ? (
+                taskDetail?.error ? (
+                  <p role="alert">{readMessage(taskDetail.error)}</p>
                 ) : (
                   <p className="muted" role="status">
-                    Issue 본문을 불러오는 중입니다.
+                    Task 본문을 불러오는 중입니다.
                   </p>
                 )
-              ) : issueBody ? (
+              ) : taskBody ? (
                 <Suspense
                   fallback={<p className="muted">문서를 불러오는 중입니다.</p>}
                 >
-                  <Markdown body={issueBody} />
+                  <Markdown body={taskBody} />
                 </Suspense>
               ) : (
                 <p className="muted">저장된 본문이 없습니다.</p>
               )}
-              {issueDetail?.data?.acceptanceCriteria && (
+              {taskDetail?.data?.acceptanceCriteria && (
                 <>
                   <h2>완료 기준</h2>
                   <Suspense
@@ -1143,7 +1139,7 @@ export function App({
                       <p className="muted">완료 기준을 불러오는 중입니다.</p>
                     }
                   >
-                    <Markdown body={issueDetail.data.acceptanceCriteria} />
+                    <Markdown body={taskDetail.data.acceptanceCriteria} />
                   </Suspense>
                 </>
               )}
@@ -1170,7 +1166,7 @@ export function App({
                     id={`related-${entry.id}`}
                     href={link(`artifacts/${entry.id}`, {
                       from: current,
-                      issue: session ? String(issue.id) : undefined,
+                      task: session ? String(task.id) : undefined,
                     })}
                   >
                     <FileText size={19} />
@@ -1194,16 +1190,16 @@ export function App({
   function artifactView() {
     const list = session ? reportList?.data?.items : demoArtifacts;
     const detail = session ? report?.data : artifact;
-    const owner = session ? reportIssue?.id : artifact?.issueId;
+    const owner = session ? reportTask?.id : artifact?.taskId;
     if (route.id) {
-      const missingScope = session && (!reportIssue || !reportId.success);
+      const missingScope = session && (!reportTask || !reportId.success);
       const summary = report?.error ? readMessage(report.error) : null;
       return (
         <Page
           title={detail?.title ?? "Artifact"}
           back={returnLink(
             route.query.get("from"),
-            link("artifacts", { issue: owner ? String(owner) : undefined }),
+            link("artifacts", { task: owner ? String(owner) : undefined }),
           )}
         >
           <section className="panel document report">
@@ -1211,7 +1207,7 @@ export function App({
               <>
                 <p className="report-origin">
                   <FileText size={16} /> Markdown <span>·</span>{" "}
-                  <a href={link(`issues/${owner}`)}>Issue #{owner}</a>
+                  <a href={link(`tasks/${owner}`)}>Task #{owner}</a>
                 </p>
                 <Suspense
                   fallback={<p className="muted">문서를 불러오는 중입니다.</p>}
@@ -1221,7 +1217,7 @@ export function App({
               </>
             ) : missingScope || !session ? (
               <p role="alert">
-                문서를 열 수 없습니다. 연결된 Issue에서 다시 선택해 주세요.
+                문서를 열 수 없습니다. 연결된 Task에서 다시 선택해 주세요.
               </p>
             ) : summary ? (
               <>
@@ -1271,15 +1267,15 @@ export function App({
                           </option>
                         ))}
                       </optgroup>
-                      <optgroup label="Issues">
-                        {session?.issues
+                      <optgroup label="Tasks">
+                        {session?.tasks
                           .filter(
-                            (entry) => entry.recordId !== reportIssue?.recordId,
+                            (entry) => entry.recordId !== reportTask?.recordId,
                           )
                           .map((entry) => (
                             <option
                               key={entry.recordId}
-                              value={`issue:${entry.recordId}`}
+                              value={`task:${entry.recordId}`}
                             >
                               #{entry.id} {entry.title}
                             </option>
@@ -1319,17 +1315,17 @@ export function App({
         actions={
           session && (
             <label className="scope-picker">
-              <span>연결된 Issue</span>
+              <span>연결된 Task</span>
               <select
-                value={reportIssue?.id ?? ""}
+                value={reportTask?.id ?? ""}
                 onChange={(event) => {
                   location.hash = link("artifacts", {
-                    issue: event.target.value,
+                    task: event.target.value,
                   });
                 }}
               >
-                <option value="">Issue 선택</option>
-                {issues.map((entry) => (
+                <option value="">Task 선택</option>
+                {tasks.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     #{entry.id} {entry.title}
                   </option>
@@ -1340,9 +1336,9 @@ export function App({
         }
       >
         <section className="panel list-panel">
-          {session && !reportIssue ? (
+          {session && !reportTask ? (
             <p className="empty">
-              Issue를 선택하면 직접 연결된 문서를 볼 수 있습니다.
+              Task를 선택하면 직접 연결된 문서를 볼 수 있습니다.
             </p>
           ) : !list ? (
             reportList?.error ? (
@@ -1362,7 +1358,7 @@ export function App({
                 id={`related-${entry.id}`}
                 href={link(`artifacts/${entry.id}`, {
                   from: current,
-                  issue: reportIssue ? String(reportIssue.id) : undefined,
+                  task: reportTask ? String(reportTask.id) : undefined,
                 })}
               >
                 <FileText size={19} />
@@ -1374,7 +1370,7 @@ export function App({
               </a>
             ))
           ) : (
-            <p className="empty">선택한 Issue에 직접 연결된 문서가 없습니다.</p>
+            <p className="empty">선택한 Task에 직접 연결된 문서가 없습니다.</p>
           )}
         </section>
       </Page>
@@ -1385,7 +1381,7 @@ export function App({
     home,
     areas: areaView,
     projects: projectView,
-    issues: issueView,
+    tasks: taskView,
     artifacts: artifactView,
   };
 
@@ -1445,7 +1441,7 @@ export function App({
               <span>{notice}</span>
               {noticeLink && (
                 <a className="text-link" href={noticeLink}>
-                  추가된 Issue 열기
+                  추가된 Task 열기
                 </a>
               )}
               <button
@@ -1465,7 +1461,7 @@ export function App({
           kind={dialog}
           board={board}
           session={session}
-          issues={issues}
+          tasks={tasks}
           selectedProject={
             route.view === "projects"
               ? (project?.id ?? "")

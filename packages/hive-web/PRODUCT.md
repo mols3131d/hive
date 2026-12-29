@@ -23,9 +23,9 @@ without copying identifiers between commands or opening a terminal.
 
 In the [first workflow](https://github.com/mols3131d/hive-system/issues/181),
 a developer checks the current workspace, creates or selects an Area and a
-Project, and adds an existing Issue to the Project. They can read the Issue
+Project, and adds an existing Task to the Project. They can read the Task
 and its directly linked Markdown Artifacts, then return to the same list.
-The Issue keeps its owning Area even when it belongs to several Projects.
+The Task keeps its owning Area even when it belongs to several Projects.
 
 The MVP excludes a dedicated screen for reviewing and approving changes
 prepared by agents. Hive still checks each operation the developer requests.
@@ -45,13 +45,13 @@ Native plugins are optional future integrations. See the
 [Hive Web technology stack](../../docs/architecture/hive-web-stack.md).
 The [MVP design](../../docs/architecture/hive-web-mvp.md) gives Home a compact
 work status overview and entry points for everyday actions. A developer can
-create an Area or Project, add an existing Issue to a Project, find work and
-resume it from Home. Creating new Issues in the browser is deferred.
+create an Area or Project, add an existing Task to a Project, find work and
+resume it from Home. Creating new Tasks in the browser is deferred.
 
 ## Product Principles
 
 - Organize screens around tasks. Combine related CLI operations when useful.
-  Keep the selected workspace, Area, Project and Issue visible where relevant.
+  Keep the selected workspace, Area, Project and Task visible where relevant.
 - Show the target and effect before a write. If Hive requires a decision,
   show the revision and changes. Recheck stale targets with the developer.
 - Show the resulting revision and receipt for a confirmed change. Distinguish

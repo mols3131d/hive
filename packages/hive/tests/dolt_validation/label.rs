@@ -126,7 +126,7 @@ fn lists_exact_committed_labels_and_rejects_broken_scope_paths() {
     assert_eq!(second["data"]["truncated"], false);
     assert!(second["data"]["next_cursor"].is_null());
     assert_eq!(
-        ids(&run(&mut writer, &["--issue", &issue], 0)),
+        ids(&run(&mut writer, &["--task", &issue], 0)),
         [&shared, &local].map(String::as_str)
     );
     assert_eq!(
@@ -156,14 +156,14 @@ fn lists_exact_committed_labels_and_rejects_broken_scope_paths() {
     }
 
     let missing = id(99);
-    for flag in ["--area", "--issue", "--project"] {
+    for flag in ["--area", "--task", "--project"] {
         assert_eq!(
             run(&mut writer, &[flag, &missing], 3)["error"]["code"],
             "NOT_FOUND"
         );
     }
     for options in [
-        ["--issue", &issue, "--limit", "1", "--cursor", cursor],
+        ["--task", &issue, "--limit", "1", "--cursor", cursor],
         ["--area", &area, "--limit", "2", "--cursor", cursor],
         ["--area", &area, "--limit", "1", "--cursor", "tampered"],
     ] {
@@ -205,7 +205,7 @@ fn lists_exact_committed_labels_and_rejects_broken_scope_paths() {
     commit(&mut writer);
 
     assert_eq!(
-        run(&mut writer, &["--issue", &issue], 3)["error"]["code"],
+        run(&mut writer, &["--task", &issue], 3)["error"]["code"],
         "NOT_FOUND"
     );
     assert_eq!(
@@ -213,11 +213,11 @@ fn lists_exact_committed_labels_and_rejects_broken_scope_paths() {
         "INVALID_RECORD"
     );
     assert_eq!(
-        run(&mut writer, &["--issue", &child], 4)["error"]["code"],
+        run(&mut writer, &["--task", &child], 4)["error"]["code"],
         "INVALID_RECORD"
     );
     assert_eq!(
-        run(&mut writer, &["--issue", &other], 4)["error"]["code"],
+        run(&mut writer, &["--task", &other], 4)["error"]["code"],
         "INVALID_RECORD"
     );
     assert_eq!(
@@ -232,7 +232,7 @@ fn lists_exact_committed_labels_and_rejects_broken_scope_paths() {
         .exec_drop("INSERT INTO issue_labels VALUES (?, ?)", (&sibling, &alias))
         .unwrap();
     commit(&mut writer);
-    let report = run(&mut writer, &["--issue", &sibling], 4);
+    let report = run(&mut writer, &["--task", &sibling], 4);
     assert_eq!(report["error"]["code"], "INVALID_RECORD");
     assert!(!report.to_string().contains(&alias));
     // An existing Issue with malformed spelling fails the Area membership

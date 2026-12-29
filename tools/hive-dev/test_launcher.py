@@ -130,7 +130,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(self.regular.read_text(), "#!/bin/sh\necho regular\n")
 
     def test_workflow_preserves_arguments_streams_exit_and_signal(self):
-        args = ["--json", "issue", "note", "", "--body", "$a *\n b ' c"]
+        args = ["--json", "task", "note", "", "--body", "$a *\n b ' c"]
         result = self.invoke("hive-dev", *args, STATUS="42", status=42)
         self.assertEqual(self.events()[-1]["args"], args)
         self.assertEqual(result.stdout, "workflow payload\n")
@@ -138,21 +138,21 @@ class LauncherTest(unittest.TestCase):
         self.invoke("hive-dev", "area", "list", SIGNAL="15", status=-signal.SIGTERM)
 
     def test_hive_project_option_is_not_a_launcher_command(self):
-        args = ["--project", "01900000-0000-7000-8000-000000000001", "issue", "ready"]
+        args = ["--project", "01900000-0000-7000-8000-000000000001", "task", "ready"]
         self.invoke("hive-dev", *args)
         self.assertEqual(self.events()[-1]["args"], args)
 
     def test_selections_follow_absolute_config_or_home_fallback(self):
         custom = Path(self.xdg["XDG_CONFIG_HOME"]) / "hive-dev/selected"
         self.assertEqual(custom.readlink(), self.build)
-        self.invoke("hive-dev", "issue", "ready", XDG_CONFIG_HOME="relative", status=1)
+        self.invoke("hive-dev", "task", "ready", XDG_CONFIG_HOME="relative", status=1)
         self.invoke("hive-dev", "--select", self.build, XDG_CONFIG_HOME="relative")
         self.assertEqual((self.home / ".config/hive-dev/selected").readlink(), self.build)
         self.assertFalse((self.project / "relative").exists())
         self.env.pop("XDG_CONFIG_HOME")
-        self.invoke("hive-dev", "issue", "ready")
-        self.invoke("hive-dev", "issue", "ready", XDG_CONFIG_HOME="")
-        self.invoke("hive-dev", "issue", "ready", HOME="relative", status=1)
+        self.invoke("hive-dev", "task", "ready")
+        self.invoke("hive-dev", "task", "ready", XDG_CONFIG_HOME="")
+        self.invoke("hive-dev", "task", "ready", HOME="relative", status=1)
 
     def test_legacy_layout_or_protocol_preserves_selection(self):
         selected = Path(self.xdg["XDG_CONFIG_HOME"]) / "hive-dev/selected"
@@ -212,7 +212,7 @@ class LauncherTest(unittest.TestCase):
         )
         self.invoke("hive-dev", "--select", binary)
         with subprocess.Popen(
-            ["hive-dev", "issue", "ready"],
+            ["hive-dev", "task", "ready"],
             env=self.env,
             cwd=self.project,
             stdout=subprocess.PIPE,
@@ -225,7 +225,7 @@ class LauncherTest(unittest.TestCase):
     def test_fail_closed_on_every_probe_and_preserve_previous_selection(self):
         other = executable(self.other / "older version", "#!/bin/sh\nexit 2\n")
         self.invoke("hive-dev", "--select", other, status=1)
-        self.invoke("hive-dev", "issue", "list")
+        self.invoke("hive-dev", "task", "list")
         before = len(self.events())
         for response in (
             "",
@@ -234,11 +234,11 @@ class LauncherTest(unittest.TestCase):
             "hive-dev/2 \n",
             "extra\nhive-dev/2\n",
         ):
-            self.invoke("hive-dev", "issue", "create", CAPABILITY=response, status=1)
-        self.invoke("hive-dev", "issue", "create", PROBE_STATUS="1", status=1)
+            self.invoke("hive-dev", "task", "create", CAPABILITY=response, status=1)
+        self.invoke("hive-dev", "task", "create", PROBE_STATUS="1", status=1)
         self.assertEqual([e["args"] for e in self.events()[before:]], [["dev", "capability"]] * 6)
         self.build.unlink()
-        self.invoke("hive-dev", "--project-exec", "hive", "issue", "create", status=1)
+        self.invoke("hive-dev", "--project-exec", "hive", "task", "create", status=1)
 
     def test_probe_and_workflow_share_the_open_build(self):
         old = executable(self.other / "replacement", "#!/bin/sh\nexit 99\n")
@@ -256,14 +256,14 @@ class LauncherTest(unittest.TestCase):
     def test_alias_scoped_to_session_and_project(self):
         sub = self.project / "sub folder"
         sub.mkdir()
-        command = 'test -z "${HIVE_DEV+x}${HIVE_DOLT_USER+x}${HIVE_DOLT_PASSWORD+x}" && cd "$1" && hive issue ready'
+        command = 'test -z "${HIVE_DEV+x}${HIVE_DOLT_USER+x}${HIVE_DOLT_PASSWORD+x}" && cd "$1" && hive task ready'
 
         def session(target):
             return ("hive-dev", "--project-exec", "sh", "-c", command, "sh", target)
 
         self.invoke(*session(sub))
         self.assertEqual(self.events()[-1]["cwd"], str(sub))
-        self.assertEqual(self.events()[-1]["args"], ["issue", "ready"])
+        self.assertEqual(self.events()[-1]["args"], ["task", "ready"])
         count = len(self.events())
         escape = self.project / "escape"
         escape.symlink_to(self.other)
@@ -272,7 +272,7 @@ class LauncherTest(unittest.TestCase):
             result = self.invoke(*session(outside), status=1)
             self.assertIn("outside the selected project", result.stderr)
         shim = self.invoke("hive-dev", "--project-exec", "which", "hive").stdout.strip()
-        self.invoke(shim, "issue", "ready", status=1)
+        self.invoke(shim, "task", "ready", status=1)
         self.assertEqual(len(self.events()), count)
         self.assertEqual(self.invoke("hive").stdout, "regular\n")
 
@@ -285,11 +285,11 @@ class LauncherTest(unittest.TestCase):
             if not git:
                 (self.project / ".git").rmdir()
             with self.subTest(git=git):
-                self.invoke(*session, "issue", "ready")
+                self.invoke(*session, "task", "ready")
                 self.assertEqual(self.events()[-1]["cwd"], str(sub))
                 for flags in ([], ["--work-root", "../.."]):
                     result = self.invoke(
-                        *session, *flags, "issue", "create", WORK_ROOT=str(nested),
+                        *session, *flags, "task", "create", WORK_ROOT=str(nested),
                         EXPLICIT_ROOT=str(self.project), status=1,
                     )
                     self.assertIn("outside the selected project", result.stderr)
@@ -298,19 +298,19 @@ class LauncherTest(unittest.TestCase):
     def test_alias_checks_explicit_work_root_and_forwards_original_arguments(self):
         session = ("hive-dev", "--project-exec", "hive")
         project = "01900000-0000-7000-8000-000000000001"
-        args = ["--json", "--work-root=./", "issue", "ready", "--project", project]
+        args = ["--json", "--work-root=./", "task", "ready", "--project", project]
         result = self.invoke(*session, *args)
         self.assertEqual(self.events()[-1]["args"], args)
         self.assertEqual(result.stdout, "workflow payload\n")
         for flags in (["--work-root", ".."], ["--work-root=.."]):
             self.invoke(
-                *session, "issue", "create", *flags,
+                *session, "task", "create", *flags,
                 EXPLICIT_ROOT=str(self.project.parent), status=1,
             )
         self.assertFalse(any("create" in e["args"] for e in self.events()))
 
     def test_alias_requires_a_verified_work_root_before_running_workflow(self):
-        session = ("hive-dev", "--project-exec", "hive", "issue", "create")
+        session = ("hive-dev", "--project-exec", "hive", "task", "create")
         for override in (dict(REPORT_STATUS="2"), dict(REPORT="bad"), dict(REPORT='{"ok":false}')):
             self.invoke(*session, status=1, **override)
         self.invoke(*session, CAPABILITY="unsupported", status=1)

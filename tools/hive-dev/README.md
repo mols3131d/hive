@@ -130,7 +130,7 @@ From **each project root**, use the verified IDs. `--workspace-slug` saves the a
 hive-dev config setup --work-root "$PWD" --workspace-slug trial \
   --area "$area_id" --project "$project_id"
 hive-dev --json config show --scope work-root --verify-runtime
-hive-dev issue ready
+hive-dev task ready
 ```
 
 ## Optional project alias
@@ -138,7 +138,7 @@ hive-dev issue ready
 From the attached project root, run a command, shell or agent with `hive-dev --project-exec COMMAND [ARGS...]`.
 
 ```sh
-hive-dev --project-exec hive issue ready
+hive-dev --project-exec hive task ready
 hive-dev --project-exec bash --noprofile --norc
 ```
 

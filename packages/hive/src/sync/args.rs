@@ -63,7 +63,7 @@ pub(crate) struct Scope {
 
 #[derive(Args)]
 pub(crate) struct SyncViewArgs {
-    #[arg(long)]
+    #[arg(long = "task", value_name = "TASK")]
     pub issue: String,
     /// Reviewed publication time in UTC, YYYY-MM-DDTHH:MM:SSZ.
     #[arg(long)]
@@ -147,7 +147,7 @@ pub(crate) enum SyncCommand {
         #[arg(long)]
         transfer_id: String,
     },
-    /// Preview or separately approve an Issue summary on the private main README.
+    /// Preview or separately approve a Task summary on the private main README.
     View {
         #[arg(long)]
         workspace_id: String,

@@ -47,7 +47,7 @@ pub(super) fn seed(device: &Device, root: &Path) {
 fn show(device: &Device, root: &Path, selector: &str) -> Value {
     device.hive(
         &device.repo,
-        &["issue", "show", selector, "--workspace", path(root)],
+        &["task", "show", selector, "--workspace", path(root)],
         0,
     )["data"]
         .clone()
@@ -79,7 +79,7 @@ fn require_claim_release(device: &Device, root: &Path, v1: &Value) -> Value {
     let claim = with_running(device, root, |_| {
         assert_eq!(&show(device, root, "#7"), v1);
         write(&[
-            "issue",
+            "task",
             "claim",
             ISSUE,
             "--area",
@@ -112,7 +112,7 @@ fn require_claim_release(device: &Device, root: &Path, v1: &Value) -> Value {
     );
     with_running(device, root, |_| {
         let released = write(&[
-            "issue",
+            "task",
             "release",
             ISSUE,
             "--area",
@@ -124,7 +124,7 @@ fn require_claim_release(device: &Device, root: &Path, v1: &Value) -> Value {
             "--if-match",
             &format!(
                 "{ISSUE}={}",
-                claim["result"]["issue_revision"].as_str().unwrap()
+                claim["result"]["task_revision"].as_str().unwrap()
             ),
             "--stop-evidence",
             "fixture-stop",
@@ -137,13 +137,91 @@ fn require_claim_release(device: &Device, root: &Path, v1: &Value) -> Value {
         ]);
         let shown = show(device, root, "#7");
         assert_eq!(
-            shown["issue"]["revision"],
-            released["result"]["issue_revision"]
+            shown["task"]["revision"],
+            released["result"]["task_revision"]
         );
-        assert_eq!(shown["issue"]["status"], "todo");
+        assert_eq!(shown["task"]["status"], "todo");
         assert_eq!(shown["updates"]["items"].as_array().unwrap().len(), 2);
         shown
     })
+}
+
+// Reconstruct an older reviewed create and its still-pending local file.
+// No current Task create command can produce this schema-less history.
+fn legacy_create(
+    device: &Device,
+    root: &Path,
+    workspace: &str,
+    criteria: Option<&str>,
+) -> (String, Value, Value) {
+    let (number, request, id) = if criteria.is_some() {
+        (
+            11,
+            "01900000-0000-4000-8000-000000000020",
+            "01900000-0000-7000-8000-000000000021",
+        )
+    } else {
+        (10, REQUEST, ABSENT)
+    };
+    let digest = |text: &str| format!("{:x}", Sha256::digest(text));
+    let title = "Legacy feature";
+    let body = "Synthetic legacy work";
+    let actor = "trial-planner";
+    let mut payload = json!([
+        1,
+        "issue.create",
+        workspace,
+        OTHER_AREA,
+        actor,
+        "feature",
+        title,
+        digest(body)
+    ]);
+    if let Some(text) = criteria {
+        payload[0] = json!(2);
+        payload.as_array_mut().unwrap().push(json!(digest(text)));
+    }
+    let fingerprint = digest(&payload.to_string());
+    let mut evidence = json!({
+        "version":1,"operation":"issue.create","workspace_id":workspace,"request_id":request,
+        "area_id":OTHER_AREA,"actor_ref":actor,"fingerprint":fingerprint,
+        "authorization_ref":"fixture-reviewed","evidence_id":request,"revision":"r1",
+        "source_ref":"trial","issuer_ref":"trial-operator","withdrawn":false,
+        "valid_from":"2020-01-01T00:00:00Z","expires_at":"2099-01-01T00:00:00Z"
+    });
+    let result = json!({"version":1,"issue_id":id,"issue_revision":REV,"area_id":OTHER_AREA,"number":number});
+    let acceptance = criteria.map_or_else(|| "NULL".to_string(), |text| format!("'{text}'"));
+    let next = number + 1;
+    device.sql(root,&format!(
+        "SET @stamp = UTC_TIMESTAMP(6);
+         INSERT INTO issues (id,number,area_id,title,body,type,status,acceptance_criteria,revision,created_at,updated_at)
+         VALUES ('{id}',{number},'{OTHER_AREA}','{title}','{body}','feature','backlog',{acceptance},'{REV}',@stamp,@stamp);
+         UPDATE workspace_counters SET next_value={next} WHERE name='issue_number';
+         INSERT INTO operation_receipts (request_id,kind,actor_ref,fingerprint,authorization_ref,workflow_evidence_json,base_commit,result_json,created_at)
+         VALUES ('{request}','issue.create','{actor}','{fingerprint}','fixture-reviewed','{evidence}',DOLT_HASHOF('HEAD'),'{result}',@stamp);
+         CALL DOLT_COMMIT('-am','Legacy create','--author','Fixture <fixture@example.invalid>');"
+    ));
+    let commit =
+        device.sql(root, "SELECT DOLT_HASHOF('HEAD') AS revision")["rows"][0]["revision"].clone();
+    let directory = device.repo.join(".local/hive/issues");
+    fs::create_dir_all(&directory).unwrap();
+    let header = json!({"version":1,"workspace_id":workspace,"request_id":request,"area_id":OTHER_AREA,
+        "record":"issue","base":null,"kind":"feature","title":title,"acceptance_criteria":criteria,"link":null});
+    fs::write(
+        directory.join(format!("{request}.md")),
+        format!("---\n{header}\n---\n{body}"),
+    )
+    .unwrap();
+    let file = device.fixture.0.join(format!("{request}.json"));
+    evidence["operation"] = json!("task.create");
+    fs::write(
+        &file,
+        json!({"decision":"allow","evidence":evidence}).to_string(),
+    )
+    .unwrap();
+    let expected =
+        json!({"version":1,"task_id":id,"task_revision":REV,"area_id":OTHER_AREA,"number":number});
+    (format!("{request}={}", file.display()), expected, commit)
 }
 
 #[test]
@@ -153,25 +231,12 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
     let source = a.fixture.dir("source");
     let workspace = init_v1(&a, &source);
     seed(&a, &source);
-    let (create, confirmed, v1) = with_running(&a, &source, |_| {
-        let create = Request::preview(
-            &a,
-            &source,
-            &[
-                "issue",
-                "create",
-                "--area",
-                OTHER_AREA,
-                "--type",
-                "feature",
-                "--title",
-                "Legacy feature",
-            ],
-        );
-        let confirmed = create.confirm(&a);
-        assert_eq!(confirmed["result"]["number"], 10);
+    let historical = [None, Some("Verify totals")]
+        .map(|criteria| legacy_create(&a, &source, &workspace, criteria));
+    let v1 = with_running(&a, &source, |_| {
+        assert_eq!(show(&a, &source, "#10")["task"]["id"], ABSENT);
         let shown = show(&a, &source, ISSUE);
-        let issue = &shown["issue"];
+        let issue = &shown["task"];
         assert_eq!(issue["id"], ISSUE);
         assert_eq!(issue["number"], 7);
         assert_eq!(issue["area_id"], AREA);
@@ -186,7 +251,8 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
         ] {
             assert_eq!(shown[key]["items"], json!([id]));
         }
-        (create, confirmed, shown)
+        assert!(issue.get("schema").is_none());
+        shown
     });
 
     // Deliberately leave a gap so recomputing max(number) + 1 loses the reservation.
@@ -204,17 +270,49 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
         a.sql(&source, "SELECT COUNT(*) AS total FROM task_schemas")["rows"][0]["total"],
         0
     );
-    with_running(&a, &source, |_| {
-        let replay = create.decide(&a, "allow", 0);
-        assert_eq!(replay["data"]["outcome"], "replayed");
-        for key in ["result", "confirmed_commit"] {
-            assert_eq!(replay["data"][key], confirmed[key]);
+    with_running(&a, &source, |port| {
+        a.hive(
+            &a.repo,
+            &[
+                "config",
+                "setup",
+                "--workspace",
+                path(&source),
+                "--workspace-id",
+                &workspace,
+                "--database",
+                "db",
+                "--port",
+                port,
+                "--area",
+                OTHER_AREA,
+                "--project",
+                PROJECT,
+            ],
+            0,
+        );
+        for (item, result, commit) in historical {
+            let replay = a.hive(
+                &a.repo,
+                &[
+                    "draft",
+                    "apply",
+                    "--actor",
+                    "trial-planner",
+                    "--item",
+                    &item,
+                ],
+                0,
+            );
+            let saved = &replay["data"]["items"][0];
+            assert_eq!(saved["outcome"], "replayed");
+            assert_eq!(saved["result"], result);
+            assert_eq!(saved["confirmed_commit"], commit);
         }
         assert_eq!(show(&a, &source, ISSUE), before);
     });
 
-    // Stage a single explicit selection in the disposable store. The CLI still
-    // previews schemas; it does not yet write Task records.
+    // Attach a synthetic snapshot to just one legacy record before backup.
     let schema = &a.hive(
         &a.repo,
         &[
@@ -235,7 +333,7 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
             "skills": ["hivetask-rpi-lite", "copy-review"]
         })
     );
-    let feature = confirmed["result"]["issue_id"].as_str().unwrap();
+    let feature = ABSENT;
     a.sql(&source, &format!(
         "INSERT INTO task_schemas VALUES ('{feature}', '{schema}');
          CALL DOLT_COMMIT('-am', 'Explicit fixture selection', '--author', 'Fixture <fixture@example.invalid>');"
@@ -269,13 +367,27 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
 
     // A stays stopped while B uses its own synthetic registration and local state.
     register_device_fixture(&b, &destination, &workspace);
-    with_running(&b, &destination, |_| {
+    let upgraded = b.hive(
+        &b.repo,
+        &[
+            "workspace",
+            "migrate-task-artifacts",
+            "--workspace",
+            path(&destination),
+        ],
+        0,
+    );
+    assert_eq!(upgraded["data"]["storage_schema_version"], 4);
+    assert_eq!(retained_rows(&b, &destination), retained);
+    let created = with_running(&b, &destination, |_| {
         assert_eq!(show(&b, &destination, "#7"), before);
-        assert_eq!(show(&b, &destination, "#10")["issue"]["id"], feature);
+        let restored = show(&b, &destination, "#10");
+        assert_eq!(restored["task"]["id"], feature);
+        assert_eq!(restored["task"]["schema"], *schema);
         let write = |args: &[&str]| Request::preview(&b, &destination, args).confirm(&b);
-        let revision = before["issue"]["revision"].as_str().unwrap();
+        let revision = before["task"]["revision"].as_str().unwrap();
         let changed = write(&[
-            "issue",
+            "task",
             "update",
             ISSUE,
             "--area",
@@ -286,15 +398,18 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
             "Continue without a schema",
         ]);
         let updated = show(&b, &destination, "#7");
-        assert_eq!(updated["issue"]["title"], "Continue without a schema");
+        assert_eq!(updated["task"]["title"], "Continue without a schema");
         assert_eq!(
-            updated["issue"]["revision"],
-            changed["result"]["issue_revision"]
+            updated["task"]["revision"],
+            changed["result"]["task_revision"]
         );
-        assert_ne!(updated["issue"]["revision"], revision);
+        assert_ne!(updated["task"]["revision"], revision);
+        assert!(updated["task"].get("schema").is_none());
         let next = write(&[
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--area",
             AREA,
             "--type",
@@ -303,12 +418,27 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
             "Next work",
         ]);
         assert_eq!(next["result"]["number"], 42);
+        let shown = show(&b, &destination, "#42");
+        assert_eq!(shown["task"]["id"], next["result"]["task_id"]);
         assert_eq!(
-            show(&b, &destination, "#42")["issue"]["id"],
-            next["result"]["issue_id"]
+            shown["task"]["schema"],
+            json!({"name":"hivetask-rpi-lite",
+            "artifacts":["plan.md","result.md"],"skills":["hivetask-rpi-lite"]})
         );
+        shown["task"].clone()
     });
-    assert_eq!(schemas()["rows"], expected);
+    let after = schemas();
+    let rows = after["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&expected[0]));
+    let new = rows
+        .iter()
+        .find(|row| row["issue_id"] == created["id"])
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(new["schema_json"].as_str().unwrap()).unwrap(),
+        created["schema"]
+    );
 
     // The JSON shape passes SQL, but a saved definition must include a Skill.
     let mut invalid = schema.clone();

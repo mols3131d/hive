@@ -59,7 +59,7 @@ function approvalInstant(value: unknown): Temporal.Instant | undefined {
   }
 }
 
-function readIssueInput(path: string, limit: number): Product {
+function readTaskInput(path: string, limit: number): Product {
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
   const fd = fs.openSync(canonical(path), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   try {
@@ -70,13 +70,13 @@ function readIssueInput(path: string, limit: number): Product {
       if (count === file.size)
         return parseRecordedJson(bytes.subarray(0, count)) as Product;
     }
-    throw new QAError("Cannot read the original Issue input record.");
+    throw new QAError("Cannot read the original Task input record.");
   } finally {
     fs.closeSync(fd);
   }
 }
 
-function verifyIssueApproval(
+function verifyTaskApproval(
   approval: Product,
   expected: ReturnType<typeof syntheticCreateInput>["approval"],
   started: Temporal.Instant,
@@ -90,7 +90,7 @@ function verifyIssueApproval(
     !equal(binding, expected)
   )
     throw new QAError(
-      "The original Issue body or approval does not match the request.",
+      "The original Task body or approval does not match the request.",
     );
   const from = approvalInstant(valid_from);
   const until = approvalInstant(expires_at);
@@ -101,11 +101,11 @@ function verifyIssueApproval(
     Temporal.Instant.compare(started, until) >= 0
   )
     throw new QAError(
-      "The original Issue approval was not valid at the recorded invocation time.",
+      "The original Task approval was not valid at the recorded invocation time.",
     );
 }
 
-function verifyIssueIntent(
+function verifyTaskIntent(
   root: string,
   binding: Reservation | undefined,
   fixture: Fixture | undefined,
@@ -114,7 +114,7 @@ function verifyIssueIntent(
 ): string {
   const scope = binding?.scope;
   if (
-    intent.kind !== "issue" ||
+    intent.kind !== "task" ||
     intent.purpose !== "replay" ||
     intent.actor !== ACTOR ||
     uuid(intent.request_id) !== intent.request_id ||
@@ -126,25 +126,21 @@ function verifyIssueIntent(
     scope.workspace_root !== join(root, ".local/share/hive-qa/workspace")
   )
     throw new QAError(
-      "The Issue write intent does not match its original bound slot.",
+      "The Task write intent does not match its original bound slot.",
     );
   const input = syntheticCreateInput(
     root,
-    "issue",
+    "task",
     intent.request_id,
     intent.workspace_id,
     intent.area_id,
   );
   const steps = join(attempt, "steps");
-  const creates = names(steps).filter((name) =>
-    /^\d+-issue-create$/.test(name),
-  );
+  const creates = names(steps).filter((name) => /^\d+-task-create$/.test(name));
   if (creates.length !== 1)
-    throw new QAError(
-      "Cannot identify the original Issue creation invocation.",
-    );
+    throw new QAError("Cannot identify the original Task creation invocation.");
   const step = join(steps, creates[0]);
-  const { argv, started } = readIssueInput(
+  const { argv, started } = readTaskInput(
     join(step, "invocation.json"),
     64 * 1024,
   );
@@ -154,7 +150,7 @@ function verifyIssueIntent(
     !equal(argv, [join(root, "bin/hive"), "--json", "--agent", ...input.args])
   )
     throw new QAError(
-      "The Issue write intent does not match the original request input.",
+      "The Task write intent does not match the original request input.",
     );
   const milliseconds = typeof started === "number" ? started * 1000 : NaN;
   if (
@@ -162,7 +158,7 @@ function verifyIssueIntent(
     milliseconds < 0 ||
     milliseconds > 8.64e15
   )
-    throw new QAError("Cannot verify the original Issue invocation time.");
+    throw new QAError("Cannot verify the original Task invocation time.");
   // Once cleanup has removed the fixture, only independently verified prior
   // recovery can proceed. Its Hive receipt checked original approval at
   // creation, but the removed approval window cannot be read again.
@@ -174,10 +170,10 @@ function verifyIssueIntent(
       digest(input.bodyPath) !== input.bodyHash
     )
       throw new QAError(
-        "The original Issue body or approval does not match the request.",
+        "The original Task body or approval does not match the request.",
       );
-    verifyIssueApproval(
-      readIssueInput(input.evidencePath, 16 * 1024), // Hive MAX_DECLARATION_BYTES.
+    verifyTaskApproval(
+      readTaskInput(input.evidencePath, 16 * 1024), // Hive MAX_DECLARATION_BYTES.
       input.approval,
       Temporal.Instant.fromEpochMilliseconds(Math.round(milliseconds)),
     );
@@ -185,7 +181,7 @@ function verifyIssueIntent(
   return step;
 }
 
-function originalIssueCandidate(intent: WriteIntent, step: string) {
+function originalTaskCandidate(intent: WriteIntent, step: string) {
   const stdout = join(step, "stdout");
   if (!info(stdout)) return;
   let recorded: Product;
@@ -198,50 +194,50 @@ function originalIssueCandidate(intent: WriteIntent, step: string) {
   const { data, context } = recorded;
   if (
     recorded.ok !== true ||
-    recorded.command !== "issue create" ||
-    data?.kind !== "issue.create" ||
+    recorded.command !== "task create" ||
+    data?.kind !== "task.create" ||
     data.outcome !== "confirmed" ||
     data.request_id !== intent.request_id ||
     data.result?.area_id !== intent.area_id ||
     context?.workspace_id !== intent.workspace_id ||
     context.scope?.area_id !== intent.area_id ||
-    context.scope.issue_id !== data.result.issue_id ||
+    context.scope.task_id !== data.result.task_id ||
     typeof data.confirmed_commit !== "string" ||
     context.db_commit !== data.confirmed_commit
   )
     return;
   return {
-    issue: uuid(data.result.issue_id),
+    task: uuid(data.result.task_id),
     commit: data.confirmed_commit,
     result: data.result,
   };
 }
 
-type IssueCandidate = NonNullable<ReturnType<typeof originalIssueCandidate>>;
+type TaskCandidate = NonNullable<ReturnType<typeof originalTaskCandidate>>;
 
-function matchesIssueReceipt(
+function matchesTaskReceipt(
   receipt: Product | undefined,
   intent: WriteIntent,
-  candidate: IssueCandidate,
+  candidate: TaskCandidate,
 ): boolean {
   return (
     receipt?.outcome === "confirmed" &&
-    receipt.kind === "issue.create" &&
+    receipt.kind === "task.create" &&
     receipt.request_id === intent.request_id &&
     receipt.confirmed_commit === candidate.commit &&
     equal(receipt.result, candidate.result)
   );
 }
 
-function matchesIssueContext(
+function matchesTaskContext(
   context: Product | undefined,
   intent: WriteIntent,
-  candidate: IssueCandidate,
+  candidate: TaskCandidate,
 ): boolean {
   return (
     context?.workspace_id === intent.workspace_id &&
     context.scope?.area_id === intent.area_id &&
-    context.scope.issue_id === candidate.issue
+    context.scope.task_id === candidate.task
   );
 }
 
@@ -284,14 +280,14 @@ function recordedRecoveryOutput(
   return recoveryRecord(stdout);
 }
 
-function verifiedPriorIssue(
+function verifiedPriorTask(
   folder: string,
   root: string,
   intent: WriteIntent,
-  issueStep: string,
+  taskStep: string,
   prior: PriorWrite[],
 ): ObservedWrite {
-  const candidate = originalIssueCandidate(intent, issueStep);
+  const candidate = originalTaskCandidate(intent, taskStep);
   const hive = join(root, "bin/hive");
   const workspace = join(root, ".local/share/hive-qa/workspace");
   let verified: ObservedWrite | undefined;
@@ -299,12 +295,12 @@ function verifiedPriorIssue(
   for (const { attempt, write } of prior) {
     if (!equal(write.intent, intent) || write.state !== state)
       throw new QAError(
-        "The prior reconciliation differs from the original Issue request.",
+        "The prior reconciliation differs from the original Task request.",
       );
     if (
       state === "committed" &&
       candidate &&
-      matchesIssueReceipt(write.receipt, intent, candidate)
+      matchesTaskReceipt(write.receipt, intent, candidate)
     ) {
       const output = recordedRecoveryOutput(
         folder,
@@ -318,8 +314,8 @@ function verifiedPriorIssue(
           intent.request_id,
           "--area",
           intent.area_id,
-          "--issue",
-          candidate.issue,
+          "--task",
+          candidate.task,
           "--actor",
           intent.actor,
         ],
@@ -328,11 +324,11 @@ function verifiedPriorIssue(
         if (
           output.ok !== true ||
           output.command !== "operation show" ||
-          !matchesIssueContext(output.context, intent, candidate) ||
+          !matchesTaskContext(output.context, intent, candidate) ||
           !equal(output.data, write.receipt)
         )
           throw new QAError(
-            "The prior receipt differs from the captured Issue inspection.",
+            "The prior receipt differs from the captured Task inspection.",
           );
         verified = write;
       }
@@ -372,13 +368,13 @@ function verifiedPriorIssue(
       }
     } else {
       throw new QAError(
-        "The prior receipt does not match the original Issue request, result and commit.",
+        "The prior receipt does not match the original Task request, result and commit.",
       );
     }
   }
   if (!verified)
     throw new QAError(
-      "The original capture for the prior Issue recovery is unavailable.",
+      "The original capture for the prior Task recovery is unavailable.",
     );
   return verified;
 }
@@ -386,7 +382,7 @@ function verifiedPriorIssue(
 async function observeReceipt(
   fixture: Fixture,
   intent: WriteIntent,
-  issueStep?: string,
+  taskStep?: string,
 ): Promise<ObservedWrite> {
   const qa = fixture.qa;
   const pending = join(qa.workspaceState(), "pending-request.json");
@@ -396,7 +392,8 @@ async function observeReceipt(
     if (
       marker.request_id !== intent.request_id ||
       marker.fingerprint !== intent.fingerprint ||
-      marker.kind !== `${intent.kind}.create` ||
+      marker.kind !==
+        (intent.kind === "task" ? "issue.create" : "artifact.create") ||
       marker.workspace_id !== intent.workspace_id ||
       marker.area_id !== intent.area_id
     ) {
@@ -415,7 +412,7 @@ async function observeReceipt(
       unlock();
     }
   }
-  if (!issueStep) {
+  if (!taskStep) {
     return {
       state: "unresolved",
       recovery,
@@ -424,12 +421,12 @@ async function observeReceipt(
   }
   // Captured stdout only locates the target. Hive must verify the exact
   // request and its committed effect before this attempt can release anything.
-  const candidate = originalIssueCandidate(intent, issueStep);
+  const candidate = originalTaskCandidate(intent, taskStep);
   if (!candidate)
     return {
       state: "unresolved",
       recovery,
-      reason: "The original Issue creation output did not identify its target.",
+      reason: "The original Task creation output did not identify its target.",
     };
   if (qa.meta.phase === "stopped") {
     const unlock = fixture.commandLock();
@@ -459,7 +456,7 @@ async function observeReceipt(
     issuer_ref: ACTOR,
     actor_ref: intent.actor,
     area_id: intent.area_id,
-    issue_id: candidate.issue,
+    task_id: candidate.task,
     operations: ["inspect_operation_receipt"],
     record: {
       kind: "operation_receipt",
@@ -485,8 +482,8 @@ async function observeReceipt(
       intent.request_id,
       "--area",
       intent.area_id,
-      "--issue",
-      candidate.issue,
+      "--task",
+      candidate.task,
       "--actor",
       intent.actor,
       "--invocation-id",
@@ -497,14 +494,14 @@ async function observeReceipt(
     { explicit: true },
   );
   const verified =
-    matchesIssueContext(context, intent, candidate) &&
+    matchesTaskContext(context, intent, candidate) &&
     context.db_commit === commit &&
-    matchesIssueReceipt(data, intent, candidate);
+    matchesTaskReceipt(data, intent, candidate);
   return {
     state: verified ? "committed" : "unresolved",
     ...(verified
       ? {}
-      : { reason: "Hive did not confirm the original Issue creation result." }),
+      : { reason: "Hive did not confirm the original Task creation result." }),
     receipt: data,
   };
 }
@@ -556,14 +553,18 @@ export async function recoverWrites({
           )
           .map((write) => ({ attempt, write }));
       });
-      if (plan.action === "issue_replay") {
+      if (intent.kind !== "task" && intent.kind !== "artifact")
+        throw new QAError(
+          "Use the original checkout to reconcile this unsupported write kind.",
+        );
+      if (plan.action === "task_replay") {
         const slot = manifest.slots.a;
         if (!slot || manifest.synthetic_writes !== true)
           throw new QAError(
-            "The original plan does not bind an approved Issue replay slot.",
+            "The original plan does not bind an approved Task replay slot.",
           );
         const root = join(base, "hive-qa-sandboxes", slot);
-        const step = verifyIssueIntent(
+        const step = verifyTaskIntent(
           root,
           bindings.a,
           fixtures.a,
@@ -571,13 +572,7 @@ export async function recoverWrites({
           path,
         );
         if (previous.length)
-          observation = verifiedPriorIssue(
-            folder,
-            root,
-            intent,
-            step,
-            previous,
-          );
+          observation = verifiedPriorTask(folder, root, intent, step, previous);
         else if (fixtures.a)
           observation = await observeReceipt(fixtures.a, intent, step);
         else throw new QAError("Original generation or Workspace unavailable.");

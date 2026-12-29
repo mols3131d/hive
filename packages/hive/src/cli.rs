@@ -219,10 +219,10 @@ pub(crate) enum Command {
     /// Inspect workspace configuration and its provenance.
     #[command(subcommand)]
     Config(ConfigCommand),
-    /// Draft, inspect and apply worktree Issue and Artifact files.
+    /// Draft, inspect and apply worktree Task and Artifact files.
     ///
     /// An operator connects the work root. Agents use --agent for scoped
-    /// Issue and Artifact writes. Each request keeps its own revision checks.
+    /// Task and Artifact writes. Each request keeps its own revision checks.
     ///
     /// Renaming a Markdown file within its folder preserves the request ID.
     /// Removing a file leaves the Hive record intact.
@@ -246,8 +246,8 @@ pub(crate) enum Command {
     /// Inspect Areas.
     #[command(subcommand)]
     Area(AreaCommand),
-    /// Inspect Issues.
-    #[command(subcommand)]
+    /// Inspect and manage Tasks.
+    #[command(subcommand, name = "task")]
     Issue(IssueCommand),
     #[command(skip)]
     IssueNote(IssueNoteArgs),
@@ -444,7 +444,7 @@ fn parse_invocation(
             && !transition.args().review.routine_agent_for(caller)
             && review::inline_command(matches).is_none()
         {
-            return Err("This Issue transition requires --evidence-file.");
+            return Err("This Task transition requires --evidence-file.");
         }
         command.validate(&common)?;
         Ok((common, command, caller))
@@ -493,7 +493,7 @@ fn parse_command(root: &ArgMatches, leaf: &ArgMatches) -> Result<Command, &'stat
         Some(("bot", bot)) if bot.subcommand_name() == Some("retire") => {
             Command::Bot(BotCommand::Retire(decode_args(leaf)?))
         }
-        Some(("issue", issue)) => issue::parse(root, issue, leaf)?,
+        Some(("task", issue)) => issue::parse(root, issue, leaf)?,
         Some(("resource", resource)) => Command::Resource(decode_args(resource)?),
         Some(("workspace", workspace)) => Command::Workspace(decode_args(workspace)?),
         Some(("backup", backup)) => Command::Backup(decode_args(backup)?),
@@ -726,7 +726,7 @@ impl Command {
             Self::Validate(args) => args.validate_dolt_selection(common),
             Self::Operation(OperationCommand::Show(_)) => {
                 if common.project.is_some() {
-                    return Err("Operation show requires exact current Area and Issue scope.");
+                    return Err("Operation show requires exact current Area and Task scope.");
                 }
                 Ok(())
             }
@@ -738,33 +738,33 @@ impl Command {
             Self::Issue(IssueCommand::Show(args)) => args.validate_dolt_selection(common),
             Self::IssueCreate(_) => {
                 if common.project.is_some() {
-                    return Err("Issue create requires exact current Area scope.");
+                    return Err("Task create requires exact current Area scope.");
                 }
                 Ok(())
             }
             Self::IssueUpdate(_) => {
                 if common.project.is_some() {
-                    return Err("Issue update requires exact current Area and Issue scope.");
+                    return Err("Task update requires exact current Area and Task scope.");
                 }
                 Ok(())
             }
             Self::IssueTransition(_) => {
                 if common.project.is_some() {
-                    return Err("Issue transitions require exact current Area and Issue scope.");
+                    return Err("Task transitions require exact current Area and Task scope.");
                 }
                 Ok(())
             }
             Self::IssueDependency(_, _) => {
                 if common.project.is_some() {
                     return Err(
-                        "Issue dependency edits require exact current Issue and Area scopes.",
+                        "Task dependency edits require exact current Task and Area scopes.",
                     );
                 }
                 Ok(())
             }
             Self::IssueParent(_) => {
                 if common.project.is_some() {
-                    return Err("Issue parent edits require exact current Issue and Area scopes.");
+                    return Err("Task parent edits require exact current Task and Area scopes.");
                 }
                 Ok(())
             }

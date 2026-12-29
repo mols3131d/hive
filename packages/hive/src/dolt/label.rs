@@ -17,6 +17,7 @@ const UUID_V7_PATTERN: &str =
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 enum Scope<'a> {
     All,
+    #[serde(rename = "task")]
     Issue(&'a str),
     Area(&'a str),
     Project(&'a str),
@@ -37,13 +38,13 @@ impl<'a> Scope<'a> {
             (false, None, None, None) => {
                 return Err(HiveError::new(
                     ErrorCode::InvalidArgument,
-                    "Select one scope with --all, --issue, --area, or --project.",
+                    "Select one scope with --all, --task, --area, or --project.",
                 ));
             }
             _ => {
                 return Err(HiveError::new(
                     ErrorCode::AmbiguousScope,
-                    "Select only one of --all, --issue, --area, or --project.",
+                    "Select only one of --all, --task, --area, or --project.",
                 ));
             }
         };
@@ -171,7 +172,7 @@ fn verify_scope(snapshot: &mut Snapshot, scope: Scope<'_>) -> Result<(), HiveErr
     if !invalid.is_empty() {
         return Err(HiveError::new(
             ErrorCode::InvalidRecord,
-            "A selected scope has an invalid Issue endpoint at the verified Dolt commit.",
+            "A selected scope has an invalid Task endpoint at the verified Dolt commit.",
         ));
     }
     Ok(())

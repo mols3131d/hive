@@ -24,6 +24,7 @@ pub(in crate::dolt) enum Operation {
 pub(in crate::dolt) enum RecordKind {
     #[cfg(any(test, target_os = "linux"))]
     OperationReceipt,
+    #[serde(rename = "task_update")]
     IssueUpdate,
     Artifact,
 }
@@ -48,6 +49,7 @@ pub(in crate::dolt) struct Declaration {
     actor_ref: String,
     bot_id: Option<String>,
     pub(in crate::dolt) area_id: String,
+    #[serde(rename = "task_id")]
     pub(in crate::dolt) issue_id: String,
     operations: Vec<Operation>,
     #[serde(deserialize_with = "deserialize_record")]

@@ -57,9 +57,9 @@ impl Target<'_> {
         )
         .unwrap();
         let mut evidence = json!({
-            "version": 1, "operation": operation, "workspace_id": workspace,
-            "area_id": area, "issue_id": self.issue, "actor_ref": actor,
-            "request_id": request, "expected_issue_revision": rev,
+            "version": 1, "operation": format!("task.{action}"), "workspace_id": workspace,
+            "area_id": area, "task_id": self.issue, "actor_ref": actor,
+            "request_id": request, "expected_task_revision": rev,
             "fingerprint": sha(&fields.to_string()),
             "authorization_ref": APPROVAL, "evidence_id": "fixture-reviewed-evidence",
             "revision": "r1", "source_ref": "fixture-source", "issuer_ref": actor,
@@ -67,7 +67,7 @@ impl Target<'_> {
             "expires_at": fixture_timestamp(now + time::Duration::hours(1)), "withdrawn": false,
         });
         let mut args = [
-            "issue",
+            "task",
             action,
             self.issue,
             "--area",
@@ -226,7 +226,7 @@ pub(super) fn exercise_epic(
     assert_eq!(result["result_evidence_ref"], RESULT_REF);
     assert_eq!(result["result_sha256"], sha(BODY));
     let submission = result["transition_id"].as_str().unwrap();
-    let current = result["issue_revision"].as_str().unwrap();
+    let current = result["task_revision"].as_str().unwrap();
     let accept = |actor, request, ids: &[String]| {
         target.review("accept", current, submission, actor, request, ids)
     };
@@ -315,7 +315,7 @@ pub(super) fn exercise_epic(
         row,
         (
             "done".to_owned(),
-            outcome["issue_revision"].as_str().unwrap().to_owned(),
+            outcome["task_revision"].as_str().unwrap().to_owned(),
             REVIEWER.to_owned(),
             BODY.to_owned(),
             receipt.5.clone(),
@@ -380,7 +380,7 @@ pub(super) fn exercise_epic(
     let returned = target
         .review("request-changes", current, submission, REVIEWER, 255, &[])
         .run(run, 0);
-    let returned_rev = returned["data"]["result"]["issue_revision"]
+    let returned_rev = returned["data"]["result"]["task_revision"]
         .as_str()
         .unwrap();
     let returned_commit = returned["data"]["confirmed_commit"].as_str().unwrap();
@@ -399,10 +399,15 @@ pub(super) fn exercise_epic(
     typed["transition_id"] = json!(new_transition);
     typed["previous_issue_revision"] = json!(returned_rev);
     typed["issue_revision"] = json!(new_revision);
-    let prior_evidence: Value = serde_json::from_str(&first_receipt.6).unwrap();
-    let evidence = &mut same_time.evidence["evidence"];
-    evidence["valid_from"] = prior_evidence["valid_from"].clone();
-    let fingerprint = evidence["fingerprint"].as_str().unwrap();
+    // Forge the stored format independently of the public Task evidence.
+    let mut evidence: Value = serde_json::from_str(&first_receipt.6).unwrap();
+    let input = &mut same_time.evidence["evidence"];
+    input["valid_from"] = evidence["valid_from"].clone();
+    let fingerprint = input["fingerprint"].as_str().unwrap();
+    evidence["request_id"] = json!(new_request);
+    evidence["fingerprint"] = json!(fingerprint);
+    evidence["expected_issue_revision"] = json!(returned_rev);
+    evidence["expires_at"] = input["expires_at"].clone();
     edit(&format!(
         "UPDATE issues SET status = 'review', revision = '{new_revision}',
             updated_at = (SELECT created_at FROM issue_updates WHERE id = '{submission}')

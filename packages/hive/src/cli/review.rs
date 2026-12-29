@@ -10,10 +10,10 @@ fn supports_inline(domain: &str, action: &str) -> bool {
     matches!(
         (domain, action),
         ("area", "create")
-            | ("project", "create" | "add-issue")
+            | ("project", "create" | "add-task")
             | ("artifact", "create" | "update")
             | (
-                "issue",
+                "task",
                 "create" | "update" | "note" | "select" | "claim" | "release" | "submit" | "accept"
             )
     )
@@ -104,7 +104,7 @@ pub(crate) struct InlineDecision {
 pub(super) fn configure(domain: clap::Command) -> clap::Command {
     let name = domain.get_name().to_owned();
     domain.mut_subcommands(|command| {
-        if name == "project" && matches!(command.get_name(), "create" | "add-issue") {
+        if name == "project" && matches!(command.get_name(), "create" | "add-task") {
             command.mut_arg("evidence_file", |arg| {
                 arg.required_unless_present(clap::builder::Resettable::Reset)
             })
@@ -126,7 +126,7 @@ pub(super) fn agent_options(domain: &str, command: clap::Command) -> clap::Comma
         ("area", "create")
             | ("artifact", "create" | "update")
             | (
-                "issue",
+                "task",
                 "create"
                     | "update"
                     | "note"
@@ -145,13 +145,13 @@ pub(super) fn agent_options(domain: &str, command: clap::Command) -> clap::Comma
             )
     );
     let command = match (domain, command.get_name()) {
-        ("issue", "accept" | "request-changes") => command.after_help(
+        ("task", "accept" | "request-changes") => command.after_help(
             "For direct review, supply --reviewer-ref matching --actor and the actual --reviewed-at time. The reviewer must differ from both submitter and execution holder.",
         ),
-        ("issue", "release" | "submit") => command.after_help(
+        ("task", "release" | "submit") => command.after_help(
             "For direct execution, supply --stop-source-ref and --stopped-at for this exact Claim. If the stop is uncertain, leave the Claim in place.",
         ),
-        ("issue", "add-dependency" | "remove-dependency" | "set-parent") => command.after_help(
+        ("task", "add-dependency" | "remove-dependency" | "set-parent") => command.after_help(
             "Direct edits require all endpoints in one Area. Cross-Area edits require --evidence-file covering every endpoint.",
         ),
         _ => command,
@@ -208,17 +208,17 @@ mod tests {
         let expected = [
             ("area", "create"),
             ("project", "create"),
-            ("project", "add-issue"),
+            ("project", "add-task"),
             ("artifact", "create"),
             ("artifact", "update"),
-            ("issue", "create"),
-            ("issue", "update"),
-            ("issue", "note"),
-            ("issue", "select"),
-            ("issue", "claim"),
-            ("issue", "release"),
-            ("issue", "submit"),
-            ("issue", "accept"),
+            ("task", "create"),
+            ("task", "update"),
+            ("task", "note"),
+            ("task", "select"),
+            ("task", "claim"),
+            ("task", "release"),
+            ("task", "submit"),
+            ("task", "accept"),
         ];
         let mut found = 0;
         for domain in command_tree().get_subcommands() {
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn late_json_recovery_uses_the_canonical_action_even_if_help_changes() {
         for (action, supported) in [("claim", true), ("recover", false)] {
-            let cli = command_tree().mut_subcommand("issue", |issue| {
+            let cli = command_tree().mut_subcommand("task", |issue| {
                 issue.mut_subcommand(action, |leaf| {
                     leaf.alias("alternate")
                         .mut_arg("preview", |arg| arg.hide(supported))
@@ -263,7 +263,7 @@ mod tests {
             });
             let args = [
                 "hive",
-                "issue",
+                "task",
                 "alternate",
                 "--decision",
                 "invalid",
@@ -275,7 +275,7 @@ mod tests {
                 &cli,
                 &args,
                 clap::error::ErrorKind::InvalidValue,
-                "issue",
+                "task",
                 &[action],
             );
             assert_eq!(matches.is_some(), supported, "{action}");
@@ -302,7 +302,7 @@ mod tests {
             ),
         ] {
             let parse = |mode| {
-                format!("hive issue {action} i --actor a --request-id r --if-match i=v {fields} {mode} --json")
+                format!("hive task {action} i --actor a --request-id r --if-match i=v {fields} {mode} --json")
                     .split_whitespace()
                     .map(Into::into)
                     .collect()

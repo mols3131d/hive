@@ -95,8 +95,12 @@ impl Request<'_> {
         // The receipt fingerprint deliberately excludes the request UUID.
         // Bind both and the presentation, independently of the observed HEAD:
         // a retry can still reconcile an earlier, possibly committed attempt.
+        // Bind the review ID to exactly the public request presented to
+        // the operator. Keep the typed binding above for durable evidence.
+        let mut preview = super::public::fields(json!(binding));
+        preview["operation"] = json!(super::public::operation(binding.operation));
         let request = json!({
-            "binding": binding, "content": self.content, "expected_effect": self.effect,
+            "binding": preview, "content": self.content, "expected_effect": self.effect,
         });
         if input.draft_preview {
             // Status never authorizes applying a draft.

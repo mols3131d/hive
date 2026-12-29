@@ -53,9 +53,9 @@ pub(super) fn exercise(
         let decision = json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": "issue.update", "workspace_id": workspace,
+                "version": 1, "operation": "task.update", "workspace_id": workspace,
                 "request_id": request, "fingerprint": fingerprint, "actor_ref": actor,
-                "area_id": area, "issue_id": issue, "expected_issue_revision": revision,
+                "area_id": area, "task_id": issue, "expected_task_revision": revision,
                 "authorization_ref": "fixture-update-authorization", "evidence_id": "fixture-update-evidence",
                 "revision": "r1", "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
                 "valid_from": fixture_timestamp(now - time::Duration::hours(1)),
@@ -66,7 +66,7 @@ pub(super) fn exercise(
         fs::write(&evidence, decision.to_string()).unwrap();
         let if_match = format!("{issue}={revision}");
         let mut args = vec![
-            "issue",
+            "task",
             "update",
             issue,
             "--workspace-id",
@@ -88,7 +88,7 @@ pub(super) fn exercise(
         ];
         args.extend(edits);
         let report = run(&args, exit);
-        assert_eq!(report["command"], "issue update");
+        assert_eq!(report["command"], "task update");
         for private in [
             "Synthetic revised body",
             "Synthetic acceptance",
@@ -159,16 +159,16 @@ pub(super) fn exercise(
         0,
     );
     let result = &confirmed["data"]["result"];
-    let revision = result["issue_revision"].as_str().unwrap();
-    let scope = json!({"area_id": area, "issue_id": issue});
+    let revision = result["task_revision"].as_str().unwrap();
+    let scope = json!({"area_id": area, "task_id": issue});
     assert_ne!(revision, expected);
-    assert_eq!(confirmed["data"]["kind"], "issue.update");
+    assert_eq!(confirmed["data"]["kind"], "task.update");
     assert_eq!(confirmed["data"]["outcome"], "confirmed");
     assert_eq!(confirmed["data"]["base_commit"], before.0);
     assert_eq!(confirmed["context"]["scope"], scope);
     assert_eq!(
         *result,
-        json!({"version": 1, "area_id": area, "issue_id": issue, "issue_revision": revision})
+        json!({"version": 1, "area_id": area, "task_id": issue, "task_revision": revision})
     );
     let stored: (String, Vec<u8>, Vec<u8>, u8, String, String, String, String) = reader
         .exec_first(
@@ -319,9 +319,7 @@ pub(super) fn exercise(
         .unwrap();
     assert!(hold);
     let cleared_commit = cleared["data"]["confirmed_commit"].as_str().unwrap();
-    let cleared_revision = cleared["data"]["result"]["issue_revision"]
-        .as_str()
-        .unwrap();
+    let cleared_revision = cleared["data"]["result"]["task_revision"].as_str().unwrap();
     let archive_ancestor = format!(
         "UPDATE areas SET archived_at = UTC_TIMESTAMP(6) WHERE id = '{}';",
         id(2)
@@ -361,7 +359,7 @@ pub(super) fn exercise(
         "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
         "workspace_id": workspace, "actor_ref": actor, "bot_id": null,
-        "area_id": area, "issue_id": issue, "operations": ["inspect_operation_receipt"],
+        "area_id": area, "task_id": issue, "operations": ["inspect_operation_receipt"],
         "record": {"kind": "operation_receipt", "id": request, "revision": commit},
         "invocation_id": invocation, "db_commit": commit,
         "valid_from": fixture_timestamp(now - time::Duration::seconds(10)),
@@ -382,7 +380,7 @@ pub(super) fn exercise(
             &workspace,
             "--area",
             &area,
-            "--issue",
+            "--task",
             &issue,
             "--actor",
             actor,

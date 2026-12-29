@@ -65,13 +65,13 @@ function HiveWeb() {
     return () => request.abort();
   }, [refresh]);
 
-  const issueId =
-    planning.status?.state === "confirmed" ? planning.status.issue : undefined;
-  const issueNumber = snapshot?.data?.issues.find(
-    (entry) => entry.recordId === issueId,
+  const taskId =
+    planning.status?.state === "confirmed" ? planning.status.task : undefined;
+  const taskNumber = snapshot?.data?.tasks.find(
+    (entry) => entry.recordId === taskId,
   )?.id;
   const recovery = (
-    <PlanningNotice controller={planning} issueNumber={issueNumber} />
+    <PlanningNotice controller={planning} taskNumber={taskNumber} />
   );
   if (info?.data && snapshot?.data) {
     return (

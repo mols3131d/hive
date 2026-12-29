@@ -158,11 +158,11 @@ fn read_submission(evidence: &str, file: &Path) -> Result<String, HiveError> {
 fn read_body(path: &Path, limit: usize) -> Result<String, HiveError> {
     let bytes = read_evidence_bytes(path, limit).map_err(|error| {
         let message = match error.code {
-            ErrorCode::ContextLimit => "The Issue body file exceeds its byte limit.",
+            ErrorCode::ContextLimit => "The Task body file exceeds its byte limit.",
             ErrorCode::InvalidArgument => {
-                "Select a regular Issue body file without symlinks or parent traversal."
+                "Select a regular Task body file without symlinks or parent traversal."
             }
-            _ => "Could not read the Issue body file supplied with --file.",
+            _ => "Could not read the Task body file supplied with --file.",
         };
         HiveError::new(error.code, message)
     })?;
@@ -187,14 +187,14 @@ fn validate_scope_and_revision<'a>(
         || holder.is_some_and(|value| !workflow::valid_ref(value))
     {
         return Err(invalid(
-            "Supply exact Area and Issue UUIDv7s, a request UUID, and valid actor and applicable holder references.",
+            "Supply exact Area and Task UUIDv7s, a request UUID, and valid actor and applicable holder references.",
         ));
     }
     args.if_match
         .split_once('=')
         .filter(|(issue, rev)| *issue == args.issue && valid_revision(rev))
         .map(|(_, rev)| rev)
-        .ok_or_else(|| invalid("Supply one Issue revision as --if-match ISSUE=REV."))
+        .ok_or_else(|| invalid("Supply one Task revision as --if-match TASK=REV."))
 }
 
 pub(in crate::dolt::issue::transition) fn dispatch(

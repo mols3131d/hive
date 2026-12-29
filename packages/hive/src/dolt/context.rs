@@ -74,7 +74,7 @@ fn resolve_scope(
     if area.is_none() && project.is_none() && issue.is_none() {
         return Err(HiveError::new(
             ErrorCode::AmbiguousScope,
-            "Select an Area, Project, or Issue explicitly.",
+            "Select an Area, Project, or Task explicitly.",
         ));
     }
 
@@ -86,7 +86,7 @@ fn resolve_scope(
     {
         return Err(HiveError::new(
             ErrorCode::InvalidArgument,
-            "The selected Area must match the Issue's owning Area.",
+            "The selected Area must match the Task's owning Area.",
         ));
     }
     let ancestry = load_ancestry(
@@ -177,7 +177,7 @@ fn load_project(
     if issue.is_some() && !member {
         return Err(HiveError::new(
             ErrorCode::InvalidArgument,
-            "The selected Issue must be an exact member of the selected Project.",
+            "The selected Task must be an exact member of the selected Project.",
         ));
     }
     Ok(ProjectSummary {
@@ -276,12 +276,12 @@ fn collect_work_metadata(
         )?;
         let [(area,)] = rows.as_slice() else {
             return Err(invalid_record(
-                "The selected Issue has an invalid parent reference.",
+                "The selected Task has an invalid parent reference.",
             ));
         };
         if !is_uuid_v7(area) {
             return Err(invalid_record(
-                "The selected Issue has an invalid parent Area.",
+                "The selected Task has an invalid parent Area.",
             ));
         }
         parent_visible = area == issue.area_id();
@@ -336,7 +336,7 @@ fn summarize_prerequisites(
 ) -> Result<(Vec<String>, bool), HiveError> {
     if rows.len() > PREREQUISITE_LIMIT {
         return Err(limit(
-            "The selected Issue exceeds the prerequisite evaluation limit.",
+            "The selected Task exceeds the prerequisite evaluation limit.",
         ));
     }
     let mut refs = Vec::new();
@@ -348,7 +348,7 @@ fn summarize_prerequisites(
             || !kind.as_deref().is_some_and(is_issue_type)
         {
             return Err(invalid_record(
-                "The selected Issue has an invalid prerequisite.",
+                "The selected Task has an invalid prerequisite.",
             ));
         }
         match status.as_deref().and_then(IssueStatus::parse) {
@@ -407,7 +407,7 @@ fn load_updates(
                 || !matches!(kind.as_str(), "handoff" | "progress" | "evidence")
             {
                 return Err(invalid_record(
-                    "A selected Issue update has invalid committed metadata.",
+                    "A selected Task update has invalid committed metadata.",
                 ));
             }
             Ok(UpdateRef {

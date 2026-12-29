@@ -34,7 +34,7 @@ impl<'a> Request<'a> {
     ) -> Self {
         Self {
             id: super::id(id),
-            args: vec!["add-issue", project, issue, "--area", area],
+            args: vec!["add-task", project, issue, "--area", area],
             membership: json!({
                 "project_id": project, "issue_id": issue, "area_id": area,
                 "expected_project_revision": project_rev, "expected_issue_revision": issue_rev,
@@ -147,6 +147,20 @@ fn check_planning(mode: Mode) {
                     "withdrawn": false,
             })
         };
+        let public_declaration = |request: &Request<'_>| {
+            let mut proof = declaration(request);
+            if !request.membership.is_null() {
+                let membership = &request.membership;
+                proof["operation"] = json!("project.add-task");
+                proof["membership"] = json!({
+                    "project_id": membership["project_id"], "task_id": membership["issue_id"],
+                    "area_id": membership["area_id"],
+                    "expected_project_revision": membership["expected_project_revision"],
+                    "expected_task_revision": membership["expected_issue_revision"],
+                });
+            }
+            proof
+        };
         let submit_as = |request: &Request<'_>, mode: Mode, exit| {
             let mut args = vec![];
             if mode == Mode::Agent {
@@ -157,7 +171,8 @@ fn check_planning(mode: Mode) {
             if mode == Mode::Reviewed {
                 fs::write(
                     &evidence,
-                    json!({"decision": "allow", "evidence": declaration(request)}).to_string(),
+                    json!({"decision": "allow", "evidence": public_declaration(request)})
+                        .to_string(),
                 )
                 .unwrap();
                 args.extend(["--evidence-file", evidence.to_str().unwrap()]);
@@ -201,7 +216,7 @@ fn check_planning(mode: Mode) {
         let project = created["data"]["result"]["project_id"].as_str().unwrap();
         assert_eq!(
             created["context"]["scope"],
-            json!({"project_id": project, "area_id": null, "issue_id": null})
+            json!({"project_id": project, "area_id": null, "task_id": null})
         );
         // Simulate interruption after durable creation but before clearing the marker.
         let marker = state.join("pending-request.json");
@@ -315,22 +330,23 @@ fn check_planning(mode: Mode) {
                 "show",
                 &first.id,
                 "--planning",
-                "project-add-issue",
+                "project-add-task",
                 "--actor",
                 ACTOR,
                 "--target-project",
                 project,
                 "--area",
                 &subarea,
-                "--issue",
+                "--task",
                 &executing,
             ],
             0,
         );
+        assert_eq!(receipt["data"]["kind"], "project.add-task");
         assert_eq!(receipt["data"]["result"], added_first["data"]["result"]);
         assert_eq!(
             added_first["context"]["scope"],
-            json!({"project_id": project, "area_id": subarea, "issue_id": executing})
+            json!({"project_id": project, "area_id": subarea, "task_id": executing})
         );
         assert_eq!(
             added_first["context"]["db_commit"],
@@ -339,7 +355,7 @@ fn check_planning(mode: Mode) {
         let project_r2 = added_first["data"]["result"]["project_revision"]
             .as_str()
             .unwrap();
-        let executing_r2 = added_first["data"]["result"]["membership"]["issue_revision"]
+        let executing_r2 = added_first["data"]["result"]["membership"]["task_revision"]
             .as_str()
             .unwrap();
         assert_ne!(project_r1, project_r2);
@@ -462,7 +478,7 @@ fn check_planning(mode: Mode) {
         let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
         assert_eq!(shown["data"]["project"]["status"], "active", "{shown}");
         assert_eq!(shown["data"]["project"]["name"], NAME);
-        assert_eq!(shown["data"]["issues"]["items"], json!([executing, closed]));
+        assert_eq!(shown["data"]["tasks"]["items"], json!([executing, closed]));
         assert_eq!(
             shown["data"]["project"]["revision"],
             added_second["data"]["result"]["project_revision"]

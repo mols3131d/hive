@@ -64,8 +64,9 @@ for the executable and digest checks before a run.
 
 Sandbox owns preparation phase changes and the checked port retry selected by
 the managed fixture. New managed runs hash the sandbox and fixture construction
-modules in that order for the adapter fingerprint. Issue recovery requires the
-exact original agent invocation. Use the original checkout, configuration and
+modules in that order for the adapter fingerprint. Task recovery requires the
+exact original agent invocation. The `cli.task.replay` case creates a Task with
+`hivetask-rpi-lite` and checks its saved schema. Use the original checkout, configuration and
 installed tools to reproduce or reconcile runs with an earlier fingerprint or
 command format.
 
@@ -124,4 +125,4 @@ when verifying a diagnostic-capable installation. It compares a successful
 read and a missing Area lookup in both modes and requires recognized events
 in the enabled runs. Omit the flag for compatibility testing with older binaries.
 The managed `cli.write.denied` case separately checks that agents cannot
-list Bots or override a denied Issue approval.
+list Bots or override a denied Task approval.

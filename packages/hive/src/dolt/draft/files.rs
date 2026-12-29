@@ -40,6 +40,7 @@ impl Record {
 #[serde(rename_all = "lowercase")]
 pub(super) enum Relation {
     Area,
+    #[serde(rename = "task", alias = "issue")]
     Issue,
 }
 
@@ -70,10 +71,10 @@ impl Link {
     pub fn parse(value: &str) -> Result<Self, HiveError> {
         let (relation, id) = match value.split_once(':') {
             Some(("area", id)) if is_uuid_v7(id) => (Relation::Area, id),
-            Some(("issue", id)) if is_uuid_v7(id) => (Relation::Issue, id),
+            Some(("task", id)) if is_uuid_v7(id) => (Relation::Issue, id),
             _ => {
                 return Err(invalid(
-                    "Use area:UUID or issue:UUID with one exact lowercase UUIDv7.",
+                    "Use area:UUID or task:UUID with one exact lowercase UUIDv7.",
                 ));
             }
         };
@@ -107,6 +108,8 @@ pub(super) struct Header {
     pub request_id: String,
     pub workspace_id: String,
     pub record: Record,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<crate::task_schema::TaskSchema>,
     pub area_id: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub base: Option<Base>,
@@ -137,7 +140,8 @@ impl Draft {
     ) -> Result<Self, HiveError> {
         Ok(Self {
             header: Header {
-                version: 1,
+                version: 2,
+                schema: None,
                 request_id: new_uuid_v7(observe_time()?)?,
                 workspace_id: workspace.to_owned(),
                 record,
@@ -210,7 +214,12 @@ impl Draft {
             ));
         }
         let issue = h.record == Record::Issue;
-        if h.version != 1
+        if (h.version == 2 && issue && h.base.is_none()) != h.schema.is_some() {
+            return Err(invalid(
+                "Only a new Task draft must include an effective schema.",
+            ));
+        }
+        if !matches!(h.version, 1 | 2)
             || !is_uuid(&h.request_id)
             || !valid_title(&h.title)
             || self.body.contains('\0')
@@ -288,7 +297,24 @@ impl Draft {
         if !header.trim_start().starts_with('{') {
             return Err(malformed());
         }
+        // Decode the original bytes (including duplicate-key checks), then
+        // confine legacy aliases to v1. Never accept mixed writable dialects.
+        let raw: Value = serde_json::from_str(header).map_err(|_| malformed())?;
         let header: Header = serde_json::from_str(header).map_err(|_| malformed())?;
+        let spelling = match header.version {
+            1 if raw.get("schema").is_none() => "issue",
+            2 => "task",
+            _ => return Err(malformed()),
+        };
+        if (record == Record::Issue && raw["record"] != spelling)
+            || [&raw["link"], &raw["base"]["link"]]
+                .iter()
+                .any(|link| !link.is_null() && link["type"] != "area" && link["type"] != spelling)
+            || raw.get("schema").is_some_and(|schema| !schema.is_object())
+            || (!raw["base"].is_null() && !raw["base"].is_object())
+        {
+            return Err(malformed());
+        }
         if header.record != record || !is_uuid(&header.request_id) {
             return Err(malformed());
         }
@@ -559,6 +585,28 @@ mod tests {
         for prefix in ["project", "resource", "directive", "claim", "unknown"] {
             assert!(Link::parse(&format!("{prefix}:{AREA}")).is_err());
         }
+    }
+
+    #[test]
+    fn draft_versions_do_not_mix_legacy_and_public_task_links() {
+        let link = Link::parse(&format!("task:{AREA}")).unwrap();
+        assert!(Link::parse(&format!("issue:{AREA}")).is_err());
+        let draft = Draft::new(
+            Record::Artifact,
+            WORKSPACE,
+            AREA,
+            "report",
+            "Synthetic",
+            Some(link),
+        )
+        .unwrap();
+        let new = draft.encode().unwrap();
+        let old = new.replace(r#""version": 2"#, r#""version": 1"#);
+        let parse = |text: &str| Draft::parse(text.as_bytes(), Record::Artifact);
+        assert!(parse(&new).is_ok());
+        assert!(parse(&old).is_err());
+        assert!(parse(&new.replace("task", "issue")).is_err());
+        assert!(parse(&old.replace("task", "issue")).is_ok());
     }
 
     #[test]

@@ -9,7 +9,7 @@ fn run_view(fixture: &Fixture, view: &str, options: &[&str], exit: i32) -> Value
     let port = fixture.port.to_string();
     let mut args = vec![
         "--json",
-        "issue",
+        "task",
         view,
         "--workspace-id",
         &workspace,
@@ -28,7 +28,7 @@ fn run_view(fixture: &Fixture, view: &str, options: &[&str], exit: i32) -> Value
     );
     assert!(output.stderr.is_empty(), "{report}");
     assert_eq!(report["schema_version"], 2);
-    assert_eq!(report["command"], format!("issue {view}"));
+    assert_eq!(report["command"], format!("task {view}"));
     assert_eq!(report["context"]["db_commit"], before.0);
     if exit == 0 {
         assert_eq!(report["data"]["observed_revision"], before.0);
@@ -181,7 +181,7 @@ fn issue_readiness_uses_exact_committed_scopes_and_filters_before_paging() {
             &json!(["INVALID_AREA_ANCESTRY"]),
             &json!(["INVALID_AREA_ANCESTRY"]),
             &json!(["INVALID_PREREQUISITE"]),
-            &json!(["INVALID_ISSUE_METADATA"]),
+            &json!(["INVALID_TASK_METADATA"]),
         ]
     );
     assert_eq!(numbers(&run("ready", &["--area", &child], 0)), [4, 6]);

@@ -102,11 +102,11 @@ assert.ok(
 );
 invoke("clean-named-beta", ["clean", "managed-beta"]);
 
-const issueReplay = ["run", "--case", "cli.issue.replay", "--synthetic-writes"];
-const afterIssueCommit = `
+const taskReplay = ["run", "--case", "cli.task.replay", "--synthetic-writes"];
+const afterTaskCommit = `
   const put = Store.prototype.put;
   Store.prototype.put = function(path, record, ...args) {
-    if (basename(path) === "exit.json" && dirname(path).endsWith("-issue-create") && record.process_exit === 0) process.exit(75);
+    if (basename(path) === "exit.json" && dirname(path).endsWith("-task-create") && record.process_exit === 0) process.exit(75);
     return put.call(this, path, record, ...args);
   };
 `;
@@ -114,8 +114,8 @@ const afterIssueCommit = `
 const crashed = runKey(
   invoke(
     "after-commit-before-exit",
-    [...issueReplay, "--slot", "a=interrupted-issue"],
-    { expected: 75, hook: afterIssueCommit },
+    [...taskReplay, "--slot", "a=interrupted-task"],
+    { expected: 75, hook: afterTaskCommit },
   ),
 );
 const interrupted = report("interrupted-report", crashed);
@@ -128,9 +128,9 @@ invoke(
   [
     "run",
     "--case",
-    "cli.issue.replay",
+    "cli.task.replay",
     "--slot",
-    "a=interrupted-issue",
+    "a=interrupted-task",
     "--synthetic-writes",
   ],
   { expected: 1 },
@@ -199,29 +199,29 @@ const fresh = runKey(
     "--from",
     crashed,
     "--case",
-    "cli.issue.replay",
+    "cli.task.replay",
     "--synthetic-writes",
   ]),
 );
 const freshIntent = json(
   join(
     folder(fresh),
-    "cases/cli.issue.replay/default/attempt-0001/write-intent.json",
+    "cases/cli.task.replay/default/attempt-0001/write-intent.json",
   ),
 );
 for (const field of ["workspace_id", "area_id", "generation", "request_id"])
   assert.notEqual(freshIntent[field], receipt.intent[field]);
-invoke("clean-reconciled-sandbox", ["clean", "interrupted-issue"]);
+invoke("clean-reconciled-sandbox", ["clean", "interrupted-task"]);
 
 const freshCrash = runKey(
-  invoke("fresh-issue-commit-interrupted", issueReplay, {
+  invoke("fresh-task-commit-interrupted", taskReplay, {
     expected: 75,
     hook:
-      afterIssueCommit +
+      afterTaskCommit +
       `
       const begin = Store.prototype.beginRecord;
       Store.prototype.beginRecord = function(path, record, ...args) {
-        if (basename(path) === "invocation.json" && dirname(path).endsWith("-issue-create")) {
+        if (basename(path) === "invocation.json" && dirname(path).endsWith("-task-create")) {
           const file = record.argv[record.argv.indexOf("--evidence-file") + 1];
           const approval = JSON.parse(fs.readFileSync(file, "utf8"));
           approval.evidence.valid_from = new Date(record.started * 1000).toISOString();
@@ -235,7 +235,7 @@ const freshCrash = runKey(
 );
 const freshAttempt = join(
   folder(freshCrash),
-  "cases/cli.issue.replay/default/attempt-0001",
+  "cases/cli.task.replay/default/attempt-0001",
 );
 const freshWrite = join(freshAttempt, "write-intent.json");
 const originalWrite = read(freshWrite);
@@ -245,7 +245,7 @@ for (const key of ["fingerprint", "body_sha256"]) {
     JSON.stringify({ ...JSON.parse(originalWrite), [key]: "0".repeat(64) }),
   );
   const [rejected] = JSON.parse(
-    invoke(`fresh-issue-invalid-${key}`, ["reconcile", freshCrash], {
+    invoke(`fresh-task-invalid-${key}`, ["reconcile", freshCrash], {
       expected: 1,
     }),
   );
@@ -256,14 +256,14 @@ for (const key of ["fingerprint", "body_sha256"]) {
 fs.writeFileSync(freshWrite, originalWrite);
 const invocationPath = join(
   freshAttempt,
-  "steps/001-issue-create/invocation.json",
+  "steps/001-task-create/invocation.json",
 );
 const originalInvocation = read(invocationPath);
 const freshInvocation = JSON.parse(originalInvocation);
 assert.deepEqual(freshInvocation.argv.slice(1, 5), [
   "--json",
   "--agent",
-  "issue",
+  "task",
   "create",
 ]);
 fs.writeFileSync(
@@ -275,7 +275,7 @@ fs.writeFileSync(
 );
 try {
   const [changedCaller] = JSON.parse(
-    invoke("fresh-issue-changed-caller", ["reconcile", freshCrash], {
+    invoke("fresh-task-changed-caller", ["reconcile", freshCrash], {
       expected: 1,
     }),
   );
@@ -293,12 +293,12 @@ const bodyPath =
 const originalBody = fs.readFileSync(bodyPath);
 fs.writeFileSync(bodyPath, "different synthetic body");
 const [badBody] = JSON.parse(
-  invoke("fresh-issue-altered-body", ["reconcile", freshCrash], {
+  invoke("fresh-task-altered-body", ["reconcile", freshCrash], {
     expected: 1,
   }),
 );
 assert.equal(badBody.state, "unresolved");
-assert.match(badBody.reason, /original Issue body or approval/);
+assert.match(badBody.reason, /original Task body or approval/);
 assert.ok(!info(join(folder(freshCrash), "released.json")));
 fs.writeFileSync(bodyPath, originalBody);
 const evidencePath =
@@ -308,12 +308,12 @@ const changedApproval = JSON.parse(originalApproval);
 changedApproval.evidence.fingerprint = "0".repeat(64);
 fs.writeFileSync(evidencePath, JSON.stringify(changedApproval));
 const [badApproval] = JSON.parse(
-  invoke("fresh-issue-altered-approval", ["reconcile", freshCrash], {
+  invoke("fresh-task-altered-approval", ["reconcile", freshCrash], {
     expected: 1,
   }),
 );
 assert.equal(badApproval.state, "unresolved");
-assert.match(badApproval.reason, /original Issue body or approval/);
+assert.match(badApproval.reason, /original Task body or approval/);
 assert.ok(!info(join(folder(freshCrash), "released.json")));
 fs.writeFileSync(evidencePath, originalApproval);
 
@@ -321,11 +321,11 @@ const receivedAt = Math.round(freshInvocation.started * 1000);
 const startsAfterInvocation = new Date(receivedAt + 1).toISOString();
 const endsAtInvocation = new Date(receivedAt).toISOString();
 for (const [field, value, reason] of [
-  ["authorization_ref", "", /original Issue body or approval/],
-  ["revision", "different-revision", /original Issue body or approval/],
-  ["source_ref", "different-source", /original Issue body or approval/],
-  ["bot_id", "different-bot", /original Issue body or approval/],
-  ["unexpected", true, /original Issue body or approval/],
+  ["authorization_ref", "", /original Task body or approval/],
+  ["revision", "different-revision", /original Task body or approval/],
+  ["source_ref", "different-source", /original Task body or approval/],
+  ["bot_id", "different-bot", /original Task body or approval/],
+  ["unexpected", true, /original Task body or approval/],
   ["valid_from", startsAfterInvocation, /not valid at the recorded invocation/],
   ["expires_at", endsAtInvocation, /not valid at the recorded invocation/],
   [
@@ -339,7 +339,7 @@ for (const [field, value, reason] of [
   fs.writeFileSync(evidencePath, JSON.stringify(changed));
   const [rejected] = JSON.parse(
     invoke(
-      `fresh-issue-approval-${field}-${String(value).length}`,
+      `fresh-task-approval-${field}-${String(value).length}`,
       ["reconcile", freshCrash],
       {
         expected: 1,
@@ -355,7 +355,7 @@ fs.writeFileSync(
   originalApproval.replace('"decision":', '"decision":"deny","decision":'),
 );
 const [duplicate] = JSON.parse(
-  invoke("fresh-issue-duplicate-approval", ["reconcile", freshCrash], {
+  invoke("fresh-task-duplicate-approval", ["reconcile", freshCrash], {
     expected: 1,
   }),
 );
@@ -369,12 +369,12 @@ fs.writeFileSync(
   JSON.stringify({ ...freshInvocation, started: null }),
 );
 const [missingTime] = JSON.parse(
-  invoke("fresh-issue-missing-invocation-time", ["reconcile", freshCrash], {
+  invoke("fresh-task-missing-invocation-time", ["reconcile", freshCrash], {
     expected: 1,
   }),
 );
 assert.equal(missingTime.state, "unresolved");
-assert.match(missingTime.reason, /original Issue invocation time/);
+assert.match(missingTime.reason, /original Task invocation time/);
 assert.ok(!info(join(folder(freshCrash), "released.json")));
 fs.writeFileSync(invocationPath, originalInvocation);
 
@@ -382,7 +382,7 @@ const expiresAt = Date.parse(JSON.parse(originalApproval).evidence.expires_at);
 assert.equal(expiresAt, receivedAt + 25_000);
 await delay(Math.max(0, expiresAt - Date.now() + 10));
 assert.ok(Date.now() >= expiresAt);
-invoke("fresh-issue-after-cleanup-before-release", ["reconcile", freshCrash], {
+invoke("fresh-task-after-cleanup-before-release", ["reconcile", freshCrash], {
   expected: 76,
   hook: `
     const put = Store.prototype.put;
@@ -409,7 +409,7 @@ const wrongReceipt: Array<[string, (data: Record<string, unknown>) => void]> = [
   [
     "target",
     (receipt) => {
-      (receipt.result as Record<string, unknown>).issue_id = "different-issue";
+      (receipt.result as Record<string, unknown>).task_id = "different-task";
     },
   ],
   [
@@ -430,7 +430,7 @@ for (const [field, corrupt] of wrongReceipt) {
   corrupt(altered.writes[0].receipt);
   fs.writeFileSync(priorReceipt, JSON.stringify(altered));
   const [rejected] = JSON.parse(
-    invoke(`fresh-issue-invalid-prior-${field}`, ["reconcile", freshCrash], {
+    invoke(`fresh-task-invalid-prior-${field}`, ["reconcile", freshCrash], {
       expected: 1,
     }),
   );
@@ -448,7 +448,7 @@ const priorOutput = join(priorSteps, priorInspection, "stdout");
 const originalOutput = fs.readFileSync(priorOutput);
 fs.appendFileSync(priorOutput, " ");
 const [badCapture] = JSON.parse(
-  invoke("fresh-issue-invalid-prior-capture", ["reconcile", freshCrash], {
+  invoke("fresh-task-invalid-prior-capture", ["reconcile", freshCrash], {
     expected: 1,
   }),
 );
@@ -460,40 +460,40 @@ assert.match(
 assert.ok(!info(join(folder(freshCrash), "released.json")));
 fs.writeFileSync(priorOutput, originalOutput);
 const [freshReceipt] = JSON.parse(
-  invoke("fresh-issue-commit-recovered", ["reconcile", freshCrash]),
+  invoke("fresh-task-commit-recovered", ["reconcile", freshCrash]),
 );
 assert.equal(freshReceipt.state, "committed");
 assert.equal(freshReceipt.receipt.result.number, 2);
-assert.equal(report("fresh-issue-recovery-report", freshCrash).released, true);
+assert.equal(report("fresh-task-recovery-report", freshCrash).released, true);
 
-const repeatedIssue = [...issueReplay, "--slot", "a=repeated-issue"];
-invoke("named-issue-first", repeatedIssue);
+const repeatedTask = [...taskReplay, "--slot", "a=repeated-task"];
+invoke("named-task-first", repeatedTask);
 const repeated = runKey(
-  invoke("named-issue-second-interrupted", repeatedIssue, {
+  invoke("named-task-second-interrupted", repeatedTask, {
     expected: 75,
-    hook: afterIssueCommit,
+    hook: afterTaskCommit,
   }),
 );
 const created = join(
   folder(repeated),
-  "cases/cli.issue.replay/default/attempt-0001/steps/001-issue-create/stdout",
+  "cases/cli.task.replay/default/attempt-0001/steps/001-task-create/stdout",
 );
 const recorded = json(created).data;
 assert.equal(recorded.result.number, 3);
-const savedCapture = join(proof, "named-issue-create.stdout");
+const savedCapture = join(proof, "named-task-create.stdout");
 fs.renameSync(created, savedCapture);
 const [unproven] = JSON.parse(
-  invoke("named-issue-target-unavailable", ["reconcile", repeated], {
+  invoke("named-task-target-unavailable", ["reconcile", repeated], {
     expected: 1,
   }),
 );
 assert.equal(unproven.state, "unresolved");
 assert.match(unproven.reason, /did not identify its target/);
-assert.equal(report("named-issue-unresolved-report", repeated).released, false);
-invoke("named-issue-unresolved-slot-refused", repeatedIssue, { expected: 1 });
+assert.equal(report("named-task-unresolved-report", repeated).released, false);
+invoke("named-task-unresolved-slot-refused", repeatedTask, { expected: 1 });
 fs.renameSync(savedCapture, created);
 const [repeatedReceipt] = JSON.parse(
-  invoke("named-issue-second-recovered", ["reconcile", repeated]),
+  invoke("named-task-second-recovered", ["reconcile", repeated]),
 );
 assert.equal(repeatedReceipt.state, "committed");
 assert.equal(repeatedReceipt.intent.request_id, recorded.request_id);
@@ -502,10 +502,10 @@ assert.equal(
   recorded.confirmed_commit,
 );
 assert.deepEqual(repeatedReceipt.receipt.result, recorded.result);
-const repeatedReport = report("named-issue-recovery-report", repeated);
+const repeatedReport = report("named-task-recovery-report", repeated);
 assert.equal(repeatedReport.released, true);
 assert.equal(repeatedReport.cases[0].steps[0].exit.process_exit, "unobserved");
-invoke("clean-named-repeated-issue", ["clean", "repeated-issue"]);
+invoke("clean-named-repeated-task", ["clean", "repeated-task"]);
 
 const clearCrash = runKey(
   invoke("after-A-delete-before-confirmation", smoke, {
@@ -642,7 +642,7 @@ const broken = runKey(
   const write = io.write;
   let first = true;
   io.write = (fd, buffer, offset, length, ...args) => {
-    if (fs.readlinkSync('/proc/self/fd/' + fd).endsWith('-issue-saved/stdout')) {
+    if (fs.readlinkSync('/proc/self/fd/' + fd).endsWith('-task-saved/stdout')) {
       if (!first) return 0;
       first = false;
       length = Math.min(length, 100);
@@ -672,7 +672,7 @@ const malformedRead = runKey(
         const append = Store.prototype.append;
         Store.prototype.append = function(fd, chunk, ...args) {
           const path = fs.readlinkSync('/proc/self/fd/' + fd);
-          if (path.includes('/cases/cli.scope.partial/') && path.endsWith('-issue-saved/stdout')) {
+          if (path.includes('/cases/cli.scope.partial/') && path.endsWith('-task-saved/stdout')) {
             chunk[0] = 0x21;
           }
           return append.call(this, fd, chunk, ...args);

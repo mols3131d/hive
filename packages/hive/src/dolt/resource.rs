@@ -17,6 +17,7 @@ pub(super) const SUMMARY_COLUMNS: &str = "r.id, r.kind, r.name, r.revision";
 enum Scope<'a> {
     All,
     Area(&'a str),
+    #[serde(rename = "task")]
     Issue(&'a str),
 }
 
@@ -39,13 +40,13 @@ pub(super) fn list_selected(
         (false, None, None) => {
             return Err(DoltFailure::without_context(HiveError::new(
                 ErrorCode::InvalidArgument,
-                "Select one scope with --all, --area, or --issue.",
+                "Select one scope with --all, --area, or --task.",
             )));
         }
         _ => {
             return Err(DoltFailure::without_context(HiveError::new(
                 ErrorCode::AmbiguousScope,
-                "Select only one of --all, --area, or --issue.",
+                "Select only one of --all, --area, or --task.",
             )));
         }
     };

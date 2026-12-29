@@ -310,42 +310,68 @@ test("handoff summaries require the complete original phase and exits", async (t
   }
 });
 
-test("handoff Issue reads require exact membership, scope and current state", async () => {
-  const { checkIssue } = await import("./handoff-evidence.ts");
+test("Task approval uses the public operation and a schema-bound v3 fingerprint", async () => {
+  const { syntheticCreateInput } = await import("../src/execution/fixture.ts");
+  const input = syntheticCreateInput(
+    "/synthetic",
+    "task",
+    "request",
+    "workspace",
+    "area",
+  );
+  assert.deepEqual(input.args.slice(0, 2), ["task", "create"]);
+  assert.deepEqual(input.args.slice(-4), [
+    "--type",
+    "task",
+    "--builtin",
+    "hivetask-rpi-lite",
+  ]);
+  assert.equal(input.approval.operation, "task.create");
+  // Independent compact JSON vector with the stored issue.create operation,
+  // absent acceptance and the ordered Lite documents and Skill.
+  assert.equal(
+    input.fingerprint,
+    "112082503d0b6d3cfb90b459568e5432cb381ef09aca05b4580d3057d2d0af77",
+  );
+  assert.equal(input.approval.fingerprint, input.fingerprint);
+});
+
+test("handoff Task reads require exact membership, scope and current state", async () => {
+  const { checkTask } = await import("./handoff-evidence.ts");
   const brief = {
     workspace_id: "workspace",
     db_commit: "current",
     area_id: "area",
     project_id: "project",
-    issue_id: "issue",
+    task_id: "task",
     revision: "revision",
   };
   const context = {
     workspace_id: "workspace",
     db_commit: "current",
-    scope: "issue",
+    scope: "task",
   };
-  const issue = {
-    id: "issue",
+  const task = {
+    id: "task",
     area_id: "area",
     revision: "revision",
     status: "todo",
   };
   const projects = { items: ["project"], truncated: false };
-  const data = { issue, projects };
-  checkIssue({ context, data }, brief);
+  const data = { task, projects };
+  checkTask({ context, data }, brief);
   for (const change of [
     { projects: { ...projects, items: ["other"] } },
     { projects: { ...projects, items: ["project", "other"] } },
     { projects: { ...projects, truncated: true } },
-    { issue: { ...issue, status: "closed" } },
-    { issue: { ...issue, revision: "stale" } },
+    { task: { ...task, status: "closed" } },
+    { task: { ...task, revision: "stale" } },
     { claim_id: "occupied" },
   ])
     assert.throws(() =>
-      checkIssue({ context, data: { ...data, ...change } }, brief),
+      checkTask({ context, data: { ...data, ...change } }, brief),
     );
   assert.throws(() =>
-    checkIssue({ context: { ...context, scope: "project" }, data }, brief),
+    checkTask({ context: { ...context, scope: "project" }, data }, brief),
   );
 });

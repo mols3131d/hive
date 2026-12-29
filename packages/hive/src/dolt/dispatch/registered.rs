@@ -153,21 +153,21 @@ pub(super) fn run(
             workspace,
             target,
             args,
-            selected_area.expect("resolved Issue Area"),
+            selected_area.expect("resolved Task Area"),
         )
         .map_err(DoltFailure::without_context),
         Command::IssueUpdate(args) => issue::update::write_resolved(
             workspace,
             target,
             args,
-            selected_area.expect("resolved Issue Area"),
+            selected_area.expect("resolved Task Area"),
         )
         .map_err(DoltFailure::without_context),
         Command::IssueNote(args) => issue::note::write_resolved(
             workspace,
             target,
             args,
-            selected_area.expect("resolved Issue Area"),
+            selected_area.expect("resolved Task Area"),
         )
         .map_err(DoltFailure::without_context),
         Command::ProjectWrite(command) => {
@@ -187,7 +187,7 @@ pub(super) fn run(
         Command::IssueTransition(command) => issue::transition::write_resolved(
             workspace,
             target,
-            selected.area_ref().expect("resolved Issue Area"),
+            selected.area_ref().expect("resolved Task Area"),
             command,
         ),
         _ => records::read(command, common, selected_area, project, source),

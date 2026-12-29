@@ -236,6 +236,8 @@ const shareableCommands = new Set([
   "issue create",
   "issue show",
   "operation show",
+  "task create",
+  "task show",
   "workspace doctor",
   "workspace init",
   "workspace recover",

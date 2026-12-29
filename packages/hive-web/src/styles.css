@@ -403,10 +403,10 @@ td {
 :where(td) a:hover {
   text-decoration: underline;
 }
-.last-issue {
+.last-task {
   background: #eff6ee;
 }
-.issue-number {
+.task-number {
   color: #375d4e;
   font-variant-numeric: tabular-nums;
   font-weight: 680;

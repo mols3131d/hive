@@ -13,7 +13,7 @@ import { link, readRoute } from "./routes";
 export function writeMessage(code: string) {
   switch (code) {
     case "ALREADY_EXISTS":
-      return "이미 같은 Area 슬러그 또는 Issue 소속이 있습니다.";
+      return "이미 같은 Area 슬러그 또는 Task 소속이 있습니다.";
     case "STALE_REVISION":
       return "대상이 변경되었습니다. 조회를 갱신한 뒤 다시 선택해 주세요.";
     case "INVALID_TRANSITION":
@@ -53,7 +53,7 @@ export function planningMessage(
 ) {
   if (result.kind === "area") return "Area를 만들었습니다.";
   if (result.kind === "project") return "Project를 만들었습니다.";
-  return "기존 Issue를 Project에 추가했습니다. 소유 Area는 유지됩니다.";
+  return "기존 Task를 Project에 추가했습니다. 소유 Area는 유지됩니다.";
 }
 
 const pendingSchema = z.object({ id: requestId.nullable() });
@@ -248,12 +248,12 @@ export function usePlanning(
         location.hash === originalRoute
       ) {
         const route = readRoute(originalRoute);
-        const viewingAddedIssue =
+        const viewingAddedTask =
           status.kind === "membership" &&
-          route.view === "issues" &&
+          route.view === "tasks" &&
           route.id &&
           route.query.get("project") === status.record;
-        const destination = viewingAddedIssue
+        const destination = viewingAddedTask
           ? originalRoute
           : planningLink(status, originalRoute);
         if (destination !== originalRoute) location.hash = destination;
@@ -272,10 +272,10 @@ export function usePlanning(
 
 export function PlanningNotice({
   controller,
-  issueNumber,
+  taskNumber,
 }: {
   controller: ReturnType<typeof usePlanning>;
-  issueNumber?: number;
+  taskNumber?: number;
 }) {
   const { status, busy, error, check, dismiss, recheckPending } = controller;
   if (!status && !error) return null;
@@ -300,15 +300,15 @@ export function PlanningNotice({
           <div className="planning-actions">
             {status.state === "confirmed" &&
               !status.runtimePending &&
-              issueNumber && (
+              taskNumber && (
                 <a
                   className="button secondary"
-                  href={link(`issues/${issueNumber}`, {
+                  href={link(`tasks/${taskNumber}`, {
                     project: status.record,
                     from: planningLink(status, location.hash),
                   })}
                 >
-                  추가된 Issue 열기
+                  추가된 Task 열기
                 </a>
               )}
             {status.state === "unknown" ? (

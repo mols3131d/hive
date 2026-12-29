@@ -535,7 +535,7 @@ fn validates_committed_issue_number_counter() {
     commit(&mut admin);
     assert_only_diagnostic(
         &fixture.check(4, &mut admin),
-        "INVALID_ISSUE_COUNTER",
+        "INVALID_TASK_COUNTER",
         "workspace_counters",
         &[],
     );
@@ -550,7 +550,7 @@ fn validates_committed_issue_number_counter() {
         commit(&mut admin);
         assert_only_diagnostic(
             &fixture.check(4, &mut admin),
-            "INVALID_ISSUE_COUNTER",
+            "INVALID_TASK_COUNTER",
             "workspace_counters",
             &[],
         );
@@ -579,7 +579,7 @@ fn validates_committed_issue_number_counter() {
         commit(&mut admin);
         let report = fixture.check(exit, &mut admin);
         if exit == 4 {
-            assert_only_diagnostic(&report, "INVALID_ISSUE_COUNTER", "workspace_counters", &[]);
+            assert_only_diagnostic(&report, "INVALID_TASK_COUNTER", "workspace_counters", &[]);
         }
     }
 
@@ -600,7 +600,7 @@ fn validates_committed_issue_number_counter() {
     commit(&mut admin);
     assert_only_diagnostic(
         &fixture.check(4, &mut admin),
-        "INVALID_ISSUE_COUNTER",
+        "INVALID_TASK_COUNTER",
         "workspace_counters",
         &[],
     );
@@ -621,8 +621,8 @@ fn rejects_noncanonical_issue_values_with_case_insensitive_collation() {
 
     for (status, kind, diagnostic) in [
         ("in-progress", "task", "INVALID_CLAIM_STATE"),
-        ("todo", "TASK", "INVALID_ISSUE_TYPE"),
-        ("IN-PROGRESS", "task", "INVALID_ISSUE_STATUS"),
+        ("todo", "TASK", "INVALID_TASK_TYPE"),
+        ("IN-PROGRESS", "task", "INVALID_TASK_STATUS"),
     ] {
         admin
             .exec_drop(
@@ -769,7 +769,7 @@ fn validates_committed_dolt_records_without_writes() {
             "INVALID_ID",
             "AREA_CYCLE",
             "INVALID_CLAIM_STATE",
-            "ISSUE_PARENT_CYCLE",
+            "TASK_PARENT_CYCLE",
             "PREREQUISITE_CYCLE"
         ]
     );

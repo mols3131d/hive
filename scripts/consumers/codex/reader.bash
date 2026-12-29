@@ -11,7 +11,7 @@ hive_bind_reader() {
 hive_read() (
     set +x
     case "${1-} ${2-}" in
-        'workspace status'|'workspace doctor'|'context resolve'|'issue show'|'issue ready'|'issue blocked'|'operation show') ;;
+        'workspace status'|'workspace doctor'|'context resolve'|'task show'|'task ready'|'task blocked'|'operation show') ;;
         *)
             printf '%s\n' 'Choose a supported Hive inspection command.' >&2
             return 2
@@ -23,7 +23,7 @@ hive_read() (
     fi
     local group=$1 action=$2 arg password
     local -a workspace=()
-    if [[ $group != issue ]]; then
+    if [[ $group != task ]]; then
         workspace=(--workspace "${hive_reader_binding[1]}")
     fi
     shift 2

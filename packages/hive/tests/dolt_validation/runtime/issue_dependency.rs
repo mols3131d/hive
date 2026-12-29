@@ -32,7 +32,7 @@ impl Edit {
         let grant = |(area, issue, revision): &(String, String, String), evidence_id| {
             let now = fixture_now();
             json!({
-                "endpoint": {"area_id": area, "issue_id": issue, "expected_issue_revision": revision},
+                "endpoint": {"area_id": area, "task_id": issue, "expected_task_revision": revision},
                 "decision": "allow", "evidence_id": evidence_id,
                 "revision": "r1", "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
                 "valid_from": fixture_timestamp(now - time::Duration::hours(1)),
@@ -43,10 +43,10 @@ impl Edit {
         let evidence = json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": operation, "workspace_id": workspace,
+                "version": 1, "operation": format!("task.{leaf}"), "workspace_id": workspace,
                 "request_id": request, "fingerprint": fingerprint, "actor_ref": ACTOR,
                 "authorization_ref": "fixture-dependency-authorization",
-                "issue": grant(&endpoints[0], "fixture-dependent-evidence"),
+                "task": grant(&endpoints[0], "fixture-dependent-evidence"),
                 "prerequisite": grant(&endpoints[1], "fixture-prerequisite-evidence"),
             }
         });
@@ -66,7 +66,7 @@ impl Edit {
         let file = root.join(format!("dependency-{}.json", self.request));
         fs::write(&file, self.evidence.to_string()).unwrap();
         [
-            "issue",
+            "task",
             self.leaf,
             issue,
             prereq,
@@ -141,7 +141,7 @@ pub(super) fn exercise(
     };
     let edit = |edit: &Edit, exit| {
         let (code, report) = submit(&edit.args(root, port));
-        assert_eq!(report["command"], format!("issue {}", edit.leaf));
+        assert_eq!(report["command"], format!("task {}", edit.leaf));
         assert_eq!(code, exit, "{report}");
         report
     };
@@ -156,7 +156,7 @@ pub(super) fn exercise(
     ];
     let expected_scope = json!({
         "area_id": endpoints[0].0,
-        "issue_id": issue,
+        "task_id": issue,
         "prerequisite_area_id": endpoints[1].0,
         "prerequisite_id": prereq,
     });
@@ -181,8 +181,12 @@ pub(super) fn exercise(
     denied.evidence["evidence"]
         .as_object_mut()
         .unwrap()
-        .remove("issue");
+        .remove("task");
     assert_eq!(edit(&denied, 7)["error"]["code"], "AUTHORITY_UNVERIFIED");
+    // Reject mixed nested keys even when both selectors identify the same work.
+    let mut mixed = Edit::new("remove-dependency", 151, endpoints.clone());
+    mixed.evidence["evidence"]["task"]["endpoint"]["issue_id"] = json!(issue);
+    assert_eq!(edit(&mixed, 7)["error"]["code"], "AUTHORITY_UNVERIFIED");
     let mut wrong_area = endpoints.clone();
     wrong_area[1].0 = id(3);
     assert_eq!(
@@ -208,12 +212,12 @@ pub(super) fn exercise(
 
     let removed = edit(&remove, 0);
     assert_eq!(removed["data"]["outcome"], "confirmed");
-    assert_eq!(removed["data"]["kind"], "issue.remove-dependency");
+    assert_eq!(removed["data"]["kind"], "task.remove-dependency");
     assert_eq!(removed["context"]["scope"], expected_scope);
     let result = &removed["data"]["result"];
-    assert_eq!(result["issue_id"], issue);
+    assert_eq!(result["task_id"], issue);
     assert_eq!(result["prerequisite_id"], prereq);
-    for (index, key) in [(0, "issue_revision"), (1, "prerequisite_revision")] {
+    for (index, key) in [(0, "task_revision"), (1, "prerequisite_revision")] {
         let (_, endpoint, old_revision) = &endpoints[index];
         let actual = revision(&mut reader, endpoint);
         assert_ne!(actual, *old_revision);
@@ -256,13 +260,13 @@ pub(super) fn exercise(
     assert!(!marker.exists());
     let added = edit(&add, 0);
     assert_eq!(added["data"]["outcome"], "confirmed");
-    assert_eq!(added["data"]["kind"], "issue.add-dependency");
+    assert_eq!(added["data"]["kind"], "task.add-dependency");
     assert_eq!(added["context"]["scope"], expected_scope);
     assert_eq!(present(&mut reader), 1);
     let added_state = storage_state(&mut reader);
     let replay = edit(&remove, 0);
     assert_eq!(replay["data"]["outcome"], "replayed");
-    assert_eq!(replay["data"]["kind"], "issue.remove-dependency");
+    assert_eq!(replay["data"]["kind"], "task.remove-dependency");
     assert_eq!(replay["context"]["scope"], expected_scope);
     assert_eq!(replay["data"]["result"], *result);
     assert_eq!(replay["data"]["confirmed_commit"], removed_state.0);
@@ -300,7 +304,7 @@ pub(super) fn exercise(
     );
     let replay = edit(&add, 0);
     assert_eq!(replay["data"]["outcome"], "replayed");
-    assert_eq!(replay["data"]["kind"], "issue.add-dependency");
+    assert_eq!(replay["data"]["kind"], "task.add-dependency");
     assert_eq!(replay["context"]["scope"], expected_scope);
     assert_eq!(replay["data"]["result"], added["data"]["result"]);
 
@@ -326,7 +330,7 @@ pub(super) fn exercise(
             (
                 id(3),
                 issue.clone(),
-                added["data"]["result"]["issue_revision"]
+                added["data"]["result"]["task_revision"]
                     .as_str()
                     .unwrap()
                     .to_owned(),
@@ -376,7 +380,7 @@ pub(super) fn exercise(
         "INSERT INTO issue_dependencies VALUES ('{issue}', '{prereq}');
          UPDATE issues SET revision = '{}', updated_at = '{timestamp}' WHERE id = '{issue}';
          UPDATE issues SET revision = '{}', updated_at = '{timestamp}' WHERE id = '{prereq}';",
-        forged_result["issue_revision"].as_str().unwrap(),
+        forged_result["task_revision"].as_str().unwrap(),
         forged_result["prerequisite_revision"].as_str().unwrap(),
     );
     let insert_receipt = |base: &str| {
@@ -498,7 +502,7 @@ pub(super) fn exercise(
     );
     let mut b_endpoint = endpoint(b);
     let mut c_endpoint = endpoint(c);
-    b_endpoint.2 = removed["data"]["result"]["issue_revision"]
+    b_endpoint.2 = removed["data"]["result"]["task_revision"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -518,7 +522,7 @@ pub(super) fn exercise(
     );
     let mut b_endpoint = endpoint(b);
     let mut c_endpoint = endpoint(c);
-    b_endpoint.2 = readded["data"]["result"]["issue_revision"]
+    b_endpoint.2 = readded["data"]["result"]["task_revision"]
         .as_str()
         .unwrap()
         .to_owned();

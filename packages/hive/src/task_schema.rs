@@ -36,10 +36,11 @@ impl TaskSchema {
             return Err(INVALID);
         }
         let schema: Self = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        schema.validate()
+        schema.validate()?;
+        Ok(schema)
     }
 
-    pub(crate) fn validate(self) -> Result<Self, &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if !identifier(&self.name) {
             return Err("Supply a valid Task schema name.");
         }
@@ -62,6 +63,6 @@ impl TaskSchema {
         {
             return Err("The effective Task schema must fit in a 64 KiB JSON file.");
         }
-        Ok(self)
+        Ok(())
     }
 }

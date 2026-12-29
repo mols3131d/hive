@@ -210,7 +210,7 @@ pub(super) fn validate(
             "MISSING_REFERENCE",
             "task_artifacts",
             &[&issue, &artifact],
-            "The direct Issue link for this named Artifact is missing.",
+            "The direct Task link for this named Artifact is missing.",
         );
     }
     directives::validate(snapshot, area_ids, &project_ids, diagnostics)

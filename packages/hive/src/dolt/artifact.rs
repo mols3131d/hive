@@ -91,14 +91,14 @@ impl<'a> Scope<'a> {
     fn parse(value: &'a str) -> Result<Self, HiveError> {
         let error = || {
             argument(
-                "Use area, project, issue, or resource followed by a colon and an exact lowercase UUIDv7.",
+                "Use area, project, task, or resource followed by a colon and an exact lowercase UUIDv7.",
             )
         };
         let (kind, id) = value.split_once(':').ok_or_else(error)?;
         let kind = match kind {
             "area" => ScopeKind::Area,
             "project" => ScopeKind::Project,
-            "issue" => ScopeKind::Issue,
+            "task" => ScopeKind::Issue,
             "resource" => ScopeKind::Resource,
             _ => return Err(error()),
         };
@@ -444,6 +444,17 @@ fn cursor_after<'a>(cursor: &'a str, binding: &Value) -> Result<&'a str, HiveErr
 #[cfg(test)]
 mod tests {
     use super::{Scope, ScopeKind, verify_coverage};
+
+    #[test]
+    fn task_scope_selects_the_stored_work_record() {
+        let id = "01900000-0000-7000-8000-00000000000a";
+        let selector = format!("task:{id}");
+        let scope = Scope::parse(&selector).unwrap();
+        assert!(scope.kind == ScopeKind::Issue);
+        assert_eq!(scope.id, id);
+        assert!(Scope::parse(&format!("issue:{id}")).is_err());
+        assert!(Scope::parse("task:#1").is_err());
+    }
 
     #[test]
     fn coverage_requires_every_exact_link_and_allows_standalone() {

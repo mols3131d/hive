@@ -4,64 +4,64 @@ description: "Review Hive Web task coverage, navigation options, proposed Hive i
 
 # Hive Web MVP design
 
-A developer adds an existing Issue to a Project, reads a linked report and
+A developer adds an existing Task to a Project, reads a linked report and
 returns to the same list. They should be able to finish in a standalone
 browser or an embedded IDE or ADE browser without copying identifiers or
 opening a terminal. See the [product brief](../../packages/hive-web/PRODUCT.md)
 and [#181](https://github.com/mols3131d/hive-system/issues/181).
 
 Start with synthetic records. The first MVP uses Home for work status and
-resuming work. Developers can add existing Issues to Projects and read
-linked records. A dedicated agent proposal review screen and new Issue
+resuming work. Developers can add existing Tasks to Projects and read
+linked records. A dedicated agent proposal review screen and new Task
 creation are outside the first release.
 
 ## Tasks and current CLI coverage
 
-| Developer task                        | CLI baseline                                                                                         | What the browser must preserve                                                                                                     |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Check the workspace and explore Areas | [Configured selection](dolt-workspace-contract.md#configured-record-commands), `area list/tree/show` | Show the resolved workspace and Area path. Distinguish an unavailable runtime from an empty list.                                  |
-| Create a root or child Area           | `area create`                                                                                        | Supply a name and slug. Only a child requires the parent and its expected revision. Refresh the parent after creation.             |
-| Choose or create a Project            | `project list/show/create`                                                                           | Create by name. Distinguish equally named Projects and bind the selection to the exact record.                                     |
-| Find an Issue                         | `issue list/show`                                                                                    | Filter by status, type, priority or label. Open an exact number within the workspace.                                              |
-| Add an existing Issue                 | `project add-issue`                                                                                  | Select an active Project and an Issue with its owning Area. Check both record revisions. Preserve the owner and other memberships. |
-| Read a report                         | `artifact list/show`                                                                                 | List metadata for one direct scope. Request the body only when opened and cover every direct link required by Hive.                |
+| Developer task                        | CLI baseline                                                                                         | What the browser must preserve                                                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Check the workspace and explore Areas | [Configured selection](dolt-workspace-contract.md#configured-record-commands), `area list/tree/show` | Show the resolved workspace and Area path. Distinguish an unavailable runtime from an empty list.                                |
+| Create a root or child Area           | `area create`                                                                                        | Supply a name and slug. Only a child requires the parent and its expected revision. Refresh the parent after creation.           |
+| Choose or create a Project            | `project list/show/create`                                                                           | Create by name. Distinguish equally named Projects and bind the selection to the exact record.                                   |
+| Find a Task                           | `task list/show`                                                                                     | Filter by status, type, priority or label. Open an exact number within the workspace.                                            |
+| Add an existing Task                  | `project add-task`                                                                                   | Select an active Project and a Task with its owning Area. Check both record revisions. Preserve the owner and other memberships. |
+| Read a report                         | `artifact list/show`                                                                                 | List metadata for one direct scope. Request the body only when opened and cover every direct link required by Hive.              |
 
-The [CLI workflow](../guides/getting-started.md) also supports Issue lifecycle
+The [CLI workflow](../guides/getting-started.md) also supports Task lifecycle
 actions and Artifact authoring. Defer these and Project slug assignment.
-Removing a membership or moving an Issue between Areas would require new
+Removing a membership or moving a Task between Areas would require new
 Hive operations. Keep workspace setup and runtime administration separate.
 
-### Find an existing Issue
+### Find an existing Task
 
 The picker must look outside the target Project to find candidates. In a
 newly created, empty Area, offer to browse another Area. Creating the Area
-leaves existing Issues in their owning Areas. If the entire workspace is
-empty, explain that the first Issue can be created through the CLI.
+leaves existing Tasks in their owning Areas. If the entire workspace is
+empty, explain that the first Task can be created through the CLI.
 
 ## Navigation
 
-Use the Area tree and Project list as independent ways into the same Issue
+Use the Area tree and Project list as independent ways into the same Task
 detail. Show the owning Area separately from Project memberships. An Area
-lists its direct Issues. A Project spans Areas. Apply their intersection only
+lists its direct Tasks. A Project spans Areas. Apply their intersection only
 when the developer selects both filters.
 
-1. Open a Project and choose **Add existing Issue**. Browse an Area, select
-   an Issue and check its owner and destination before adding it.
-2. After confirmation, refresh the Project's Issue list. Keep filters intact
-   and offer **Open Issue** even when the new member falls outside the filter.
-3. Read the Issue body and acceptance criteria. Open a directly linked
-   Artifact from its metadata. Keep Area documents distinct from Issue links.
-4. Back returns to the Issue at the document link. Back again returns to the
+1. Open a Project and choose **Add existing Task**. Browse an Area, select
+   a Task and check its owner and destination before adding it.
+2. After confirmation, refresh the Project's Task list. Keep filters intact
+   and offer **Open Task** even when the new member falls outside the filter.
+3. Read the Task body and acceptance criteria. Open a directly linked
+   Artifact from its metadata. Keep Area documents distinct from Task links.
+4. Back returns to the Task at the document link. Back again returns to the
    originating list with its filters, selected row, scroll and keyboard focus.
 
 ### Reading a report with multiple links
 
-An Issue can list a report that also links to a Resource. The
+A Task can list a report that also links to a Resource. The
 [Artifact reader](../../packages/hive/src/dolt/artifact.rs) checks every
 direct link before returning the body. Neither the list nor a denial
-identifies missing scopes. Start with the selected Issue. If Hive denies the body,
+identifies missing scopes. Start with the selected Task. If Hive denies the body,
 keep only permitted metadata and let the developer explicitly select
-additional Areas, Projects, Issues or Resources from records they can
+additional Areas, Projects, Tasks or Resources from records they can
 independently browse. For example, let them choose a Resource from
 `resource list` in an explicitly selected Area. Retry the read only on
 their request. Never infer links or automatically add scopes.
@@ -71,7 +71,7 @@ or Hive still denies access, keep the body hidden and preserve Back.
 ### Layout and return path
 
 On wide screens, keep the list beside the detail and show the document
-alongside the Issue when space permits. In a narrow panel, give each step
+alongside the Task when space permits. In a narrow panel, give each step
 the full width and keep Back and the current scope visible. No step requires
 a pop-up. Keep navigable selections and shareable filters in the URL and
 transient focus and scroll positions in navigation state. On reload, recheck
@@ -84,17 +84,17 @@ Home answers two questions in the first viewport. What is happening in the
 selected scope, and where can the developer start a task?
 
 - **Work status.** Show the current workspace and selected scope above
-  a compact Issue status summary. Link each displayed status to the
-  correspondingly filtered Issue list. Count only a complete result for
+  a compact Task status summary. Link each displayed status to the
+  correspondingly filtered Task list. Count only a complete result for
   that scope from one snapshot. With a partial result, show a labelled list
-  of visible Issues and a link to continue browsing. Keep loading, empty
+  of visible Tasks and a link to continue browsing. Keep loading, empty
   and unavailable states distinct.
 - **Everyday actions.** Provide direct entry points for creating an Area,
-  creating a Project, and adding an existing Issue to a Project. When there
-  is no selected Project, choose the destination before choosing the Issue.
-  Keep Issue and Artifact browsing available from the main navigation.
+  creating a Project, and adding an existing Task to a Project. When there
+  is no selected Project, choose the destination before choosing the Task.
+  Keep Task and Artifact browsing available from the main navigation.
 - **Resume work.** Show a still-authorized previous selection when it is
-  available. When there is no previous selection, offer Issue browsing.
+  available. When there is no previous selection, offer Task browsing.
 - **Narrow panels.** Keep the scope and essential status visible near the
   top, followed by the everyday actions. Stack sections and let action
   labels wrap. Leave detailed lists further down the page.
@@ -113,16 +113,16 @@ Home and the lists use a committed snapshot. Detail requests and subsequent
 pages must match it. Reload after an external change. The launcher accepts up to
 ten pages of 100 records per list and reports when that limit is reached.
 
-- Project views page through `issue list --project PROJECT --project-only`.
-  The launcher verifies the effective Project scope on every page. The Issue
-  picker filters the operator's workspace Issue list by owning Area and omits
-  members of the selected Project. Changing a Project never moves an Issue.
-- Issue bodies and their directly linked Artifact metadata load on demand. The
-  Artifact read starts with the selected Issue. When Hive denies a read, the
+- Project views page through `task list --project PROJECT --project-only`.
+  The launcher verifies the effective Project scope on every page. The Task
+  picker filters the operator's workspace Task list by owning Area and omits
+  members of the selected Project. Changing a Project never moves a Task.
+- Task bodies and their directly linked Artifact metadata load on demand. The
+  Artifact read starts with the selected Task. When Hive denies a read, the
   user can choose additional Areas, Projects, or Resources independently listed
   by Hive. The denial does not reveal the missing scopes or document body.
 - Setting an operator reference at launch enables three guarded writes. Hive
-  executes `area create --direct`, `project create`, or `project add-issue`.
+  executes `area create --direct`, `project create`, or `project add-task`.
   The launcher sends the original parent revision or both membership revisions
   when applicable. The synthetic demo preserves local writes for UI testing.
 - The launcher stores the exact request and Hive's preview fingerprint in private local state before dispatch.
@@ -137,17 +137,17 @@ ten pages of 100 records per list and reports when that limit is reached.
 
 The table uses pseudocode for adapter messages in one synthetic
 session. Letters stand for fictional record IDs, snapshots and revisions.
-The adapter resolves Issue number 42 to its exact ID before the write.
+The adapter resolves Task number 42 to its exact ID before the write.
 
-| Task                                  | Request                                                                               | Example result                                                       |
-| ------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Browse candidates                     | `issue.list {area: A, status: backlog}`                                               | Scope A, snapshot S1, Issue 42 at I3, no next page                   |
-| Check destination                     | `project.show {project: P}`                                                           | Active Project P at P7                                               |
-| Recheck selection                     | `issue.show {issue: 42}`                                                              | Owner A, revision I3, linked report D                                |
-| Add membership                        | `project.add-issue {request: R, project: P, issue: 42, owner: A, expected: [P7, I3]}` | Confirmed R at S2, Project P8, Issue I4, owner A                     |
-| Check R after a lost response         | `lookup {request: R}`                                                                 | Original confirmation at S2 with P8 and I4, or an unresolved outcome |
-| Refresh members                       | `issue.list {project: P}`                                                             | Scope P, snapshot S2, Issues from A and B, next cursor C             |
-| Read a report linked only to Issue 42 | `artifact.show {artifact: D, scopes: [issue:42]}`                                     | Revision D2 and saved Markdown                                       |
+| Task                                 | Request                                                                             | Example result                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Browse candidates                    | `task.list {area: A, status: backlog}`                                              | Scope A, snapshot S1, Task 42 at I3, no next page                    |
+| Check destination                    | `project.show {project: P}`                                                         | Active Project P at P7                                               |
+| Recheck selection                    | `task.show {task: 42}`                                                              | Owner A, revision I3, linked report D                                |
+| Add membership                       | `project.add-task {request: R, project: P, task: 42, owner: A, expected: [P7, I3]}` | Confirmed R at S2, Project P8, Task I4, owner A                      |
+| Check R after a lost response        | `lookup {request: R}`                                                               | Original confirmation at S2 with P8 and I4, or an unresolved outcome |
+| Refresh members                      | `task.list {project: P}`                                                            | Scope P, snapshot S2, Tasks from A and B, next cursor C              |
+| Read a report linked only to Task 42 | `artifact.show {artifact: D, scopes: [task:42]}`                                    | Revision D2 and saved Markdown                                       |
 
 Before dispatch, privately retain the request ID, operation, exact inputs,
 expected revisions, actor and workspace so the launcher can reconcile the
@@ -158,7 +158,7 @@ revisions. Fetch current state separately.
 
 | Result                                                       | Browser action                                                                                                                              |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| P changed from P7 to P8 before submission (`STALE_REVISION`) | Refresh both records. If the Issue still needs adding, show the changed target and let the developer submit a new request.                  |
+| P changed from P7 to P8 before submission (`STALE_REVISION`) | Refresh both records. If the Task still needs adding, show the changed target and let the developer submit a new request.                   |
 | Already a member (`ALREADY_EXISTS`)                          | Refresh and show existing membership. Do not attribute it to this request.                                                                  |
 | Reused request ID with different inputs (`REQUEST_CONFLICT`) | Stop and check the original request. Never overwrite it with the new inputs.                                                                |
 | Denied or mismatched scope                                   | Show the reason and leave records unchanged.                                                                                                |
@@ -178,16 +178,16 @@ access before refreshing. Never resubmit a confirmed write to refresh a view.
 ## Verification plan
 
 1. **Synthetic design.** Seed two Areas, a Project with members from both
-   Areas, and a separate Issue 42 in A with a directly linked CJK report.
+   Areas, and a separate Task 42 in A with a directly linked CJK report.
    Exercise the example above. Test independent root and child Area creation,
    a new Project, an empty Area and a Project with over 25 members. Check
    Home on first visit and when returning to a still-accessible selection.
-   Verify that a status opens the right scoped list, the Issue picker asks
+   Verify that a status opens the right scoped list, the Task picker asks
    for a destination if needed, and a partial result never shows a total.
 2. **Browser checks.** Follow the [host and CJK checks](hive-web-stack.md#what-to-verify)
    with the same fixtures. Verify Back twice, reload, keyboard focus and
-   access changes. Link a second report to both Issue 42 and a Resource.
-   With only the Issue selected, verify that the denial reveals neither
+   access changes. Link a second report to both Task 42 and a Resource.
+   With only the Task selected, verify that the denial reveals neither
    the body nor the missing Resource ID. Explicitly select the independently
    accessible Resource and confirm that Hive returns the same report's body
    with both scopes. Repeat without Resource access and verify metadata only.
@@ -195,7 +195,7 @@ access before refreshing. Never resubmit a confirmed write to refresh a view.
 3. **Integration after the contracts land.** Use equivalent disposable
    workspaces for CLI and browser runs. Compare scope, authority, both
    revisions, receipts and ownership. With A saved, page through P and
-   confirm members from B remain visible. With P saved, find Issue 42 before
+   confirm members from B remain visible. With P saved, find Task 42 before
    adding it. Change each revision independently between selection and
    submission. Verify stale, duplicate and denied attempts add no record or
    receipt. For each of the three required writes, drop a response after

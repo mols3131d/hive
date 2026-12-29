@@ -81,7 +81,8 @@ jobs:
             > "$workspace/hive-workspace.yml"
           "$hive" workspace doctor --help
           "$hive" workspace recover --help
-          "$hive" issue ready --help
+          "$hive" task list --help
+          "$hive" task ready --help
           "$hive" conversation import --help
           "$hive" backup restore --help
           config_report=$("$hive" --json config show --scope workspace --workspace "$workspace")
@@ -102,5 +103,5 @@ jobs:
           }
           expect_error 2 INVALID_ARGUMENT --json --workspace first workspace status --workspace second
           expect_error 2 INVALID_ARGUMENT validate --json
-          expect_error 2 INVALID_ARGUMENT --json task list
+          expect_error 2 INVALID_ARGUMENT --json issue list
           expect_error 2 INVALID_ARGUMENT --json --contract 2 workspace status

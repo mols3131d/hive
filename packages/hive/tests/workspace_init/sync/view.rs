@@ -18,8 +18,10 @@ fn summary_binds_the_committed_revision_even_when_detail_is_too_large() {
         body.resize(65_530, b'x');
         fs::write(&file, body).unwrap();
         let issue = write(&[
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--area",
             text(&area["result"]["area_id"]),
             "--type",
@@ -31,15 +33,15 @@ fn summary_binds_the_committed_revision_even_when_detail_is_too_large() {
         ]);
         device.error(
             &device.repo,
-            &["issue", "show", "#1", "--workspace", path(&root)],
+            &["task", "show", "#1", "--workspace", path(&root)],
             2,
             "CONTEXT_LIMIT",
         );
 
         let args = view_args("#1");
         let preview = a.sync(&id, "view", &args, 0);
-        let uuid = text(&issue["result"]["issue_id"]);
-        let revision = text(&issue["result"]["issue_revision"]);
+        let uuid = text(&issue["result"]["task_id"]);
+        let revision = text(&issue["result"]["task_revision"]);
         let commit = text(&issue["confirmed_commit"]);
         let fingerprint = Sha256::digest(format!("{commit}{uuid}{revision}"));
         let markdown = text(&preview["readme"]);
@@ -101,7 +103,7 @@ fn summary_validates_the_selected_issue_and_claim_without_relation_diagnostics()
     with_running(device, &root, |_| {
         let detail = device.error(
             &device.repo,
-            &["issue", "show", "#1", "--workspace", path(&root)],
+            &["task", "show", "#1", "--workspace", path(&root)],
             4,
             "CONSTRAINT_VIOLATION",
         );
@@ -144,8 +146,10 @@ fn summary_rejects_a_different_workspace_at_the_enrolled_path_before_remote_acce
         let write = |change: &[&str]| Request::preview(device, &root, change).confirm(device);
         let area = write(&["area", "create", "--slug", "trial", "--name", "Trial"]);
         write(&[
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--area",
             text(&area["result"]["area_id"]),
             "--type",
@@ -180,11 +184,11 @@ exec "$0-fixture" "$@"
         create_issue("Replacement");
         let current = device.hive(
             &device.repo,
-            &["issue", "show", "#1", "--workspace", path(&root)],
+            &["task", "show", "#1", "--workspace", path(&root)],
             0,
         );
         assert_eq!(current["context"]["workspace_id"], replacement);
-        assert_eq!(current["data"]["issue"]["title"], "Replacement");
+        assert_eq!(current["data"]["task"]["title"], "Replacement");
 
         let approved = [&args[..], &["--approve", text(&preview["approval"])]].concat();
         for request in [&args[..], &approved] {

@@ -49,7 +49,7 @@ pub(super) fn configure(cli: clap::Command, args: &[std::ffi::OsString]) -> clap
         let name = domain.get_name().to_owned();
         let domain = match name.as_str() {
             "area" => domain.about("Inspect and create Areas."),
-            "issue" => domain.about("Inspect and manage Issues."),
+            "task" => domain.about("Inspect and manage Tasks."),
             "workspace" => domain.about("Inspect workspace health and status."),
             "artifact" | "context" | "directive" | "draft" | "label" | "operation" | "project"
             | "resource" | "validate" => domain,

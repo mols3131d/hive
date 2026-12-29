@@ -25,6 +25,7 @@ pub(crate) enum Blocker {
     InvalidPrerequisite,
     ArchivedArea,
     InvalidAreaAncestry,
+    #[serde(rename = "INVALID_TASK_METADATA")]
     InvalidIssueMetadata,
 }
 
@@ -73,7 +74,7 @@ impl Readiness {
             _ => {
                 return Err(HiveError::new(
                     ErrorCode::InvalidRecord,
-                    "The Issue has invalid Claim metadata.",
+                    "The Task has invalid Claim metadata.",
                 ));
             }
         }
@@ -237,7 +238,7 @@ impl Readiness {
             let blockers = reasons.get_mut(id).ok_or_else(|| {
                 HiveError::new(
                     ErrorCode::InvalidRecord,
-                    "Committed Issue metadata is missing.",
+                    "Committed Task metadata is missing.",
                 )
             })?;
             if unmet.contains(id) {

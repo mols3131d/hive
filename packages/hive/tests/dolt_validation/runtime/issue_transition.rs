@@ -43,9 +43,9 @@ pub(super) fn exercise(
         let evidence = json!({
             "decision": "allow",
             "evidence": {
-                "version": 1, "operation": kind, "workspace_id": workspace,
-                "area_id": area, "issue_id": issue, "actor_ref": ACTOR,
-                "request_id": request, "expected_issue_revision": rev, "holder_ref": holder,
+                "version": 1, "operation": format!("task.{action}"), "workspace_id": workspace,
+                "area_id": area, "task_id": issue, "actor_ref": ACTOR,
+                "request_id": request, "expected_task_revision": rev, "holder_ref": holder,
                 "fingerprint": digest(&json!([1, kind, workspace, area, issue, ACTOR, rev, holder]).to_string()),
                 "authorization_ref": "fixture-transition-decision",
                 "evidence_id": "fixture-transition-evidence", "revision": "r1",
@@ -56,7 +56,7 @@ pub(super) fn exercise(
         });
         let path = root.join(format!("decision-{request}.json"));
         let mut args = [
-            "issue",
+            "task",
             action,
             issue,
             "--area",
@@ -96,7 +96,7 @@ pub(super) fn exercise(
 
     let (args, _, _) = command("select", &epic, &revision, &id(206), None);
     let selected_epic = run_command(&args, 0);
-    let epic_rev = selected_epic["data"]["result"]["issue_revision"]
+    let epic_rev = selected_epic["data"]["result"]["task_revision"]
         .as_str()
         .unwrap();
     let (args, _, _) = command("claim", &epic, epic_rev, &id(207), Some(HOLDER));
@@ -130,7 +130,7 @@ pub(super) fn exercise(
     let selected = run_command(&select_args, 0);
     assert_eq!(selected["data"]["result"]["status"], "todo");
     assert!(selected["data"]["result"].get("claim_id").is_none());
-    let todo = selected["data"]["result"]["issue_revision"]
+    let todo = selected["data"]["result"]["task_revision"]
         .as_str()
         .unwrap();
     let request_a = id(209);
@@ -218,7 +218,7 @@ pub(super) fn exercise(
     assert_eq!(winner.1["data"]["base_commit"], ready.0);
     let after = storage_state(&mut reader);
     assert_eq!(winner.1["data"]["confirmed_commit"], after.0);
-    let scope = json!({"area_id": area, "issue_id": task});
+    let scope = json!({"area_id": area, "task_id": task});
     assert_eq!(winner.1["context"]["scope"], scope);
     assert_eq!(
         run_command(losing_args, 5)["error"]["code"],
@@ -236,7 +236,7 @@ pub(super) fn exercise(
         .unwrap()
         .unwrap();
     assert_eq!(stored.0, "in-progress");
-    assert_eq!(stored.1, result["issue_revision"]);
+    assert_eq!(stored.1, result["task_revision"]);
     assert_eq!(stored.2, result["claim_id"]);
     assert_eq!(stored.3, holder);
     assert_eq!(stored.4, ACTOR);
@@ -413,11 +413,16 @@ fn exercise_stop(
             ])
             .to_string(),
         );
+        // The stop is part of a stable fingerprint, but the CLI accepts Task fields.
+        let mut public_stop = stop;
+        let fields = public_stop.as_object_mut().unwrap();
+        let target = fields.remove("issue_id").unwrap();
+        fields.insert("task_id".into(), target);
         let mut evidence = json!({
-            "version": 1, "operation": operation, "workspace_id": workspace,
-            "area_id": area, "issue_id": issue, "actor_ref": actor,
-            "request_id": request, "expected_issue_revision": rev, "holder_ref": holder,
-            "fingerprint": fingerprint, "stop": stop,
+            "version": 1, "operation": format!("task.{action}"), "workspace_id": workspace,
+            "area_id": area, "task_id": issue, "actor_ref": actor,
+            "request_id": request, "expected_task_revision": rev, "holder_ref": holder,
+            "fingerprint": fingerprint, "stop": public_stop,
             "authorization_ref": "fixture-request-decision",
             "evidence_id": "fixture-decision-evidence", "revision": "r1",
             "source_ref": "fixture-source", "issuer_ref": "fixture-owner",
@@ -436,7 +441,7 @@ fn exercise_stop(
         .unwrap();
         let expected = format!("{issue}={rev}");
         let mut args = vec![
-            "issue",
+            "task",
             action,
             issue,
             "--area",
@@ -458,7 +463,7 @@ fn exercise_stop(
             "--holder",
             holder,
             "--claim",
-            stop["claim_id"].as_str().unwrap(),
+            public_stop["claim_id"].as_str().unwrap(),
             "--stop-evidence",
             "fixture-stop",
         ];
@@ -475,7 +480,7 @@ fn exercise_stop(
         run(&args, exit)
     };
 
-    let revision = |claim: &Value| claim["issue_revision"].as_str().unwrap().to_owned();
+    let revision = |claim: &Value| claim["task_revision"].as_str().unwrap().to_owned();
     let current_stop = |claim: &Value| {
         stopped(
             claim["claim_id"].as_str().unwrap().to_owned(),
@@ -689,7 +694,7 @@ fn exercise_stop(
     let submitted = submit(0);
     let result = &submitted["data"]["result"];
     assert_eq!(result["status"], "review");
-    assert_eq!(result["previous_issue_revision"], third_revision);
+    assert_eq!(result["previous_task_revision"], third_revision);
     assert_eq!(result["previous_status"], "in-progress");
     assert_eq!(result["former_claim_id"], third["claim_id"]);
     assert_eq!(result["result_evidence_ref"], "fixture-result");
@@ -783,7 +788,7 @@ fn exercise_stop(
         "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
         "workspace_id": workspace, "actor_ref": holder,
-        "area_id": area, "issue_id": issue, "operations": ["inspect_operation_receipt"],
+        "area_id": area, "task_id": issue, "operations": ["inspect_operation_receipt"],
         "record": {"kind": "operation_receipt", "id": submit_request, "revision": head},
         "invocation_id": invocation, "db_commit": head,
         "valid_from": fixture_timestamp(now - time::Duration::seconds(10)),
@@ -804,7 +809,7 @@ fn exercise_stop(
             &workspace,
             "--area",
             &area,
-            "--issue",
+            "--task",
             issue,
             "--actor",
             holder,
@@ -822,7 +827,7 @@ fn exercise_stop(
     let reviewer = "fixture-independent-reviewer";
     let wrong_base = target.review(
         "request-changes",
-        result["issue_revision"].as_str().unwrap(),
+        result["task_revision"].as_str().unwrap(),
         transition,
         reviewer,
         230,
@@ -858,7 +863,7 @@ fn exercise_stop(
     );
     drop(reader);
 
-    let next_claim = claim_again(changed["issue_revision"].as_str().unwrap(), id(233));
+    let next_claim = claim_again(changed["task_revision"].as_str().unwrap(), id(233));
     assert_ne!(next_claim["claim_id"], result["former_claim_id"]);
     let later = run_stop(
         "submit",
@@ -869,7 +874,7 @@ fn exercise_stop(
         0,
     );
     let later = &later["data"]["result"];
-    let later_rev = later["issue_revision"].as_str().unwrap();
+    let later_rev = later["task_revision"].as_str().unwrap();
     let mut reader = connect_owned(state, port, "reader");
     let before_old_review = storage_state(&mut reader);
     let superseded = target.review("accept", later_rev, transition, reviewer, 235, &[]);
@@ -1031,9 +1036,9 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
             fs::write(&decision, json!({
                 "decision": "allow",
                 "evidence": {
-                    "version": 1, "operation": "issue.select", "workspace_id": workspace,
-                    "area_id": area, "issue_id": issue, "actor_ref": ACTOR,
-                    "request_id": approved_request, "expected_issue_revision": approved_revision,
+                    "version": 1, "operation": "task.select", "workspace_id": workspace,
+                    "area_id": area, "task_id": issue, "actor_ref": ACTOR,
+                    "request_id": approved_request, "expected_task_revision": approved_revision,
                     "fingerprint": fingerprint,
                     "authorization_ref": "fixture-transition-decision",
                     "evidence_id": "fixture-transition-evidence", "revision": "r1",
@@ -1046,7 +1051,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
         let select_issue = |issue: &str, request: &str, workspace, overrides: &[&str], exit| {
             let expected = format!("{issue}={revision}");
             let mut args = vec![
-                "issue",
+                "task",
                 "select",
                 issue,
                 "--actor",
@@ -1091,7 +1096,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
             assert!(refusal["error"].get("input").is_none());
             assert_eq!(inspect(), before);
         }
-        let owner_message = "The selected Area must match the Issue's owning Area.";
+        let owner_message = "The selected Area must match the Task's owning Area.";
         let check_area_refusal = |report: &Value, source, inspection: &str| {
             assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
             assert_eq!(
@@ -1158,7 +1163,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
         let unrelated = invoke(
             None,
             &[
-                "issue",
+                "task",
                 "select",
                 &issue,
                 "--actor",
@@ -1174,7 +1179,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
         );
         assert_eq!(
             unrelated["error"]["message"],
-            "Supply one Issue revision as --if-match ISSUE=REV."
+            "Supply one Task revision as --if-match TASK=REV."
         );
         assert!(unrelated["error"].get("input").is_none());
         assert_eq!(inspect(), before);
@@ -1191,7 +1196,7 @@ fn registered_lifecycle_scope_is_local_to_the_selected_workspace() {
         assert_eq!(applied["data"]["result"]["area_id"], second_area);
         assert_eq!(
             applied["context"]["scope"],
-            json!({"area_id": second_area, "issue_id": issue})
+            json!({"area_id": second_area, "task_id": issue})
         );
         let after = inspect();
         assert_eq!(after[0], before[0]);

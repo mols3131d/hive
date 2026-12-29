@@ -67,7 +67,7 @@ impl Issue {
                      FROM issues{at} i WHERE CAST(i.id AS BINARY) = ?"
                 ),
                 (NON_WHITESPACE, NON_WHITESPACE, issue),
-            ).map_err(read_error)?.ok_or_else(|| invalid_record("The exact Issue is missing."))?;
+            ).map_err(read_error)?.ok_or_else(|| invalid_record("The exact Task is missing."))?;
         let (closed_at, closed_by, resolution_digest) =
             serde_json::from_str(&closure).map_err(|_| workflow::unverified())?;
         Ok(Self {
@@ -123,7 +123,7 @@ impl Claim {
             || workflow::parse_time(&acquired_at).is_none()
         {
             return Err(invalid_record(
-                "The Issue has invalid or ambiguous Claim metadata.",
+                "The Task has invalid or ambiguous Claim metadata.",
             ));
         }
         Ok(Some(Self {
@@ -144,7 +144,7 @@ impl Request<'_> {
         if matches!(self.operation, Operation::Release | Operation::Recover) {
             return Ok(());
         }
-        let archived = "The Issue's Area ancestry is archived.";
+        let archived = "The Task's Area ancestry is archived.";
         let active = match commit {
             Some(commit) => require_active_area_at(db, self.area, commit, archived),
             None => require_active_area(db, self.area, archived),
@@ -196,7 +196,7 @@ impl Request<'_> {
         if prerequisites.len() > MAX_ROWS_PER_TABLE {
             return Err(HiveError::new(
                 ErrorCode::ContextLimit,
-                "The Issue exceeds the prerequisite read limit.",
+                "The Task exceeds the prerequisite read limit.",
             ));
         }
         let mut unmet = false;
@@ -218,7 +218,7 @@ impl Request<'_> {
                 || claimed != (status == Some(IssueStatus::InProgress))
             {
                 return Err(invalid_record(
-                    "The Issue has a missing or invalid prerequisite.",
+                    "The Task has a missing or invalid prerequisite.",
                 ));
             }
             unmet |= status != Some(IssueStatus::Done);
@@ -262,7 +262,7 @@ impl Request<'_> {
         if children.len() > MAX_ROWS_PER_TABLE {
             return Err(HiveError::new(
                 ErrorCode::ContextLimit,
-                "The Issue exceeds the child read limit.",
+                "The Task exceeds the child read limit.",
             ));
         }
         let mut cancelled = Vec::new();
@@ -277,13 +277,13 @@ impl Request<'_> {
                 || !area.as_deref().is_some_and(is_uuid_v7)
             {
                 return Err(invalid_record(
-                    "An immediate child has invalid Issue metadata.",
+                    "An immediate child has invalid Task metadata.",
                 ));
             }
             if !status.is_terminal() {
                 return Err(HiveError::new(
                     ErrorCode::InvalidTransition,
-                    "An immediate child is unresolved.",
+                    "An immediate child is unresolved. Check the children with task show and resolve each before submission or acceptance.",
                 ));
             }
             if claimed || !closed || !reviewer.as_deref().is_some_and(workflow::valid_ref) {
@@ -300,7 +300,7 @@ impl Request<'_> {
             if review.cancelled_child_ids != cancelled {
                 return Err(HiveError::new(
                     ErrorCode::InvalidTransition,
-                    "Acknowledge exactly the cancelled immediate children in the reviewed scope change.",
+                    "Repeat --ack-cancelled-child for exactly the cancelled immediate children in the reviewed scope change.",
                 ));
             }
         }

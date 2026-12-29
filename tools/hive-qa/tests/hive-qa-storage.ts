@@ -122,11 +122,11 @@ test("shared summaries only retain known command and error values", (t) => {
   const examples = [
     {
       envelope: {
-        command: "issue show",
+        command: "task show",
         error: { code: "NOT_FOUND", message: "PRIVATE" },
       },
       exit: 3,
-      expected: ["issue show", "NOT_FOUND", 3],
+      expected: ["task show", "NOT_FOUND", 3],
     },
     {
       envelope: { command: "PRIVATE", error: { code: "PRIVATE" } },
@@ -135,7 +135,7 @@ test("shared summaries only retain known command and error values", (t) => {
     },
     {
       envelope: {
-        command: ["issue show", "PRIVATE"],
+        command: ["task show", "PRIVATE"],
         error: { code: { detail: "PRIVATE" } },
       },
       exit: { detail: "PRIVATE" },

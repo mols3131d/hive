@@ -14,7 +14,7 @@ use super::recovery;
 pub(crate) enum ProjectRead {
     /// List committed Project summaries.
     List(ProjectListArgs),
-    /// Show a committed Project and its direct member Issue IDs.
+    /// Show a committed Project and its direct member Task IDs.
     Show(ProjectShowArgs),
 }
 
@@ -22,7 +22,8 @@ pub(crate) enum ProjectRead {
 pub(crate) enum ProjectWrite {
     /// Create an active Project. Operators and agents can write directly or request review.
     Create(ProjectCreateArgs),
-    /// Add an Issue to an active Project. Operators and agents can write directly or request review.
+    /// Add a Task to an active Project. Operators and agents can write directly or request review.
+    #[command(name = "add-task")]
     AddIssue(ProjectAddIssueArgs),
     /// Assign a shared slug to an existing Project without a slug.
     SetSlug(ProjectSetSlugArgs),
@@ -42,12 +43,12 @@ pub(crate) struct ProjectCreateArgs {
 pub(crate) struct ProjectAddIssueArgs {
     #[arg(value_name = "PROJECT-ID")]
     pub(crate) project_id: String,
-    #[arg(value_name = "ISSUE-ID")]
+    #[arg(value_name = "TASK-ID")]
     pub(crate) issue_id: String,
     /// Exact owning Area UUIDv7.
     #[arg(long)]
     pub(crate) area: String,
-    /// Expected revision as ID=REV. Supply once for the Project and once for the Issue.
+    /// Expected revision as ID=REV. Supply once for the Project and once for the Task.
     #[arg(long, required = true)]
     pub(crate) if_match: Vec<String>,
     #[command(flatten)]
@@ -148,7 +149,7 @@ pub(super) fn parse(
                 args,
                 error.kind(),
                 "project",
-                &["create", "add-issue", "set-slug"],
+                &["create", "add-task", "set-slug"],
             )
             .or_else(|| recovery::recover_unknown_long(&cli, args, &partial, &error, "project"))
             .unwrap_or(partial);

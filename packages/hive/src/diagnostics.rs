@@ -278,7 +278,7 @@ fn next_step(code: ErrorCode, stage: Stage) -> &'static str {
             "Inspect hive validate --all at the same workspace and review the affected records."
         }
         InvalidTransition | Blocked => {
-            "Inspect the Issue state, dependencies and children with hive issue show."
+            "Inspect the Task state, dependencies and children with hive task show."
         }
         IncompatiblePolicy => "Check the workspace policy revision against the installed CLI.",
         SchemaIncompatible => {
@@ -289,7 +289,7 @@ fn next_step(code: ErrorCode, stage: Stage) -> &'static str {
             "Compare the original request and its payload. Do not reuse its ID for a different operation."
         }
         AlreadyClaimed | ClaimConflict | ClaimMismatch => {
-            "Inspect the current Claim and execution owner with hive issue show before acting."
+            "Check the current Claim ID with hive task show. Verify the execution holder with an authorized hive operation show before acting."
         }
         StaleRevision | ConcurrentChange => {
             "Read the current state again and review the change against the latest revision."
@@ -339,6 +339,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn claim_recovery_distinguishes_the_visible_id_from_the_authorized_holder() {
+        use ErrorCode::*;
+        for code in [AlreadyClaimed, ClaimConflict, ClaimMismatch] {
+            let hint = next_step(code, Stage::Write);
+            assert!(hint.contains("Claim ID with hive task show"));
+            assert!(hint.contains("holder with an authorized hive operation show"));
+        }
+    }
+
+    #[test]
     fn draft_failure_and_final_replay_can_belong_to_different_requests() {
         let mut trace = Trace::new();
         trace.stage = Stage::Receipt;
@@ -372,7 +382,7 @@ mod tests {
         for code in [CommitUncertain, UnknownWriteOutcome] {
             assert_eq!(
                 hint("draft apply", code, Stage::Commit, 1),
-                hint("issue create", code, Stage::Commit, 1)
+                hint("task create", code, Stage::Commit, 1)
             );
         }
     }
@@ -396,7 +406,7 @@ mod tests {
         stage(Stage::Commit);
         let event = summary(
             TRACE.take().unwrap(),
-            Some("issue create"),
+            Some("task create"),
             Some(ErrorCode::CommitUncertain),
             true,
         );

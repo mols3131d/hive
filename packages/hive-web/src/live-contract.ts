@@ -8,19 +8,19 @@ export const revision = z
   .min(1)
   .max(36)
   .regex(/^[^\p{Cc}]+$/u);
-export const issueNumber = z
+export const taskNumber = z
   .number()
   .int()
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
 export const commitId = z.string().regex(/^[0-9a-v]{32}$/);
 export const additionalScope = z.templateLiteral([
-  z.enum(["area", "project", "issue", "resource"]),
+  z.enum(["area", "project", "task", "resource"]),
   ":",
   recordId,
 ]);
 export const maxAdditionalScopes = 99;
-export const issueStatus = z.enum([
+export const taskStatus = z.enum([
   "backlog",
   "todo",
   "in-progress",
@@ -37,20 +37,20 @@ const area = z.object({
   revision,
 });
 export const projectStatuses = z.enum(["active", "completed", "archived"]);
-export const issueTypes = z.enum(["epic", "feature", "task", "bug"]);
+export const taskTypes = z.enum(["epic", "feature", "task", "bug"]);
 const named = z.object({ id: recordId, name: z.string() });
 const project = named.extend({
   revision,
   status: projectStatuses,
   slug: z.string().nullable().optional(),
 });
-const issue = z.object({
-  id: issueNumber,
+const task = z.object({
+  id: taskNumber,
   recordId,
   areaId: recordId,
   title: z.string(),
-  status: issueStatus,
-  type: issueTypes,
+  status: taskStatus,
+  type: taskTypes,
   priority: z.number().int().min(0).max(3).nullable(),
   revision,
 });
@@ -65,16 +65,16 @@ export const snapshotSchema = z.object({
   commit: commitId,
   areas: z.array(area),
   projects: z.array(project),
-  issues: z.array(issue),
+  tasks: z.array(task),
   resources: z.array(named),
   labels: z.array(named),
 });
 export const sessionSchema = sessionInfoSchema.extend(snapshotSchema.shape);
 export const membersSchema = z.object({
-  issues: z.array(recordId),
+  tasks: z.array(recordId),
   truncated: z.boolean(),
 });
-export const issueDetailSchema = z.object({
+export const taskDetailSchema = z.object({
   body: z.string().nullable(),
   acceptanceCriteria: z.string().nullable(),
   projects: z.array(recordId),
@@ -107,8 +107,8 @@ export const planningInput = z.discriminatedUnion("kind", [
     kind: z.literal("membership"),
     project: recordId,
     projectRevision: revision,
-    issue: recordId,
-    issueRevision: revision,
+    task: recordId,
+    taskRevision: revision,
     area: recordId,
   }),
 ]);
@@ -129,7 +129,7 @@ export const writeStatus = z.discriminatedUnion("state", [
   submission.extend({
     state: z.literal("confirmed"),
     record: recordId,
-    issue: recordId.optional(),
+    task: recordId.optional(),
     runtimePending: z.boolean(),
   }),
 ]);

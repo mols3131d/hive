@@ -289,7 +289,7 @@ fn show(snapshot: &mut Snapshot, id: &str) -> Result<Value, HiveError> {
         if !is_uuid_v7(id) || issue_id.as_ref() != Some(id) {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "A selected Project membership has an invalid Issue reference at the verified Dolt commit.",
+                "A selected Project membership has an invalid Task reference at the verified Dolt commit.",
             ));
         }
     }
@@ -305,7 +305,7 @@ fn show(snapshot: &mut Snapshot, id: &str) -> Result<Value, HiveError> {
     }
     Ok(json!({
         "project": project,
-        "issues": {"items": items, "truncated": truncated},
+        "tasks": {"items": items, "truncated": truncated},
     }))
 }
 

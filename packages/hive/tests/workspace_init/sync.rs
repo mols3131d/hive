@@ -216,13 +216,13 @@ impl Drop for Installation {
 }
 
 fn edit(device: &Device, root: &Path, area: &str, issue: &Value, title: &str) -> Value {
-    let id = text(&issue["issue_id"]);
-    let expected = format!("{id}={}", text(&issue["issue_revision"]));
+    let id = text(&issue["task_id"]);
+    let expected = format!("{id}={}", text(&issue["task_revision"]));
     Request::preview(
         device,
         root,
         &[
-            "issue",
+            "task",
             "update",
             id,
             "--area",
@@ -238,7 +238,7 @@ fn edit(device: &Device, root: &Path, area: &str, issue: &Value, title: &str) ->
 
 fn view_args(issue: &str) -> [&str; 12] {
     [
-        "--issue",
+        "--task",
         issue,
         "--timestamp",
         "2026-12-01T00:00:00Z",
@@ -269,8 +269,10 @@ fn installed_sync_round_trip_preserves_issue_and_excludes_old_writers() {
         let area = write(&["area", "create", "--slug", "trial", "--name", "Trial"]);
         let area_id = text(&area["result"]["area_id"]);
         let issue = write(&[
-            "issue",
+            "task",
             "create",
+            "--builtin",
+            "hivetask-rpi-lite",
             "--area",
             area_id,
             "--type",
@@ -425,7 +427,7 @@ exit "$code"
             &updated["result"],
             "Third title",
         );
-        assert_eq!(last["result"]["issue_id"], issue["result"]["issue_id"]);
+        assert_eq!(last["result"]["task_id"], issue["result"]["task_id"]);
     });
     let history = a.device.sql(
         &returned,

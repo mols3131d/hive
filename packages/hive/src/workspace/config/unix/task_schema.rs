@@ -61,42 +61,91 @@ fn read_definition(file: &Path) -> Result<Vec<u8>, HiveError> {
     directory.read(name)?.ok_or_else(missing)
 }
 
-impl TaskSchema {
-    fn resolve(args: &TaskSchemaArgs, disabled: &[String]) -> Result<Self, HiveError> {
-        // Saved definitions include the original supplemental references. Never
-        // re-resolve their source or replace them with a newer built-in.
-        if let Some(file) = &args.snapshot {
-            return Self::from_snapshot(&read_definition(file)?).map_err(invalid);
-        }
+#[cfg(target_os = "linux")]
+fn local_disabled() -> Result<Vec<String>, HiveError> {
+    Ok(read_user(absolute_env("HOME").as_deref())?
+        .map(|user| user.disabled_task_schemas)
+        .unwrap_or_default())
+}
 
-        let mut schema = if let Some(file) = &args.file {
-            let schema: Self = parse_strict_yaml(&read_definition(file)?, "Task schema")?;
-            if builtin(&schema.name).is_some() {
+fn check_enabled(name: &str, disabled: &[String]) -> Result<(), HiveError> {
+    if disabled.iter().any(|id| id == name) {
+        return Err(invalid(
+            "This Task schema is disabled in local settings. Enable it or choose a different schema.",
+        ));
+    }
+    Ok(())
+}
+
+impl TaskSchema {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn select(
+        builtin: Option<&str>,
+        file: Option<&Path>,
+        skills: &[String],
+    ) -> Result<Self, HiveError> {
+        let schema = Self::resolve(builtin, file, skills)?;
+        schema.require_enabled()?;
+        Ok(schema)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn require_enabled(&self) -> Result<(), HiveError> {
+        check_enabled(&self.name, &local_disabled()?)
+    }
+
+    // Draft front matter is editable. A built-in name must still designate
+    // that exact pair, even when the draft originated on another machine.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn validate_selection(&self) -> Result<(), HiveError> {
+        self.validate().map_err(invalid)?;
+        if let Some(pair) = builtin(&self.name)
+            && (self.artifacts != pair.artifacts || self.skills.first() != Some(&self.name))
+        {
+            return Err(invalid(
+                "Use the original built-in Task schema or choose a custom name.",
+            ));
+        }
+        Ok(())
+    }
+
+    // Reconstructing a request for receipt verification does not select a
+    // workflow. Only a new choice or write requires local enablement.
+    pub(crate) fn resolve(
+        source: Option<&str>,
+        file: Option<&Path>,
+        skills: &[String],
+    ) -> Result<Self, HiveError> {
+        let mut schema = match (source, file) {
+            (None, Some(file)) => {
+                let schema: Self = parse_strict_yaml(&read_definition(file)?, "Task schema")?;
+                if builtin(&schema.name).is_some() {
+                    return Err(invalid(
+                        "Choose a custom schema name distinct from both built-ins.",
+                    ));
+                }
+                schema
+            }
+            (Some(name), None) => {
+                let pair = builtin(name).ok_or_else(|| invalid("Unknown built-in Task schema."))?;
+                Self {
+                    name: name.to_owned(),
+                    artifacts: pair.artifacts.iter().map(|s| (*s).to_owned()).collect(),
+                    skills: vec![name.to_owned()],
+                }
+            }
+            _ => {
                 return Err(invalid(
-                    "Choose a custom schema name distinct from both built-ins.",
+                    "Choose exactly one Task schema with --builtin or --schema-file.",
                 ));
-            }
-            schema
-        } else {
-            let name = args
-                .builtin
-                .as_deref()
-                .expect("one schema source is required");
-            let pair = builtin(name).ok_or_else(|| invalid("Unknown built-in Task schema."))?;
-            if disabled.iter().any(|id| id == name) {
-                return Err(invalid("This Task schema is disabled in local settings."));
-            }
-            Self {
-                name: name.to_owned(),
-                artifacts: pair.artifacts.iter().map(|s| (*s).to_owned()).collect(),
-                skills: vec![name.to_owned()],
             }
         };
         if schema.skills.is_empty() {
             return Err(invalid("The schema must declare a governing Skill."));
         }
-        schema.skills.extend_from_slice(&args.skills);
-        schema.validate().map_err(invalid)
+        schema.skills.extend_from_slice(skills);
+        schema.validate().map_err(invalid)?;
+        Ok(schema)
     }
 
     fn handoff(&self, disabled: &[String], args: &TaskSchemaArgs) -> Result<Value, HiveError> {
@@ -148,7 +197,15 @@ pub(crate) fn preview_task_schema(
             format = options.format.or(user.format).unwrap_or_default();
         }
         let disabled = user.map(|u| u.disabled_task_schemas).unwrap_or_default();
-        TaskSchema::resolve(args, &disabled)?.handoff(&disabled, args)
+        let schema = if let Some(file) = &args.snapshot {
+            TaskSchema::from_snapshot(&read_definition(file)?).map_err(invalid)?
+        } else {
+            let schema =
+                TaskSchema::resolve(args.builtin.as_deref(), args.file.as_deref(), &args.skills)?;
+            check_enabled(&schema.name, &disabled)?;
+            schema
+        };
+        schema.handoff(&disabled, args)
     });
     (format, result)
 }

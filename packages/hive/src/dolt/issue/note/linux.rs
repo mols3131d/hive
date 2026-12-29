@@ -60,7 +60,7 @@ pub(in crate::dolt) fn write_resolved(
             "claim_id": args.claim,
         }),
         content: json!({"kind": args.kind, "body_sha256": request.body_sha256}),
-        effect: "Append one holder note and advance the Issue revision. Keep the Claim.",
+        effect: "Append one holder note and advance the Task revision. Keep the Claim.",
     }
     .run_routine(workspace, target, &args.review, |fingerprint, decision| {
         let request = Request {
@@ -80,27 +80,27 @@ impl<'a> Request<'a> {
                 *id == args.issue && revision.chars().count() <= 36 && workflow::valid_ref(revision)
             })
             .map(|(_, revision)| revision)
-            .ok_or_else(|| invalid("Supply one Issue revision as --if-match ISSUE=REV."))?;
+            .ok_or_else(|| invalid("Supply one Task revision as --if-match TASK=REV."))?;
         if ![area, &args.issue, &args.claim].into_iter().all(is_uuid_v7)
             || !is_uuid(&args.request_id)
             || !workflow::valid_ref(&args.actor)
         {
             return Err(invalid(
-                "Select exact Area, Issue and Claim UUIDv7s, a request UUID and an actor reference.",
+                "Select exact Area, Task and Claim UUIDv7s, a request UUID and an actor reference.",
             ));
         }
         let body_bytes = read_evidence_bytes(&args.file, MAX_BODY_BYTES).map_err(|error| {
             let message = if matches!(error.code, ErrorCode::ContextLimit) {
-                "The Issue note exceeds the supported byte limit."
+                "The Task note exceeds the supported byte limit."
             } else {
-                "Could not read the explicit regular Issue note file."
+                "Could not read the explicit regular Task note file."
             };
             HiveError::new(error.code, message)
         })?;
         let body =
-            String::from_utf8(body_bytes).map_err(|_| invalid("The Issue note must be UTF-8."))?;
+            String::from_utf8(body_bytes).map_err(|_| invalid("The Task note must be UTF-8."))?;
         if body.trim().is_empty() {
-            return Err(invalid("The Issue note must have a body."));
+            return Err(invalid("The Task note must have a body."));
         }
         let body_sha256 = digest(body.as_bytes());
         let fingerprint = NoteFingerprint {
@@ -211,7 +211,7 @@ fn guard_issue(db: &mut impl Queryable, request: &Request<'_>) -> Result<(), Hiv
     require_active_area(
         db,
         request.area,
-        "An Issue note requires active Area ancestry.",
+        "A Task note requires active Area ancestry.",
     )
 }
 
@@ -226,20 +226,20 @@ fn verify_issue(
     if revision != request.expected {
         return Err(HiveError::new(
             ErrorCode::StaleRevision,
-            "The Issue revision changed.",
+            "The Task revision changed.",
         ));
     }
     if status != "in-progress" || !matches!(kind.as_str(), "feature" | "task" | "bug") {
         return Err(HiveError::new(
             ErrorCode::InvalidTransition,
-            "An Issue note requires an in-progress executable Issue.",
+            "A Task note requires an in-progress executable Task.",
         ));
     }
     if !matches!(claim, Some((id, holder)) if id == request.args.claim && holder == request.args.actor)
     {
         return Err(HiveError::new(
             ErrorCode::ClaimMismatch,
-            "The exact active Claim and holder are required.",
+            "The exact active Claim and holder are required. Check task show and verify the holder with operation show before adding a note.",
         ));
     }
     Ok(())
@@ -318,7 +318,7 @@ impl Mutation for Note<'_> {
         if tx.affected_rows() != 1 {
             return Err(HiveError::new(
                 ErrorCode::StaleRevision,
-                "The Issue revision changed.",
+                "The Task revision changed.",
             ));
         }
         tx.exec_drop(

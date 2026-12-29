@@ -25,7 +25,7 @@ The operator adopted Dolt v2 in [#22](https://github.com/mols3131d/hive-system/i
 conversation and continuity boundaries. [#183](https://github.com/mols3131d/hive/issues/183)
 removes agent roles while preserving the initial migration, stable IDs and domain guards.
 
-- [Dolt architecture](dolt-redesign.md) covers Areas, Issues, continuity and storage ownership.
+- [Dolt architecture](dolt-redesign.md) covers Areas, Tasks, continuity and storage ownership.
 - [MVP contract](dolt-mvp-contract.md) covers callers, domain operations, open questions and acceptance.
 - [Workspace contract](dolt-workspace-contract.md) covers the descriptor, XDG configuration, local bindings, runtime state and private conversations.
 - [Relational schema](dolt-schema.md) covers tables, constraints and validation.

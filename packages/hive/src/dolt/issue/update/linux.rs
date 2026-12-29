@@ -23,7 +23,7 @@ use crate::error::{ErrorCode, HiveError, pending_commit_uncertain};
 
 pub(in crate::dolt) const KIND: &str = "issue.update";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
-const ARCHIVED_AREA: &str = "Issue updates require active Area ancestry.";
+const ARCHIVED_AREA: &str = "Task updates require active Area ancestry.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -254,13 +254,13 @@ impl Input<'_> {
             || !workflow::valid_ref(self.actor)
         {
             return Err(invalid(
-                "Select exact Area and Issue UUIDv7s, a request UUID and an actor reference.",
+                "Select exact Area and Task UUIDv7s, a request UUID and an actor reference.",
             ));
         }
         let expected = self
             .expected
             .filter(|revision| valid_revision(revision))
-            .ok_or_else(|| invalid("Supply one Issue revision as --if-match ISSUE=REV."))?;
+            .ok_or_else(|| invalid("Supply one Task revision as --if-match TASK=REV."))?;
         let scope = Scope {
             workspace: workspace.workspace_id(),
             actor: self.actor,
@@ -270,12 +270,12 @@ impl Input<'_> {
 
         if self.title.is_some_and(|title| !valid_title(title)) {
             return Err(invalid(
-                "Supply a nonblank Issue title of at most 255 characters without control characters.",
+                "Supply a nonblank Task title of at most 255 characters without control characters.",
             ));
         }
         if self.hold.is_some_and(|hold| !valid_hold(hold)) {
             return Err(invalid(
-                "Supply a nonblank Issue hold reason without control characters, within the supported byte limit.",
+                "Supply a nonblank Task hold reason without control characters, within the supported byte limit.",
             ));
         }
         let body = self
@@ -289,7 +289,7 @@ impl Input<'_> {
         let (body, acceptance) = (body.as_deref(), acceptance.as_deref());
         if acceptance.is_some_and(|text| !valid_text(text)) {
             return Err(invalid(
-                "An explicit Issue acceptance file must contain nonblank criteria.",
+                "An explicit Task acceptance file must contain nonblank criteria.",
             ));
         }
         let bytes = [self.title, body, acceptance, self.hold]
@@ -300,7 +300,7 @@ impl Input<'_> {
         if bytes > MAX_REQUEST_BYTES {
             return Err(HiveError::new(
                 ErrorCode::ContextLimit,
-                "The Issue edit exceeds the supported byte limit.",
+                "The Task edit exceeds the supported byte limit.",
             ));
         }
         let hold = match self.hold {
@@ -316,7 +316,7 @@ impl Input<'_> {
             hold,
         ];
         if values.iter().all(Value::is_null) {
-            return Err(invalid("Supply at least one Issue edit."));
+            return Err(invalid("Supply at least one Task edit."));
         }
         let [title, body_sha256, acceptance_sha256, priority, hold_edit] = &values;
         writes::review::Request {
@@ -329,7 +329,7 @@ impl Input<'_> {
                 "title": title, "body_sha256": body_sha256, "acceptance_sha256": acceptance_sha256,
                 "priority": priority, "hold_edit": hold_edit,
             }),
-            effect: "Update specified fields and advance the Issue revision. Null keeps a field. A hold edit of [null] clears it.",
+            effect: "Update specified fields and advance the Task revision. Null keeps a field. A hold edit of [null] clears it.",
         }
         .run_routine(workspace, target, review, |fingerprint, decision| {
             let update = Update {
@@ -354,13 +354,13 @@ impl Input<'_> {
 fn read_file(path: &Path, limit: usize) -> Result<String, HiveError> {
     let bytes = read_evidence_bytes(path, limit).map_err(|error| {
         let message = if matches!(error.code, ErrorCode::ContextLimit) {
-            "An Issue edit file exceeds its supported byte limit."
+            "A Task edit file exceeds its supported byte limit."
         } else {
-            "Could not read the explicit regular Issue edit file."
+            "Could not read the explicit regular Task edit file."
         };
         HiveError::new(error.code, message)
     })?;
-    String::from_utf8(bytes).map_err(|_| invalid("Issue edit files must be UTF-8."))
+    String::from_utf8(bytes).map_err(|_| invalid("Task edit files must be UTF-8."))
 }
 
 fn valid_hold(reason: &str) -> bool {
@@ -483,7 +483,7 @@ impl Mutation for Update<'_> {
 fn stale() -> HiveError {
     HiveError::new(
         ErrorCode::StaleRevision,
-        "The expected Issue revision is stale.",
+        "The expected Task revision is stale.",
     )
 }
 
@@ -585,11 +585,11 @@ impl Issue {
         {
             return Err(HiveError::new(
                 ErrorCode::InvalidRecord,
-                "The Issue lifecycle or Claim state is invalid.",
+                "The Task lifecycle or Claim state is invalid.",
             ));
         }
         if changed.is_empty() {
-            return Err(invalid("The Issue edit would make no change."));
+            return Err(invalid("The Task edit would make no change."));
         }
         if !matches!(self.status.as_str(), "backlog" | "todo") && changed != [Field::Priority] {
             return Err(HiveError::new(
@@ -600,7 +600,7 @@ impl Issue {
         if self.status == "todo" && !acceptance.is_some_and(valid_text) {
             return Err(HiveError::new(
                 ErrorCode::InvalidTransition,
-                "A todo Issue requires nonblank acceptance criteria.",
+                "A todo Task requires nonblank acceptance criteria.",
             ));
         }
         Ok(())

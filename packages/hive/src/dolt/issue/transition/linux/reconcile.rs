@@ -43,7 +43,7 @@ pub(super) fn check_closure(
             .map_err(read_error)?;
         if !matches!(closure, Some((Some(actor), true)) if workflow::valid_ref(&actor)) {
             return Err(invalid_record(
-                "The terminal Issue has invalid closure fields.",
+                "The terminal Task has invalid closure fields.",
             ));
         }
     }

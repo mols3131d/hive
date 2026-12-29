@@ -25,7 +25,8 @@ pub(crate) struct OperationShowArgs {
     pub(crate) fingerprint: Option<String>,
     #[arg(long)]
     pub(crate) area: Option<String>,
-    #[arg(long)]
+    /// Exact Task UUIDv7 for workflow or project-add-task inspection.
+    #[arg(long = "task", value_name = "UUID")]
     pub(crate) issue: Option<String>,
     #[arg(long)]
     pub(crate) actor: Option<String>,
@@ -41,5 +42,6 @@ pub(crate) struct OperationShowArgs {
 pub(crate) enum PlanningOperation {
     AreaCreate,
     ProjectCreate,
+    #[value(name = "project-add-task")]
     ProjectAddIssue,
 }

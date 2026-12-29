@@ -30,9 +30,22 @@ const refusals = new Set([
   "REQUEST_CONFLICT",
   "STALE_REVISION",
 ]);
+// Only the private journal accepts membership requests saved before the Task rename.
+const savedInput = z.preprocess((value) => {
+  if (
+    value?.kind === "membership" &&
+    "issue" in value &&
+    "issueRevision" in value &&
+    !("task" in value || "taskRevision" in value)
+  ) {
+    const { issue, issueRevision, ...input } = value;
+    return { ...input, task: issue, taskRevision: issueRevision };
+  }
+  return value;
+}, planningInput);
 const intentSchema = z.union([
-  z.object({ input: planningInput, fingerprint }),
-  planningInput.transform((input) => ({ input, fingerprint: undefined })),
+  z.strictObject({ input: savedInput, fingerprint }),
+  savedInput.transform((input) => ({ input, fingerprint: undefined })),
 ]);
 
 async function syncDirectory(directory) {

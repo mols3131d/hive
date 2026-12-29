@@ -177,7 +177,7 @@ fn write_with_target<'a, W: Borrow<config::Candidate>>(
     select_target: impl FnOnce() -> Result<(W, crate::workspace::runtime::RuntimeTarget<'a>), HiveError>,
 ) -> Result<DoltSuccess, HiveError> {
     if args.issue == args.prerequisite {
-        return Err(invalid("Select two distinct Issue endpoints."));
+        return Err(invalid("Select two distinct Task endpoints."));
     }
     let mut issue = Endpoint {
         area_id: args.area.clone(),
@@ -192,7 +192,7 @@ fn write_with_target<'a, W: Borrow<config::Candidate>>(
     bind_revisions(&args.if_match, [&mut issue, &mut prerequisite])?;
     if !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {
         return Err(invalid(
-            "Supply exact Issue and Area UUIDv7s, a request UUID and a bounded actor reference.",
+            "Supply exact Task and Area UUIDv7s, a request UUID and a bounded actor reference.",
         ));
     }
 
@@ -368,7 +368,7 @@ fn check_endpoints(
     if dependent_status.requires_done_prerequisites() && required_status != IssueStatus::Done {
         return Err(HiveError::new(
             ErrorCode::InvalidTransition,
-            "An Issue in progress, in review or done requires an accepted prerequisite.",
+            "A Task in progress, in review or done requires an accepted prerequisite.",
         ));
     }
     Ok([dependent, required])

@@ -117,18 +117,18 @@ fn reads_committed_resources_in_exact_scope() {
     assert!(second["data"]["next_cursor"].is_null());
     assert_eq!(items(second), [area_only.as_str()]);
 
-    let scoped = run(&mut writer, "list", &["--issue", &issue], 0);
+    let scoped = run(&mut writer, "list", &["--task", &issue], 0);
     assert_eq!(
         scoped["context"]["scope"],
-        json!({"kind":"issue", "id":issue})
+        json!({"kind":"task", "id":issue})
     );
     assert_eq!(items(scoped), [shared.as_str(), issue_only.as_str()]);
     assert_eq!(
         items(run(&mut writer, "list", &["--all"], 0)),
         [&shared, &area_only, &issue_only, &adjacent, &standalone].map(String::as_str)
     );
-    assert!(items(run(&mut writer, "list", &["--issue", &id(12)], 0)).is_empty());
-    for option in ["--area", "--issue"] {
+    assert!(items(run(&mut writer, "list", &["--task", &id(12)], 0)).is_empty());
+    for option in ["--area", "--task"] {
         assert_eq!(
             run(&mut writer, "list", &[option, &id(99)], 3)["error"]["code"],
             "NOT_FOUND"
@@ -147,7 +147,7 @@ fn reads_committed_resources_in_exact_scope() {
     assert!(run(&mut writer, "show", &[&standalone], 0)["data"]["resource"]["uri"].is_null());
 
     for options in [
-        ["--issue", &issue, "--limit", "1", "--cursor", cursor],
+        ["--task", &issue, "--limit", "1", "--cursor", cursor],
         ["--area", &area, "--limit", "2", "--cursor", cursor],
     ] {
         assert_eq!(

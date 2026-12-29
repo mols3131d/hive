@@ -23,7 +23,7 @@ use crate::dolt::{
 };
 
 const KIND: Kind = Kind::SetParent;
-const ARCHIVED: &str = "Issue parent edits require active ancestry for every endpoint Area.";
+const ARCHIVED: &str = "Task parent edits require active ancestry for every endpoint Area.";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -248,7 +248,7 @@ fn write_with_target<'a, W: Borrow<config::Candidate>>(
     };
     if !relation.valid() {
         return Err(invalid(
-            "Select distinct child, old parent and new parent Issues.",
+            "Select distinct child, old parent and new parent Tasks.",
         ));
     }
     if !is_uuid(&args.request_id) || !workflow::valid_ref(&args.actor) {

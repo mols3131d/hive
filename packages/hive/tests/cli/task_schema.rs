@@ -1,6 +1,19 @@
 use super::{Sandbox, Value, assert_json_failure, fs};
 use serde_json::json;
 
+fn assert_pause_guidance(data: &Value) {
+    let steps = data["next_steps"]
+        .as_array()
+        .expect("Skill problems need next_steps");
+    assert!(steps.iter().all(Value::is_string));
+    assert!(
+        steps
+            .iter()
+            .any(|step| step.as_str().unwrap().to_lowercase().contains("pause")),
+        "{data}"
+    );
+}
+
 fn preview(sandbox: &Sandbox, selection: &[&str]) -> Value {
     let args = [&["config", "task-schema", "--json"][..], selection].concat();
     let output = sandbox.run(&args);
@@ -215,6 +228,7 @@ fn a_new_session_reads_only_the_pinned_definition_and_current_host_report() {
         ],
     );
     assert_eq!(resumed["schema"], first["schema"]);
+    assert_pause_guidance(&resumed);
     assert_eq!(
         resumed["host_skills"],
         json!({"triage":"loaded","accessibility":"missing"})
@@ -238,6 +252,7 @@ fn a_new_session_reads_only_the_pinned_definition_and_current_host_report() {
         json!({"triage":"version-mismatch","accessibility":"conflict"})
     );
     assert_eq!(conflict["schema"], first["schema"]);
+    assert_pause_guidance(&conflict);
     fs::remove_file(snapshot).unwrap();
     sandbox.assert_empty();
 }
@@ -263,6 +278,7 @@ fn disabling_a_builtin_preserves_the_snapshot_even_when_the_host_loaded_it() {
         ],
     );
     assert_eq!(resumed["schema"], original["schema"]);
+    assert_pause_guidance(&resumed);
     assert_eq!(resumed["disabled_skills"], json!(["hivetask-rpi-lite"]));
     assert_eq!(resumed["host_skills"]["hivetask-rpi-lite"], "loaded");
 }

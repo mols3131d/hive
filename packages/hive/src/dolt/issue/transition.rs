@@ -42,7 +42,7 @@ pub(in crate::dolt) fn write_resolved(
 fn unavailable() -> Result<DoltSuccess, Box<DoltFailure>> {
     Err(DoltFailure::without_context(crate::error::HiveError::new(
         crate::error::ErrorCode::NotImplemented,
-        "Issue transitions require a verified Linux workspace runtime.",
+        "Task transitions require a verified Linux workspace runtime.",
     )))
 }
 

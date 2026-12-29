@@ -1585,7 +1585,7 @@ fn context_resolve_binds_the_committed_policy_contract_to_the_descriptor() {
         policy.to_str().unwrap(),
         "--actor",
         actor,
-        "--issue",
+        "--task",
         "#1",
         "--json",
     ];
@@ -1705,7 +1705,7 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
     let root = fixture.0.join("workspace");
     let workspace = "01900000-0000-7000-8000-000000000001";
     let area = "01900000-0000-7000-8000-000000000002";
-    let issue = "01900000-0000-7000-8000-000000000003";
+    let task = "01900000-0000-7000-8000-000000000003";
     let artifact = "01900000-0000-7000-8000-000000000004";
     let invocation = "01900000-0000-7000-8000-000000000005";
     write(
@@ -1731,8 +1731,8 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
         policy.to_str().unwrap(),
         "--actor",
         "fixture-actor",
-        "--issue",
-        issue,
+        "--task",
+        task,
         "--area",
         area,
     ];
@@ -1752,7 +1752,7 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
     let declaration = serde_json::json!({
         "version": 1, "evidence_id": "fixture-id", "revision": "r1", "source_ref": "fixture",
         "issuer_ref": "fixture-issuer", "workspace_id": workspace, "actor_ref": "fixture-actor",
-        "area_id": area, "issue_id": issue, "operations": ["disclose_artifact_body"],
+        "area_id": area, "task_id": task, "operations": ["disclose_artifact_body"],
         "record": {"kind": "artifact", "id": artifact, "revision": "artifact-r1"},
         "invocation_id": invocation, "db_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "valid_from": "2000-01-01T00:00:00Z", "expires_at": "2099-01-01T00:00:00Z",
@@ -1834,7 +1834,8 @@ fn context_resolve_accepts_only_bounded_exact_evidence_inputs() {
     for (field, value, exit, code) in [
         ("actor_ref", "other-actor", 6, "UNAUTHORIZED"),
         ("area_id", workspace, 6, "UNAUTHORIZED"),
-        ("issue_id", workspace, 6, "UNAUTHORIZED"),
+        ("task_id", workspace, 6, "UNAUTHORIZED"),
+        ("issue_id", task, 2, "INVALID_ARGUMENT"),
         ("invocation_id", workspace, 6, "UNAUTHORIZED"),
         (
             "expires_at",

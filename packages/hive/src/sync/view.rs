@@ -28,7 +28,7 @@ pub(crate) fn render(
     {
         return Err(HiveError::new(
             ErrorCode::StaleRevision,
-            "The selected committed Issue revision could not be verified.",
+            "The selected committed Task revision could not be verified.",
         ));
     }
     if timestamp.len() != 20
@@ -46,7 +46,7 @@ pub(crate) fn render(
     }
     let source = Sha256::digest(format!("{commit}{id}{revision}"));
     Ok(format!(
-        "## Hive Issue progress\n\n\
+        "## Hive Task progress\n\n\
         - Status: {status}\n\
         - Progress: {progress}\n\
         - Result: {result}\n\

@@ -69,7 +69,7 @@ pub(crate) struct ArtifactUpdateArgs {
 
 #[derive(Args)]
 pub(crate) struct ArtifactListArgs {
-    /// Select one direct scope as area:UUID, project:UUID, issue:UUID, or resource:UUID.
+    /// Select one direct scope as area:UUID, project:UUID, task:UUID, or resource:UUID.
     #[arg(long, value_name = "KIND:ID", allow_negative_numbers = true)]
     pub(crate) scope: Option<String>,
     /// Page size (default 25, maximum 100).
@@ -87,7 +87,7 @@ pub(crate) struct ArtifactShowArgs {
     /// Exact Artifact UUIDv7.
     #[arg(value_name = "ID", allow_negative_numbers = true)]
     pub(crate) id: String,
-    /// Cover a direct link as KIND:ID. Repeat for every linked scope.
+    /// Cover a direct link as KIND:ID, for example task:UUID. Repeat for every linked scope.
     #[arg(long, value_name = "KIND:ID", allow_negative_numbers = true)]
     pub(crate) scope: Vec<String>,
     #[command(flatten)]

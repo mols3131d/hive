@@ -1,5 +1,5 @@
 ---
-description: "Use when implementing the Dolt v2 Area hierarchy, purpose-based Projects, Issue work graph and workspace storage."
+description: "Use when implementing the Dolt v2 Area hierarchy, purpose-based Projects, Task work graph and workspace storage."
 ---
 
 # Dolt v2 MVP Architecture
@@ -16,38 +16,38 @@ Hive is an agent-native, user-owned personal work management system for one indi
 | --------- | ----------------------------------------------------------------------------------------- |
 | Workspace | Ownership and operating boundary; one database initially                                  |
 | Area      | Arbitrary logical management and context scope                                            |
-| Project   | Purpose-based collection of issues                                                        |
-| Issue     | Independent unit of work or resolution                                                    |
+| Project   | Purpose-based collection of tasks                                                         |
+| Task      | Independent unit of work or resolution                                                    |
 | Resource  | Reference to a repository, directory, document, dataset or other asset                    |
 | Claim     | Current exclusive execution assignment at execution/work scope, not a permission grant    |
 | Directive | Applicable direction (including natural-language external activity policy) and provenance |
 | Artifact  | Intentional deliverable, evidence, decision or handoff                                    |
 | Bot       | Registered identity with portable `SOUL.md` and independent sessions                      |
 
-Area and Sub-area are the same entity. A nullable parent reference forms a hierarchy; a stable ID survives renaming and moving. No required Area type, repository association or project lifecycle. A Project is not an Area, repository or parent Issue. It may contain issues from multiple Areas; membership does not duplicate the issue or its execution state. Closing or removing a Project must not close or delete its issues.
+Area and Sub-area are the same entity. A nullable parent reference forms a hierarchy; a stable ID survives renaming and moving. No required Area type, repository association or project lifecycle. A Project is not an Area, repository or parent Task. It may contain tasks from multiple Areas; membership does not duplicate the task or its execution state. Closing or removing a Project must not close or delete its tasks.
 
-| Relationship                | Cardinality                     |
-| --------------------------- | ------------------------------- |
-| Area to child Area          | 1:N                             |
-| Area to owned Issue         | 1:N (one owning Area per Issue) |
-| Project to Issue            | N:M                             |
-| Area to Resource            | N:M                             |
-| Issue to Resource           | N:M when necessary              |
-| Issue to child Issue        | 1:N                             |
-| Issue to prerequisite Issue | N:M                             |
-| Issue to active Claim       | 0:1                             |
+| Relationship              | Cardinality                    |
+| ------------------------- | ------------------------------ |
+| Area to child Area        | 1:N                            |
+| Area to owned Task        | 1:N (one owning Area per Task) |
+| Project to Task           | N:M                            |
+| Area to Resource          | N:M                            |
+| Task to Resource          | N:M when necessary             |
+| Task to child Task        | 1:N                            |
+| Task to prerequisite Task | N:M                            |
+| Task to active Claim      | 0:1                            |
 
-Use explicit domain tables and foreign keys, not a generic entity/attribute/value store. Resolve stable IDs separately from names, paths and external addresses. Define uniqueness, root sibling slug collisions, deletion restrictions, cross-area references and cycle rejection. Area ancestry and issue parentage do not imply execution dependencies or automatic context/authority inheritance. Validate the combined completion graph (prerequisite and parent-completion obligations) to prevent otherwise acyclic graphs from deadlocking acceptance.
+Use explicit domain tables and foreign keys, not a generic entity/attribute/value store. Resolve stable IDs separately from names, paths and external addresses. Define uniqueness, root sibling slug collisions, deletion restrictions, cross-area references and cycle rejection. Area ancestry and task parentage do not imply execution dependencies or automatic context/authority inheritance. Validate the combined completion graph (prerequisite and parent-completion obligations) to prevent otherwise acyclic graphs from deadlocking acceptance.
 
 ## Work graph
 
-The Issue types are epic, feature, task and bug. Use labels for research, documentation and other classification. The lifecycle uses backlog, todo, in-progress, review, done and cancelled. Preserve acceptance, verified execution stop and safe claim recovery semantics. Keep project planning fields separate from global Issue state. The [MVP contract](dolt-mvp-contract.md) defines lifecycle, ID allocation, priority, dependency outcome and parent completion semantics.
+The Task types are epic, feature, task and bug. Use labels for research, documentation and other classification. The lifecycle uses backlog, todo, in-progress, review, done and cancelled. Preserve acceptance, verified execution stop and safe claim recovery semantics. Keep project planning fields separate from global Task state. The [MVP contract](dolt-mvp-contract.md) defines lifecycle, ID allocation, priority, dependency outcome and parent completion semantics.
 
 Readiness is derived: selected work, accepted prerequisites, no incompatible constraint and no active claim. Readiness is not execution authorization. A claim operation must re-evaluate authoritative state, prerequisite acceptance, assignment authority and expected revision. A stale read or duplicate request cannot establish ownership. Require evidence of former execution stop before recovery; no automatic lease reassignment in initial scope.
 
 ## Storage and runtime
 
-In v2, Dolt owns structured collaboration records, including Area, Project, Issue, relationships, labels, Claims, and Directive/textual Artifact Markdown bodies. The initial 24-table migration also includes `bot_memories`, which is preserved unchanged for SQL compatibility while `#34` proposes deferring Bot-specific curated Memory operations for MVP dogfooding. Reference large or binary assets at their existing owners and keep user-owned `SOUL.md` in Git-tracked Markdown. Preserve user-owned Bot conversation history through a minimal explicit import and read path for user-selected UTF-8 Markdown stored in a separate private local data root outside Git worktrees and the Git-tracked Soul asset tree (keyed by portable workspace and Bot identity with separate sessions, excluded from context resolution and ordinary paired Dolt/Soul backups by default, with optional explicit export or backup inclusion for portability); do not add implicit host capture, raw host session reads, or a premature session table. Follow the ownership and cross-store recovery rules in the [MVP contract](dolt-mvp-contract.md). Never make DB and Markdown competing originals of the same record.
+In v2, Dolt owns structured collaboration records, including Area, Project, Task, relationships, labels, Claims, and Directive/textual Artifact Markdown bodies. The initial 24-table migration also includes `bot_memories`, which is preserved unchanged for SQL compatibility while `#34` proposes deferring Bot-specific curated Memory operations for MVP dogfooding. Reference large or binary assets at their existing owners and keep user-owned `SOUL.md` in Git-tracked Markdown. Preserve user-owned Bot conversation history through a minimal explicit import and read path for user-selected UTF-8 Markdown stored in a separate private local data root outside Git worktrees and the Git-tracked Soul asset tree (keyed by portable workspace and Bot identity with separate sessions, excluded from context resolution and ordinary paired Dolt/Soul backups by default, with optional explicit export or backup inclusion for portability); do not add implicit host capture, raw host session reads, or a premature session table. Follow the ownership and cross-store recovery rules in the [MVP contract](dolt-mvp-contract.md). Never make DB and Markdown competing originals of the same record.
 
 Use the documented XDG configuration and data locations and require explicit initialization. Keep Dolt internal files and private Bot conversation files out of ordinary Git tracking. Native Git may remain for file assets and software development. Remote sync is optional and explicit; validate ordinary Git remotes for Dolt on disposable data, not an existing workspace.
 
@@ -68,7 +68,7 @@ evidence. A host assignment does not alter those checks.
   independent concurrent sessions. Only the operator can select a Bot for
   [Context](dolt-mvp-contract.md#context-resolution). An agent needs no Bot.
 - **Work continuity.** A Claim binds to one execution. A replacement reads
-  Issues, progress, decisions, Artifacts, evidence and handoffs. It needs
+  Tasks, progress, decisions, Artifacts, evidence and handoffs. It needs
   verified release or recovery before acquiring a fresh Claim.
   A host can resume a native session separately. Hive does not require
   session archives or restoration of internal model state.
@@ -89,7 +89,7 @@ Optional management README/AGENTS must not enter runtime Bot context; verify hos
 
 ## CLI direction
 
-Keep machine-readable JSON, stable errors, explicit scope selection and safe mutation receipts. Candidate domains: area, project, issue, resource, artifact, directive, bot, conversation, context, validate, doctor and backup. Bot curated memory commands and remote sync are proposed deferred beyond the local MVP. Include filtered issue lists, ready/blocked, dependency traversal, guarded claim/release and context resolution. Prefer bounded, read-only SQL queries where useful; domain writes must enforce lifecycle and ownership invariants. See the [v2 command and compatibility contract](dolt-mvp-contract.md).
+Keep machine-readable JSON, stable errors, explicit scope selection and safe mutation receipts. Candidate domains: area, project, task, resource, artifact, directive, bot, conversation, context, validate, doctor and backup. Bot curated memory commands and remote sync are proposed deferred beyond the local MVP. Include filtered task lists, ready/blocked, dependency traversal, guarded claim/release and context resolution. Prefer bounded, read-only SQL queries where useful; domain writes must enforce lifecycle and ownership invariants. See the [v2 command and compatibility contract](dolt-mvp-contract.md).
 
 ## Review and transition gates
 

@@ -47,6 +47,31 @@ pub(crate) fn run(
         | DraftCommand::Apply { selection, .. } => selection,
     };
     let fail = DoltFailure::without_context;
+    if let DraftCommand::New {
+        record,
+        schema,
+        scope,
+        ..
+    } = command
+    {
+        let selected = schema.builtin.is_some() || schema.schema_file.is_some();
+        match record {
+            Record::Issue if !selected => {
+                return Err(fail(invalid(
+                    "Choose exactly one Task schema with --builtin or --schema-file.",
+                )));
+            }
+            Record::Issue if scope.is_some() => {
+                return Err(fail(invalid("Only an Artifact takes --scope.")));
+            }
+            Record::Artifact if selected || !schema.skills.is_empty() => {
+                return Err(fail(invalid(
+                    "Use --builtin, --schema-file and --skill only with draft new task.",
+                )));
+            }
+            _ => {}
+        }
+    }
     record_output_preferences(common, format).map_err(fail)?;
     let target = RuntimeTarget::registered(&selection.target).map_err(fail)?;
     let (root, selected) = resolve_drafts(common, selection.area.as_deref()).map_err(fail)?;
@@ -114,15 +139,27 @@ pub(crate) fn run(
                 kind,
                 name,
                 scope,
+                schema,
                 ..
             } => {
+                let definition = match record {
+                    Record::Issue => {
+                        super::issue::create::require_storage(snapshot.storage_schema_version)?;
+                        Some(crate::task_schema::TaskSchema::select(
+                            schema.builtin.as_deref(),
+                            schema.schema_file.as_deref(),
+                            &schema.skills,
+                        )?)
+                    }
+                    Record::Artifact => None,
+                };
                 let mut link = scope.as_deref().map(Link::parse).transpose()?;
                 if let Some(link) = &mut link {
                     link.revision = Some(target_revision(snapshot, area, link)?);
                     if let Some(name) = name {
                         if *record != Record::Artifact || link.relation != Relation::Issue {
                             return Err(invalid(
-                                "Use --name only with a new Artifact and --scope issue:UUID.",
+                                "Use --name only with a new Artifact and --scope task:UUID.",
                             ));
                         }
                         link.document_index =
@@ -134,14 +171,16 @@ pub(crate) fn run(
                     Record::Issue => "task",
                     Record::Artifact => "report",
                 };
-                Draft::new(
+                let mut draft = Draft::new(
                     *record,
                     workspace.workspace_id(),
                     area,
                     kind.as_deref().unwrap_or(default),
                     title,
                     link,
-                )?
+                )?;
+                draft.header.schema = definition;
+                draft
             }
             DraftCommand::Edit {
                 record, id, scope, ..
@@ -240,8 +279,8 @@ fn checkout(
     area: &str,
     link: Option<Link>,
 ) -> Result<Draft, HiveError> {
-    if !is_uuid_v7(id) {
-        return Err(invalid("Supply an exact Issue or Artifact UUIDv7."));
+    if record == Record::Artifact && !is_uuid_v7(id) {
+        return Err(invalid("Supply an exact Artifact UUIDv7."));
     }
     match record {
         Record::Issue => {
@@ -257,7 +296,7 @@ fn checkout(
             if !matches!(detail.status.as_str(), "backlog" | "todo") {
                 return Err(HiveError::new(
                     ErrorCode::InvalidTransition,
-                    "Only backlog and todo Issues support title, body or acceptance edits.",
+                    "Only backlog and todo Tasks support title, body or acceptance edits.",
                 ));
             }
             let mut draft = Draft::new(
@@ -270,7 +309,7 @@ fn checkout(
             )?;
             draft.body = detail.body.unwrap_or_default();
             draft.header.acceptance_criteria = detail.acceptance_criteria;
-            draft.bind(id, detail.revision);
+            draft.bind(issue.id(), detail.revision);
             Ok(draft)
         }
         Record::Artifact => {
@@ -398,6 +437,16 @@ fn check_base(ctx: &Context<'_>, snapshot: &mut Snapshot, draft: &Draft) -> Resu
             "The draft base or link target changed. Keep the file and compare against a fresh edit.",
         )
     };
+    // Only unrecorded drafts pass through this check. A recorded draft
+    // still needs its original schema to reconstruct the exact fingerprint.
+    if let Some(schema) = &h.schema {
+        schema.require_enabled()?;
+    }
+    if h.record == Record::Issue && h.base.is_none() && h.schema.is_none() {
+        return Err(invalid(
+            "Keep this legacy draft and copy its content into a new draft with --builtin or --schema-file.",
+        ));
+    }
     if let Some(base) = &h.base {
         let table = match h.record {
             Record::Issue => "issues",

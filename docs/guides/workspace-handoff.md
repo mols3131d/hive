@@ -1,5 +1,5 @@
 ---
-description: "Move a stopped Linux workspace between two paired installations, recover an interrupted handoff or publish an approved Issue summary on a private GitHub README."
+description: "Move a stopped Linux workspace between two paired installations, recover an interrupted handoff or publish an approved Task summary on a private GitHub README."
 ---
 
 # Move a workspace between two Linux installations
@@ -117,15 +117,15 @@ Require `owned` and the intended root. Set `dolt` to its absolute executable pat
 hive --json workspace start --workspace "$target" --dolt-bin "$dolt" --port "$port"
 ```
 
-Choose the work root where you run Issue commands. It is separate from the activated data root.
+Choose the work root where you run Task commands. It is separate from the activated data root.
 
 - **New work root** — [Set up the work root](getting-started.md#select-a-work-root) against the activated path and select the intended Area and Project.
 - **Existing portable UUID selection**, including a return to A — Keep the work-root attachment. In `$XDG_CONFIG_HOME/hive/scope-bindings.yml` (default `$HOME/.config/hive/scope-bindings.yml`), find the entry under `workspaces` with the exact `workspace_id`. Change only its `root` to the canonical absolute path of the newly activated workspace. This affects every portable selection using that binding. Running `config setup` again in the same work root returns `ALREADY_EXISTS`.
 - **Existing path-based selection** — Preserve `.local/hive/hive.yml` in the old work root. Set up a new work root against the activated path.
 
-From the configured work root, run `hive --json config show --scope work-root --verify-runtime`. Verify the active path and the exact workspace, Area and Project UUIDs before proceeding. Run `hive --json issue ready` and `hive --json issue show "$issue_id"` and confirm the original Issue. Check history, resolve [fresh Context](cli-verification.md#resume-from-the-work-root-and-issue) and acquire a fresh Claim before execution. Prior permissions and worker sessions do not move.
+From the configured work root, run `hive --json config show --scope work-root --verify-runtime`. Verify the active path and the exact workspace, Area and Project UUIDs before proceeding. Run `hive --json task ready` and `hive --json task show "$task_id"` and confirm the original Task. Check history, resolve [fresh Context](cli-verification.md#resume-from-the-work-root-and-task) and acquire a fresh Claim before execution. Prior permissions and worker sessions do not move.
 
-**To return B to A**, finish the new work and repeat [the offer](#offer-from-a) on B using `hive --json workspace stop --workspace "$target"`, new evidence and fresh approval. Repeat [receive and activation](#receive-and-activate-on-b) on A using the new transfer ID and a **new empty root**. Keep the original A root blocked. Keep the same enrollment and key order. Rebind and verify the same Issue again.
+**To return B to A**, finish the new work and repeat [the offer](#offer-from-a) on B using `hive --json workspace stop --workspace "$target"`, new evidence and fresh approval. Repeat [receive and activation](#receive-and-activate-on-b) on A using the new transfer ID and a **new empty root**. Keep the original A root blocked. Keep the same enrollment and key order. Rebind and verify the same Task again.
 
 ## Recover after an interruption
 
@@ -151,12 +151,12 @@ Each explicit `catch-up` verifies up to 64 consecutive signed decisions from the
 
 Catch-up cannot skip acceptance by this installation, reopen the source or repair missing history. If there is no eligible completed generation, follow the [interruption steps](#recover-after-an-interruption) for the local phase.
 
-## Publish an Issue summary independently
+## Publish a Task summary independently
 
-On the running active installation, choose the Issue and write four short, approved plain-text summaries. Use up to 240 characters per field, short words of ASCII letters, digits or Hangul syllables, single spaces and optional trailing commas or periods. Avoid sensitive details, links and mentions. These arguments may appear in shell history. The example uses synthetic text. Keep the same timestamp and arguments for review and publication.
+On the running active installation, choose the Task and write four short, approved plain-text summaries. Use up to 240 characters per field, short words of ASCII letters, digits or Hangul syllables, single spaces and optional trailing commas or periods. Avoid sensitive details, links and mentions. These arguments may appear in shell history. The example uses synthetic text. Keep the same timestamp and arguments for review and publication.
 
 ```bash
-view_args=(--issue '#1' --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+view_args=(--task '#1' --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
            --progress "Review complete" --result "Ready"
            --handoff "Check changes" --verification "Tests passed")
 sync_hive view "${view_args[@]}"
@@ -168,4 +168,4 @@ Review `data.destination`, `data.parent` and the entire `data.readme`. The snaps
 sync_hive view "${view_args[@]}" --approve "$view_approval"
 ```
 
-Check the returned commit and the repository landing page. After an uncertain response, inspect the current README before retrying to avoid a duplicate. Review a fresh preview if the parent or Issue changed. A failed or stale view has no effect on handoff or activation.
+Check the returned commit and the repository landing page. After an uncertain response, inspect the current README before retrying to avoid a duplicate. Review a fresh preview if the parent or Task changed. A failed or stale view has no effect on handoff or activation.

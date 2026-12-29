@@ -135,7 +135,7 @@ pub(super) fn assemble(
         "asset_commit": inputs.asset_commit, "policy_revision": inputs.policy_revision, "observed_at": observed_at,
         "scope": {
             "area_id": scope.ancestry.first().map(|area| &area.id),
-            "issue_id": scope.issue.as_ref().map(|issue| issue.id()),
+            "task_id": scope.issue.as_ref().map(|issue| issue.id()),
             "project_id": scope.project.as_ref().map(|project| &project.id)
         }
     });
@@ -165,7 +165,7 @@ pub(super) fn assemble(
     }
     let work = collect_work(snapshot, scope, Some(remaining)).map_err(|error| {
         if let Some(issue) = &scope.issue {
-            error.context_limit_ref("issue", issue.id())
+            error.context_limit_ref("task", issue.id())
         } else {
             error
         }
@@ -176,17 +176,17 @@ pub(super) fn assemble(
     }
     if let Some(work) = &work {
         let handoff = resume::read_required(snapshot, scope, work, remaining, &inputs.request)
-            .map_err(|error| error.context_limit_ref("issue", &work.issue.id))?;
+            .map_err(|error| error.context_limit_ref("task", &work.issue.id))?;
         charge(&mut remaining, work.inline_bytes)
-            .map_err(|error| error.context_limit_ref("issue", &work.issue.id))?;
-        data["issue"] = json!({
-            "kind": "issue", "trust": "data", "record": work.issue,
+            .map_err(|error| error.context_limit_ref("task", &work.issue.id))?;
+        data["task"] = json!({
+            "kind": "task", "trust": "data", "record": work.issue,
             "blockers": {"prerequisite": work.prerequisite_blocked, "archived_ancestry": work.archived_ancestry, "hold": work.issue.hold_reason.is_some()},
             "claimed": work.claimed
         });
         if let Some(handoff) = &handoff {
             let source_kind = match handoff.kind {
-                workflow::RecordKind::IssueUpdate => "issue_update",
+                workflow::RecordKind::IssueUpdate => "task_update",
                 workflow::RecordKind::Artifact => "artifact",
                 workflow::RecordKind::OperationReceipt => return Err(workflow::unverified()),
             };
@@ -223,7 +223,7 @@ pub(super) fn assemble(
     } else if !inputs.artifacts.is_empty() {
         return Err(HiveError::new(
             ErrorCode::Unauthorized,
-            "Explicit Artifact body disclosure requires exact Issue evidence.",
+            "Explicit Artifact body disclosure requires exact Task evidence.",
         ));
     }
     if let Some(project) = &scope.project {
@@ -236,7 +236,7 @@ pub(super) fn assemble(
     let sections: Vec<Value> = [
         "identity",
         "directives",
-        "issue",
+        "task",
         "project",
         "handoff",
         "artifacts",
@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn counts_the_full_envelope_and_omits_only_whole_optional_refs() {
-        let context = json!({"scope": {"issue_id": "fixture"}});
+        let context = json!({"scope": {"task_id": "fixture"}});
         let required = json!({"identity": {"body": "é"}});
         let pages = || {
             vec![references::Page {

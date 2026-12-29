@@ -121,18 +121,18 @@ fn installed_agent_preserves_ordinary_workflow() {
             "--port",
             &port,
         ];
-        let explicit_show = [["issue", "show", "#1"].as_slice(), &endpoint].concat();
+        let explicit_show = [["task", "show", "#1"].as_slice(), &endpoint].concat();
         let expected_show = run(operator, &explicit_show, 0);
-        assert_eq!(expected_show["data"]["issue"]["parent_id"], hidden);
+        assert_eq!(expected_show["data"]["task"]["parent_id"], hidden);
         assert_eq!(expected_show["data"]["claim_id"], claim);
         for caller in [operator, agent] {
             assert_eq!(run(caller, &explicit_show, 0), expected_show);
             assert_eq!(
-                run(caller, &["--work-root", ".", "issue", "show", &issue], 0),
+                run(caller, &["--work-root", ".", "task", "show", &issue], 0),
                 expected_show
             );
             assert_eq!(
-                run(caller, &["--work-root", ".", "issue", "list"], 0)["data"]["items"]
+                run(caller, &["--work-root", ".", "task", "list"], 0)["data"]["items"]
                     .as_array()
                     .unwrap()
                     .len(),
@@ -141,13 +141,13 @@ fn installed_agent_preserves_ordinary_workflow() {
             assert_eq!(
                 run(
                     caller,
-                    &["--work-root", ".", "issue", "list", "--project", &other],
+                    &["--work-root", ".", "task", "list", "--project", &other],
                     0
                 )["data"]["items"][0]["id"],
                 hidden
             );
-            run(caller, &["--work-root", ".", "issue", "ready"], 0);
-            run(caller, &["--work-root", ".", "issue", "blocked"], 0);
+            run(caller, &["--work-root", ".", "task", "ready"], 0);
+            run(caller, &["--work-root", ".", "task", "blocked"], 0);
             run(caller, &["--work-root", ".", "project", "show"], 0);
             run(
                 caller,
@@ -155,11 +155,11 @@ fn installed_agent_preserves_ordinary_workflow() {
                 0,
             );
         }
-        let page = run(agent, &["issue", "list", "--limit", "1"], 0);
+        let page = run(agent, &["task", "list", "--limit", "1"], 0);
         let cursor = page["data"]["next_cursor"].as_str().unwrap();
         let second_page = run(
             agent,
-            &["issue", "list", "--limit", "1", "--cursor", cursor],
+            &["task", "list", "--limit", "1", "--cursor", cursor],
             0,
         );
         assert_eq!(second_page["data"]["items"][0]["id"], second);
@@ -349,7 +349,7 @@ fn installed_agent_preserves_ordinary_workflow() {
         let update_request = id(31);
         authorize(
             &update_request,
-            "issue.update",
+            "task.update",
             json!([
                 1,
                 "issue.update",
@@ -360,11 +360,11 @@ fn installed_agent_preserves_ordinary_workflow() {
                 revision,
                 [null, hash(update_body.as_bytes()), null, null, null]
             ]),
-            json!({"area_id": area, "issue_id": second, "expected_issue_revision": revision}),
+            json!({"area_id": area, "task_id": second, "expected_task_revision": revision}),
         );
         let issue_match = format!("{second}={revision}");
         let update = [
-            "issue",
+            "task",
             "update",
             &second,
             "--area",
@@ -481,14 +481,14 @@ fn installed_agent_preserves_ordinary_workflow() {
         let project_rev = project_result["data"]["result"]["project_revision"]
             .as_str()
             .unwrap();
-        let issue_rev = confirmed["data"]["result"]["issue_revision"]
+        let issue_rev = confirmed["data"]["result"]["task_revision"]
             .as_str()
             .unwrap();
-        let membership = json!({"project_id": new_project, "issue_id": second, "area_id": area, "expected_project_revision": project_rev, "expected_issue_revision": issue_rev});
+        let membership = json!({"project_id": new_project, "task_id": second, "area_id": area, "expected_project_revision": project_rev, "expected_task_revision": issue_rev});
         let membership_request = id(33);
         authorize(
             &membership_request,
-            "project.add-issue",
+            "project.add-task",
             json!([
                 1,
                 "project.add-issue",
@@ -506,7 +506,7 @@ fn installed_agent_preserves_ordinary_workflow() {
         let issue_match = format!("{second}={issue_rev}");
         let add = [
             "project",
-            "add-issue",
+            "add-task",
             new_project,
             &second,
             "--area",
@@ -537,7 +537,7 @@ fn installed_agent_preserves_ordinary_workflow() {
 
         let release_request = id(35);
         let release = [
-            "issue",
+            "task",
             "release",
             &issue,
             "--holder",

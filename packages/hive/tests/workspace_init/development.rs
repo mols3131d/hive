@@ -413,10 +413,10 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
                 "regular"
             );
             read(&dev, &areas, port, 7);
-            read(&dev, &["issue", "list", "--area", AREA], port, 7);
+            read(&dev, &["task", "list", "--area", AREA], port, 7);
             read(
                 &dev,
-                &["issue", "list", "--area", AREA, "--workspace", path(&copy)],
+                &["task", "list", "--area", AREA, "--workspace", path(&copy)],
                 port,
                 7,
             );
@@ -434,7 +434,7 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
                         "--agent",
                         "--workspace",
                         path(&copy),
-                        "issue",
+                        "task",
                         "select",
                         ISSUE,
                         "--area",
@@ -512,7 +512,15 @@ fn check_work_root(regular: &Device, dev: &Device, id: &str, source: &Path, copy
         "--project",
         "kit",
     ];
-    let draft = ["draft", "new", "issue", "--title", "Fixture"];
+    let draft = [
+        "draft",
+        "new",
+        "task",
+        "--builtin",
+        "hivetask-rpi-lite",
+        "--title",
+        "Fixture",
+    ];
     let status = ["draft", "status", "--actor", "trial"];
     regular.bindings(source, id, "trial", "kit");
     regular.hive(repo, &setup, 0);
@@ -627,13 +635,13 @@ fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment()
         let query = |view, scope: &[&str], status| {
             dev.hive(
                 &dev.repo,
-                &[&["issue", view][..], scope, &endpoint].concat(),
+                &[&["task", view][..], scope, &endpoint].concat(),
                 status,
             )
         };
         let check_explicit = || {
             for args in [
-                &["issue", "show", ISSUE][..],
+                &["task", "show", ISSUE][..],
                 &["artifact", "list", "--scope", &format!("area:{AREA}")],
             ] {
                 let result = dev.hive(&dev.repo, &[args, &endpoint].concat(), 0);
@@ -713,7 +721,7 @@ fn explicit_issue_views_keep_the_requested_scope_with_or_without_an_attachment()
         dev.error(
             &dev.repo,
             &[
-                "issue",
+                "task",
                 "list",
                 "--area",
                 AREA,
@@ -746,30 +754,30 @@ fn check_endpoint_output(dev: &Device, endpoint: &[&str]) {
             .unwrap()
     };
     for view in ["list", "ready", "blocked"] {
-        let report = response(run(&["issue", view, "--all"]), 0);
-        assert_eq!(report["command"], format!("issue {view}"));
+        let report = response(run(&["task", view, "--all"]), 0);
+        assert_eq!(report["command"], format!("task {view}"));
         assert_eq!(report["context"]["scope"]["kind"], "all");
     }
     assert_eq!(
-        response(run(&["issue", "list", "--all", "--area", AREA]), 2)["error"]["code"],
+        response(run(&["task", "list", "--all", "--area", AREA]), 2)["error"]["code"],
         "AMBIGUOUS_SCOPE"
     );
     assert_eq!(
         response(run(&["--agent", "area", "list"]), 0),
         response(run(&["area", "list"]), 0)
     );
-    let text = run(&["issue", "list", "--all", "--format", "text"]);
-    assert!(text.status.success() && text.stdout.starts_with(b"issue list\n"));
+    let text = run(&["task", "list", "--all", "--format", "text"]);
+    assert!(text.status.success() && text.stdout.starts_with(b"task list\n"));
     fs::write(
         config.join("config.yml"),
         "version: 1\noutput: {format: text}\n",
     )
     .unwrap();
-    assert_eq!(run(&["issue", "list", "--all"]).stdout, text.stdout);
+    assert_eq!(run(&["task", "list", "--all"]).stdout, text.stdout);
     for flag in ["--json", "--format=json"] {
         assert_eq!(
-            response(run(&[flag, "issue", "list", "--all"]), 0)["command"],
-            "issue list"
+            response(run(&[flag, "task", "list", "--all"]), 0)["command"],
+            "task list"
         );
     }
 }

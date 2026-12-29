@@ -450,7 +450,7 @@ fn read_synthetic_snapshot() {
     let evidence = declaration(
         &snapshot.commit,
         ISSUE,
-        "issue_update",
+        "task_update",
         HANDOFF,
         &snapshot.commit,
         "read_handoff_body",
@@ -474,7 +474,7 @@ fn read_synthetic_snapshot() {
     let older = declaration(
         &snapshot.commit,
         ISSUE,
-        "issue_update",
+        "task_update",
         "01900000-0000-7000-8000-00000000004a",
         &snapshot.commit,
         "read_handoff_body",
@@ -619,7 +619,7 @@ fn read_synthetic_snapshot() {
             &competing_scope,
             &competing_work,
             OTHER,
-            "issue_update",
+            "task_update",
             latest_competing_note,
             commit.as_str(),
             "read_handoff_body",
@@ -739,7 +739,7 @@ fn declaration(
         "version": 1, "evidence_id": "fixture-evidence", "revision": "evidence-r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
         "workspace_id": WORKSPACE, "actor_ref": "fixture-actor",
-        "area_id": AREA, "issue_id": issue, "operations": [operation],
+        "area_id": AREA, "task_id": issue, "operations": [operation],
         "record": {"kind": kind, "id": id, "revision": revision},
         "invocation_id": INVOCATION, "db_commit": commit,
         "valid_from": "2026-01-01T00:00:00Z", "expires_at": "2026-01-03T00:00:00Z",
@@ -763,7 +763,7 @@ fn validates_current_exact_declaration_and_rejects_historical_or_mismatched_evid
     let evidence = declaration(
         commit,
         ISSUE,
-        "issue_update",
+        "task_update",
         HANDOFF,
         commit,
         "read_handoff_body",
@@ -784,7 +784,13 @@ fn validates_current_exact_declaration_and_rejects_historical_or_mismatched_evid
     ));
     for (field, value, code) in [
         ("area_id", json!(ROOT), ErrorCode::Unauthorized),
-        ("issue_id", json!(OTHER), ErrorCode::Unauthorized),
+        ("task_id", json!(OTHER), ErrorCode::Unauthorized),
+        ("issue_id", json!(ISSUE), ErrorCode::InvalidArgument),
+        (
+            "record",
+            json!({"kind": "issue_update", "id": HANDOFF, "revision": commit}),
+            ErrorCode::InvalidArgument,
+        ),
         ("workspace_id", json!(OTHER), ErrorCode::Unauthorized),
         ("bot_id", json!(OTHER), ErrorCode::Unauthorized),
         ("actor_ref", json!("other-actor"), ErrorCode::Unauthorized),
@@ -801,7 +807,7 @@ fn validates_current_exact_declaration_and_rejects_historical_or_mismatched_evid
         ),
         (
             "record",
-            json!({"kind": "issue_update", "id": PROGRESS, "revision": commit}),
+            json!({"kind": "task_update", "id": PROGRESS, "revision": commit}),
             ErrorCode::Unauthorized,
         ),
         ("withdrawn", json!(true), ErrorCode::AuthorityUnverified),
@@ -909,7 +915,7 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
     let mut note = declaration(
         &snapshot.commit,
         ISSUE,
-        "issue_update",
+        "task_update",
         HANDOFF,
         &snapshot.commit,
         "read_handoff_body",
@@ -972,7 +978,7 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         [
             "identity",
             "directives",
-            "issue",
+            "task",
             "project",
             "handoff",
             "artifacts"
@@ -1070,7 +1076,7 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         assert_eq!(
             listed.data,
             json!({
-                "note": {"kind":"issue_update", "id":HANDOFF, "revision":commit},
+                "note": {"kind":"task_update", "id":HANDOFF, "revision":commit},
                 "artifacts":[], "ambiguous":false, "omitted":0, "next_cursor":null,
                 "claimed":false, "claim_request_id":null,
             })

@@ -60,7 +60,7 @@ fn show_inner(
     let issue = exact_id(
         args.issue.as_deref(),
         is_uuid_v7,
-        "Select an exact Issue UUIDv7.",
+        "Select an exact Task UUIDv7.",
     )?;
     let invocation = exact_id(
         args.invocation_id.as_deref(),
@@ -184,7 +184,7 @@ fn inspect_planning(
         _ => {
             return Err(DoltFailure::without_context(HiveError::new(
                 ErrorCode::InvalidArgument,
-                "Supply the original Area, Project and Issue scope for this planning operation.",
+                "Supply the original Area, Project and Task scope for this planning operation.",
             )));
         }
     };
@@ -228,7 +228,7 @@ fn exact_id<'a>(
 }
 
 #[cfg(target_os = "linux")]
-use super::{Snapshot, receipt_history, workflow};
+use super::{Snapshot, receipt_history, workflow, writes::public};
 #[cfg(target_os = "linux")]
 use serde_json::{Value, json};
 
@@ -374,12 +374,12 @@ fn inspect(
         context: json!({
             "workspace_id": snapshot.workspace_id, "db_commit": commit,
             "policy_revision": policy_revision, "observed_at": observed_at,
-            "scope": {"area_id": selected.area, "issue_id": selected.issue},
+            "scope": {"area_id": selected.area, "task_id": selected.issue},
         }),
         data: json!({
-            "request_id": selected.request, "kind": receipt.kind, "outcome": "confirmed",
+            "request_id": selected.request, "kind": public::operation(&receipt.kind), "outcome": "confirmed",
             "base_commit": receipt.base_commit, "confirmed_commit": introduced,
-            "result": result, "current_claim": claim,
+            "result": public::fields(result), "current_claim": claim,
         }),
     })
 }
