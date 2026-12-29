@@ -33,6 +33,9 @@ pub(crate) enum DraftCommand {
         /// Explicit Artifact link to create, area:UUID or issue:UUID.
         #[arg(long)]
         scope: Option<String>,
+        /// Exact Markdown name from the selected Issue's saved Task schema.
+        #[arg(long, requires = "scope")]
+        name: Option<String>,
         #[command(flatten)]
         selection: Selection,
     },

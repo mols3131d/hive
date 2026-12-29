@@ -1,4 +1,4 @@
-//! Verify each durable boundary of a single stopped schema 2 → 3 upgrade.
+//! Verify stopped schema upgrades from 2 through 4.
 
 use super::project_slug::{fail, init, init_v1, interrupt_migration};
 use super::task_storage::migration;
@@ -125,17 +125,41 @@ fn task_schema_migration_resumes_only_the_recorded_empty_extension() {
         assert_eq!(retry["data"]["dolt_commit"], commit);
     }
 
+    let documents = [
+        "workspace",
+        "migrate-task-artifacts",
+        "--workspace",
+        path(&root),
+    ];
+    interrupt_migration(
+        &device,
+        &root,
+        "commit",
+        &documents,
+        "CREATE TABLE task_artifacts",
+        4,
+    );
+    let upgraded = head();
+    assert_ne!(upgraded, commit);
+    fail(&device, &device.repo, &migrate, "AUTHORITY_UNVERIFIED");
+    for outcome in ["migrated", "already-current"] {
+        let response = device.hive(&device.repo, &documents, 0);
+        assert_eq!(response["data"]["storage_schema_version"], 4);
+        assert_eq!(response["data"]["outcome"], outcome);
+        assert_eq!(response["data"]["dolt_commit"], upgraded);
+    }
     let fresh = device.fixture.dir("fresh");
     init(&device, &fresh);
     for query in [
         "SELECT version, migration_digest FROM schema_migrations ORDER BY version",
         "SHOW CREATE TABLE projects",
         "SHOW CREATE TABLE task_schemas",
+        "SHOW CREATE TABLE task_artifacts",
         "SELECT COUNT(*) AS snapshots FROM task_schemas",
     ] {
         assert_eq!(sql(query), device.sql(&fresh, query), "{query}");
     }
-    sql("INSERT INTO schema_migrations VALUES (4, REPEAT('0',64), UTC_TIMESTAMP(6));
+    sql("INSERT INTO schema_migrations VALUES (5, REPEAT('0',64), UTC_TIMESTAMP(6));
          CALL DOLT_COMMIT('-am','Unsupported future migration', '--author', 'Fixture <fixture@example.invalid>');");
     fail(&device, &device.repo, &migrate, "AUTHORITY_UNVERIFIED");
     assert!(!marker.exists());

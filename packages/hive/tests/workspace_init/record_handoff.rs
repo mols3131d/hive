@@ -886,7 +886,8 @@ fn record_handoff_preserves_task_schema_across_sessions() {
         "INSERT INTO task_schemas VALUES ('{ISSUE}', '{schema}');
          INSERT INTO artifacts (id, kind, title, body, author_ref, revision, created_at, substantive_updated_at)
          VALUES ('{DOCUMENT}', 'report', 'result.md', '{markdown}', 'author', '{REV}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
-         INSERT INTO artifact_issues VALUES ('{DOCUMENT}', '{ISSUE}');"
+         INSERT INTO artifact_issues VALUES ('{DOCUMENT}', '{ISSUE}');
+         INSERT INTO task_artifacts VALUES ('{ISSUE}',1,'{DOCUMENT}');"
     );
     fixture(&seed, |device, _, policy, _| {
         let session = Session::open(device, policy, "#1");
@@ -950,6 +951,12 @@ fn record_handoff_preserves_task_schema_across_sessions() {
                 shown["context"]["db_commit"]
             );
             assert_eq!(section(&context, "issue")["record"]["schema"], schema);
+            let documents = json!([
+                {"name":"plan.md","state":"unwritten"},
+                {"name":"result.md","state":"bound","artifact_id":DOCUMENT,"revision":REV}
+            ]);
+            assert_eq!(shown["data"]["issue"]["documents"], documents);
+            assert_eq!(section(&context, "issue")["record"]["documents"], documents);
             assert_eq!(context.to_string().matches("copy-review").count(), 1);
             let used = context["data"]["inline_bytes"].as_u64().unwrap();
             assert!(used >= schema.to_string().len() as u64);

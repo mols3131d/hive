@@ -71,7 +71,7 @@ The path change leaves these independent compatibility rules in place.
 - Regular Hive keeps legacy work-root settings and local Project aliases
   with their existing precedence and ambiguity checks. A workspace-root
   `hive.yml` still blocks selection.
-- Fresh databases start on storage schema 3. Existing schemas 1 and 2
+- Fresh databases start on storage schema 4. Existing schemas 1 through 3
   remain readable and support [explicit upgrades](#storage-upgrades).
   Registration versions 2 and 3 retain their separate authority checks.
 - Retain verified flag-based Dolt launches for recovery and shutdown,
@@ -173,7 +173,7 @@ policy_revision: c66b3c50150e18426485d134de92c6b311dac125
 
 ### Storage upgrades
 
-New workspaces start at schema 3. Opening, backing up or restoring a
+New workspaces start at schema 4. Opening, backing up or restoring a
 workspace preserves its storage version. Check `data.storage_schema_version`
 with `hive --json workspace status --workspace "$workspace"` on the registered
 root. Keep the same installation, HOME and XDG paths throughout.
@@ -189,7 +189,10 @@ CLI with Dolt 2.7.6 on `PATH`.
 2. For schema 2, run `hive workspace migrate-task-schemas --workspace "$workspace"`.
    This adds the empty [Task snapshot table](dolt-schema.md#task-schema-snapshots)
    (0003). Existing Issues have no schema selection.
-3. Confirm schema 3 and the expected workspace UUID before restarting. Use
+3. For schema 3, run `hive workspace migrate-task-artifacts --workspace "$workspace"`.
+   This adds the empty [document binding table](dolt-schema.md#named-task-documents)
+   (0004). Existing links retain their original meaning.
+4. Confirm schema 4 and the expected workspace UUID before restarting. Use
    binaries that support the resulting version on every device.
 
 Each command takes the existing lifecycle lock, verifies the active root and
@@ -197,7 +200,7 @@ clean Dolt state, and writes a private intent before changing Dolt. It checks
 the exact DDL, ledger addition and single parent commit before publishing
 the descriptor. A completed step returns `already-current` on retry.
 
-If interrupted, rerun **the same command on the same stopped root**. Both
+If interrupted, rerun **the same command on the same stopped root**. All
 steps use the original `project-slug-migration.json` marker so older clients
 also observe the barrier. The SQL digest identifies the step. Start, normal
 registered writes and backup remain blocked until the recorded change and

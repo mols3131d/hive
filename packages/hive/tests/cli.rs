@@ -3030,7 +3030,11 @@ fn workspace_recovers_output_flags_after_a_duplicate_target() {
 #[test]
 fn storage_migrations_require_one_explicit_workspace() {
     let sandbox = Sandbox::new();
-    for command in ["migrate-project-slugs", "migrate-task-schemas"] {
+    for command in [
+        "migrate-project-slugs",
+        "migrate-task-schemas",
+        "migrate-task-artifacts",
+    ] {
         for options in [&[][..], &["--workspace", ".", "--project", "private"]] {
             let args = [&["--json", "workspace", command][..], options].concat();
             assert_json_failure(
@@ -4600,6 +4604,7 @@ fn agents_discover_only_their_commands_and_review_inputs() {
         "readiness",
         "migrate-project-slugs",
         "migrate-task-schemas",
+        "migrate-task-artifacts",
     ] {
         assert!(!listed(&page, action), "{page}");
     }
@@ -4618,6 +4623,11 @@ fn agents_discover_only_their_commands_and_review_inputs() {
 fn agents_cannot_self_authorize_or_skip_reviewed_recovery() {
     let sandbox = Sandbox::new();
     for (command, code, exit) in [
+        (
+            "workspace migrate-task-artifacts --workspace unavailable",
+            "UNAUTHORIZED",
+            6,
+        ),
         (
             "workspace migrate-task-schemas --workspace unavailable",
             "UNAUTHORIZED",

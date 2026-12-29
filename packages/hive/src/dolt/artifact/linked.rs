@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
 
-use super::{MAX_BODY_BYTES, ScopeKind, writes::verify_direct};
+use super::{MAX_BODY_BYTES, ScopeKind, named, writes::verify_direct};
 use crate::cli::WriteReview;
 use crate::dolt::{
     DoltSuccess, Snapshot, is_uuid, is_uuid_v7,
@@ -80,6 +80,8 @@ impl Operation {
 #[serde(deny_unknown_fields)]
 pub(in crate::dolt) struct Link {
     pub(in crate::dolt) area_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::dolt) document_index: Option<u16>,
     pub(in crate::dolt) issue_id: Option<String>,
     pub(in crate::dolt) expected_target_revision: Option<String>,
     pub(in crate::dolt) artifact_id: Option<String>,
@@ -101,6 +103,7 @@ impl Link {
             || self.artifact_id.as_deref().is_some_and(|id| {
                 !is_uuid_v7(id) || id == self.area_id || self.issue_id.as_deref() == Some(id)
             })
+            || (self.document_index.is_some() && self.artifact_id.is_some())
             || self.artifact_id.is_some() != self.expected_artifact_revision.is_some()
             || [
                 &self.expected_target_revision,
@@ -142,31 +145,39 @@ impl Link {
 
     fn fingerprint(
         &self,
-        operation: Operation,
         workspace: &str,
         actor: &str,
         kind: &str,
         title: &str,
         hash: &str,
-    ) -> String {
-        digest(
-            json!([
-                1,
-                operation,
-                workspace,
-                actor,
-                self.area_id,
-                self.issue_id,
-                self.expected_target_revision,
-                self.artifact_id,
-                self.expected_artifact_revision,
-                kind,
-                title,
-                hash
-            ])
-            .to_string()
-            .as_bytes(),
-        )
+        name: Option<&str>,
+    ) -> Result<String, HiveError> {
+        let operation = self.operation()?;
+        if self.document_index.is_some() != name.is_some() {
+            return Err(invalid(
+                "A named document needs both its name and schema position.",
+            ));
+        }
+        let payload = json!([
+            1,
+            operation,
+            workspace,
+            actor,
+            self.area_id,
+            self.issue_id,
+            self.expected_target_revision,
+            self.artifact_id,
+            self.expected_artifact_revision,
+            kind,
+            title,
+            hash
+        ]);
+        // Preserve the old fingerprint byte for byte for ordinary links.
+        let payload = match name {
+            Some(name) => json!(["task-document", payload, self.document_index, name]),
+            None => payload,
+        };
+        Ok(digest(payload.to_string().as_bytes()))
     }
 }
 
@@ -288,6 +299,7 @@ struct ResultRow {
 
 pub(in crate::dolt) struct Input<'a> {
     pub(in crate::dolt) link: Link,
+    pub(in crate::dolt) name: Option<&'a str>,
     pub(in crate::dolt) actor: &'a str,
     pub(in crate::dolt) request: &'a str,
     pub(in crate::dolt) kind: &'a str,
@@ -320,14 +332,19 @@ impl Input<'_> {
         let operation = self.link.operation()?;
         let hash = digest(self.body.as_bytes());
         let id = workspace.workspace_id();
+        let mut content = json!({"kind":self.kind,"title":self.title,"body_sha256":hash});
+        if let Some(name) = self.name {
+            content["name"] = json!(name);
+        }
         writes::review::Request {
             kind: Kind::Linked(operation),
             actor: self.actor,
             request_id: self.request,
-            fingerprint: self.link.fingerprint(operation, id, self.actor, self.kind, self.title, &hash),
+            fingerprint: self.link.fingerprint(id, self.actor, self.kind, self.title, &hash, self.name)?,
             scope: json!({"link": self.link}),
-            content: json!({"kind":self.kind,"title":self.title,"body_sha256":hash}),
+            content,
             effect: match operation {
+                Operation::CreateForIssue if self.name.is_some() => "Create and bind the named Markdown Artifact and advance the Issue revision.",
                 Operation::CreateForIssue => "Create one Artifact, link it to the Issue and advance the Issue revision.",
                 Operation::LinkArea | Operation::LinkIssue => "Save the standalone Artifact body, add one direct link and advance both revisions.",
                 Operation::UpdateForIssue => "Replace the Issue-linked Artifact body and advance only the Artifact revision.",
@@ -402,6 +419,12 @@ impl Mutation for Save<'_> {
         if let Some(endpoint) = link.endpoint() {
             let issue = Issue::read(db, &endpoint, None)?;
             issue.validate_state(db, &endpoint, None)?;
+            if let Some(name) = self.input.name {
+                let index = named::select(snapshot, &endpoint.issue_id, name)?;
+                if Some(index) != link.document_index {
+                    return Err(workflow::unverified());
+                }
+            }
             if issue.revision != endpoint.expected_issue_revision {
                 return Err(stale());
             }
@@ -477,6 +500,12 @@ impl Mutation for Save<'_> {
                 (&artifact, id),
             )
             .map_err(read_error)?;
+            if let Some(index) = link.document_index {
+                db.exec_drop(
+                    "INSERT INTO task_artifacts (issue_id, document_index, artifact_id) VALUES (?, ?, ?)",
+                    (id, index, &artifact),
+                ).map_err(read_error)?;
+            }
             Some(next)
         } else {
             None
@@ -538,6 +567,7 @@ mod tests {
                         issue_id: Some("01900000-0000-7000-8000-000000000004".into()),
                         artifact_id: Some("01900000-0000-7000-8000-000000000005".into()),
                         expected_artifact_revision: Some("artifact-r1".into()),
+                        document_index: None,
                         expected_target_revision: target,
                     },
                 },

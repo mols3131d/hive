@@ -741,7 +741,7 @@ pub(super) fn init_v1(device: &Device, root: &Path) -> String {
     let descriptor = fs::read_to_string(&marker).unwrap();
     fs::write(
         marker,
-        descriptor.replace("schema_version: 3", "schema_version: 1"),
+        descriptor.replace("schema_version: 4", "schema_version: 1"),
     )
     .unwrap();
     workspace

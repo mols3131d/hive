@@ -50,6 +50,10 @@ pub(super) struct Link {
     pub relation: Relation,
     pub id: String,
     pub revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_index: Option<u16>,
 }
 
 impl Link {
@@ -77,6 +81,8 @@ impl Link {
             relation,
             id: id.to_owned(),
             revision: None,
+            name: None,
+            document_index: None,
         })
     }
 }
@@ -238,6 +244,8 @@ impl Draft {
         }
         if let Some(link) = &h.link
             && (!is_uuid_v7(&link.id)
+                || link.name.is_some() != link.document_index.is_some()
+                || (link.name.is_some() && (link.relation != Relation::Issue || h.base.is_some()))
                 || link.revision.is_some() != self.adds_link()
                 || link.revision.as_deref().is_some_and(|r| !valid_revision(r)))
         {

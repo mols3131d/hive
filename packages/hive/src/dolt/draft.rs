@@ -112,12 +112,23 @@ pub(crate) fn run(
                 record,
                 title,
                 kind,
+                name,
                 scope,
                 ..
             } => {
                 let mut link = scope.as_deref().map(Link::parse).transpose()?;
                 if let Some(link) = &mut link {
                     link.revision = Some(target_revision(snapshot, area, link)?);
+                    if let Some(name) = name {
+                        if *record != Record::Artifact || link.relation != Relation::Issue {
+                            return Err(invalid(
+                                "Use --name only with a new Artifact and --scope issue:UUID.",
+                            ));
+                        }
+                        link.document_index =
+                            Some(super::artifact::named::select(snapshot, &link.id, name)?);
+                        link.name = Some(name.clone());
+                    }
                 }
                 let default = match record {
                     Record::Issue => "task",
@@ -404,9 +415,18 @@ fn check_base(ctx: &Context<'_>, snapshot: &mut Snapshot, draft: &Draft) -> Resu
     }
     if let Some(link) = &h.link
         && let Some(expected) = &link.revision
-        && target_revision(snapshot, ctx.area, link)? != *expected
     {
-        return Err(stale());
+        if target_revision(snapshot, ctx.area, link)? != *expected {
+            return Err(stale());
+        }
+        if let Some(name) = &link.name
+            && Some(super::artifact::named::select(snapshot, &link.id, name)?)
+                != link.document_index
+        {
+            return Err(invalid(
+                "The document name must match its saved schema position.",
+            ));
+        }
     }
     if h.area_id.is_some() || h.link.is_some() {
         require_active_area_at(

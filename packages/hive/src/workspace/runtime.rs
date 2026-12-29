@@ -73,6 +73,7 @@ where
             let migration = match command {
                 WorkspaceCommand::MigrateProjectSlugs => Some(migration::PROJECT_SLUGS),
                 WorkspaceCommand::MigrateTaskSchemas => Some(migration::TASK_SCHEMAS),
+                WorkspaceCommand::MigrateTaskArtifacts => Some(migration::TASK_ARTIFACTS),
                 _ => None,
             };
             if let Some(step) = migration {
@@ -142,7 +143,8 @@ where
                 WorkspaceCommand::Recover { .. }
                 | WorkspaceCommand::Status(_)
                 | WorkspaceCommand::MigrateProjectSlugs
-                | WorkspaceCommand::MigrateTaskSchemas => unreachable!(),
+                | WorkspaceCommand::MigrateTaskSchemas
+                | WorkspaceCommand::MigrateTaskArtifacts => unreachable!(),
             }
         },
     )
@@ -331,8 +333,32 @@ fn start(
                 &run.path.join("privileges.db"),
             ))
             .arg("sql");
+        let artifact_grant =
+            if workspace.storage_schema_version() >= crate::dolt::TASK_ARTIFACT_VERSION {
+                format!("GRANT INSERT ON db.task_artifacts TO '{writer_user}'@'127.0.0.1';")
+            } else {
+                String::new()
+            };
         let sql = format!(
-            "CREATE USER '{reader_user}'@'127.0.0.1' IDENTIFIED BY '{reader}';\n             CREATE USER '{writer_user}'@'127.0.0.1' IDENTIFIED BY '{writer}';\n             GRANT SELECT ON db.* TO '{reader_user}'@'127.0.0.1';\n             GRANT SELECT ON db.* TO '{writer_user}'@'127.0.0.1';\n             GRANT UPDATE ON db.workspace_counters TO '{writer_user}'@'127.0.0.1';\n             GRANT UPDATE, INSERT ON db.issues TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT ON db.issue_updates TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT ON db.operation_receipts TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, UPDATE ON db.artifacts TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT ON db.artifact_areas TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT ON db.artifact_issues TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, UPDATE ON db.areas TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, UPDATE ON db.projects TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT ON db.project_issues TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, DELETE ON db.issue_dependencies TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, UPDATE ON db.bots TO '{writer_user}'@'127.0.0.1';\n             GRANT INSERT, DELETE ON db.issue_claims TO '{writer_user}'@'127.0.0.1';\n             DROP USER 'root'@'localhost';"
+            "CREATE USER '{reader_user}'@'127.0.0.1' IDENTIFIED BY '{reader}';
+             CREATE USER '{writer_user}'@'127.0.0.1' IDENTIFIED BY '{writer}';
+             GRANT SELECT ON db.* TO '{reader_user}'@'127.0.0.1';
+             GRANT SELECT ON db.* TO '{writer_user}'@'127.0.0.1';
+             GRANT UPDATE ON db.workspace_counters TO '{writer_user}'@'127.0.0.1';
+             GRANT UPDATE, INSERT ON db.issues TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT ON db.issue_updates TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT ON db.operation_receipts TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, UPDATE ON db.artifacts TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT ON db.artifact_areas TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT ON db.artifact_issues TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, UPDATE ON db.areas TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, UPDATE ON db.projects TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT ON db.project_issues TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, DELETE ON db.issue_dependencies TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, UPDATE ON db.bots TO '{writer_user}'@'127.0.0.1';
+             GRANT INSERT, DELETE ON db.issue_claims TO '{writer_user}'@'127.0.0.1';
+             {artifact_grant}
+             DROP USER 'root'@'localhost';"
         );
         run_checked(&mut provision, Some(sql.as_bytes()))?;
         for (name, contents) in [

@@ -30,13 +30,23 @@ Store the [effective definition](tasks.md#choose-a-schema) once in
 (`name` string, `artifacts` and `skills` arrays) and the byte limit. Record validation and restore
 apply the same name, Markdown filename and Skill checks as the CLI preview.
 Skill availability belongs to the host. The guarded caller must never
-replace an earlier selection on retry. This storage step
-provides no public selection or document write command.
+replace an earlier selection on retry. Public Task creation is tracked in #211.
 
-Fresh setup applies 0001 through 0003 in one bootstrap commit. An
+Fresh setup applies 0001 through 0004 in one bootstrap commit. An
 [explicit upgrade](dolt-workspace-contract.md#storage-upgrades) appends
 one migration per commit. Both verify the same ordered SQL digests and
 [table fingerprint](../../packages/hive/assets/schema/dolt/0003_task_schemas.sha256).
+
+## Named Task documents
+
+Storage schema 4 adds [`task_artifacts`](../../packages/hive/assets/schema/dolt/0004_task_artifacts.sql).
+The pair `(issue_id, document_index)` identifies a slot by its zero-based
+position in the immutable schema. This preserves exact names even under a
+case-insensitive database collation. The unique Artifact ID and composite
+foreign key require one direct Issue link for each binding. Ordinary links
+remain independent. The first write commits the Artifact, direct link, binding,
+Issue revision and receipt together. Later body edits use the Artifact revision.
+Validation checks the declared range and the direct link during restore as well.
 
 ## Relational conventions
 
