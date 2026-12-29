@@ -4213,6 +4213,7 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
     }
     for (input, command) in [
         ("issue list --all --bogus", "issue list"),
+        ("config show --scope bad", "config show"),
         ("project list --bogus", "project list"),
         ("artifact list --bogus", "artifact list"),
         ("conversation list --bogus", "conversation list"),

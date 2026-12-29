@@ -25,6 +25,12 @@ pub(super) fn partial_matches(
             Ok(matches) => return Some(matches),
             Err(next) => next_error = next,
         }
+        // The initial config retry used the dispatch grammar, which stopped
+        // at the caller option before it could inspect config show.
+        let mut partial = None;
+        if let Some(result) = super::config::retry_show(probe, args, &mut partial) {
+            return result.ok().or(partial);
+        }
         (probe, &next_error)
     } else {
         (cli, error)
