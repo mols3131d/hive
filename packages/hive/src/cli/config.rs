@@ -16,7 +16,11 @@ pub(crate) enum ConfigCommand {
     /// Preview a Task definition without creating records or loading Skills.
     #[cfg(unix)]
     TaskSchema(TaskSchemaArgs),
-    /// Validate and save the first scope for a work root.
+    /// Save the first scope for a work root in XDG configuration.
+    ///
+    /// Use --workspace-slug ALIAS --area AREA --project PROJECT or --from-file PATH
+    /// with a local scope-bindings.yml entry. Setup no longer accepts --workspace
+    /// paths. Existing work-root files remain readable.
     ///
     /// Start the registered workspace first. Find existing IDs with area list
     /// and project list. For an empty workspace, review area create and project

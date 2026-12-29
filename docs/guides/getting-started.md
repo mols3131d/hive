@@ -220,9 +220,11 @@ For release or submission, provide `--stop-evidence REF --stop-source-ref REF --
 
 ## Select a work root
 
-For other work roots, select an already running, registered workspace from the intended project or linked worktree on Linux. Starting the workspace and selecting a work scope are separate steps. [WSL2 runtime procedure](wsl2.md#start-inspect-and-stop)
+As the operator, run setup inside the intended project or linked worktree on Linux. Use a [running, registered workspace](wsl2.md#start-inspect-and-stop) in a separate directory. Setup saves new selections under XDG. Supply `--workspace-slug` with `--area` and `--project`, or use `--from-file`. Setup does not prompt.
 
-For readable setup, create a private `hive/scope-bindings.yml` under your absolute `XDG_CONFIG_HOME` or `~/.config`. Use the workspace UUID from `workspace status`, the canonical data root, and the shared Project slug from `project list`. A Project without a slug can be selected by its exact UUID. To enable shared slugs and assign the first one to an existing Project, follow the [WSL2 procedure](wsl2.md#assign-a-shared-project-slug). This example uses a synthetic UUID and path.
+After the usual CLI and configuration checks, setup rejects `--workspace PATH` or a missing selector with `INVALID_ARGUMENT` (exit 2). Even with a complete endpoint, it stops before resolving a workspace or writing settings.
+
+For either form, add the workspace to the private `hive/scope-bindings.yml` under your absolute `XDG_CONFIG_HOME` or `~/.config`. Preserve existing entries. Replace the example UUID with the one from `workspace status` and the path with the canonical data root.
 
 ```yaml
 version: 1
@@ -232,35 +234,28 @@ workspaces:
     root: /home/example/hive-data/work
 ```
 
+Use the local alias, an Area path from the root and a shared Project slug. You can also use the exact UUIDs from `area list` and `project list`, including for a Project without a [shared slug](wsl2.md#assign-a-shared-project-slug). Optional `--workspace-id`, `--database` and `--port` values must match the running workspace.
+
 ```sh
 hive config setup --workspace-slug example-work --area team/dogfooding --project data-kit
 hive --json config show --scope work-root --verify-runtime
 hive --json task ready
 ```
 
-To use the same selection in another worktree, export it to a new private file from the configured root. Apply it explicitly from the destination worktree. The destination needs a local binding for the exported workspace UUID and a verified active runtime. Each device chooses its own Workspace alias. Use the same committed Project slug on both devices.
+To reuse a selection, set `scope_file` to a new absolute path in a private directory and `destination_worktree` to the unconfigured worktree. Export from the configured root, then apply from the destination. The destination binding must match the exported workspace UUID. Its alias can differ.
 
 ```sh
-hive config export --destination "$scope_file"
-cd "$destination_worktree"
-hive config setup --from-file "$scope_file"
+hive config export --destination "$scope_file" &&
+  cd "$destination_worktree" &&
+  hive config setup --from-file "$scope_file" &&
+  hive --json config show --scope work-root --verify-runtime
 ```
 
-The file carries the selected UUIDs. To move data, use the separate [backup and inactive restore procedure](wsl2.md#back-up-and-restore-separately). Existing inactive restores require separate authority handling before a runtime can start.
+Check the workspace, Area and Project UUIDs against the source. The file carries only the format version and those IDs. For the data itself, use [backup and restore](wsl2.md#back-up-and-restore-separately) for an inactive copy or [workspace handoff](workspace-handoff.md) for an authorized move between paired installations. Setup cannot activate a restored copy.
 
-Existing path-based setup remains available with the full endpoint. Existing settings remain usable in the original worktree.
+Regular Hive still reads and exports existing `.local/hive/hive.yml` selections in their original work roots. This file takes precedence over an XDG attachment at the same root and blocks setup there. Hive does not migrate it automatically. To check which file is in use, inspect `work_root_config` and `sources.work_root_config` in the verification output. [Development workspaces](../architecture/dolt-workspace-contract.md#development-workspaces-on-linux) ignore legacy settings.
 
-```sh
-hive config setup --work-root "$work_root" --workspace "$workspace" \
-  --area "$area_id" --project "$project_id" \
-  --workspace-id "$workspace_id" --database "$database" --port "$port"
-hive --json config show --scope work-root --work-root "$work_root"
-hive --json config show --scope work-root --work-root "$work_root" --verify-runtime
-hive --json artifact list --work-root "$work_root"
-hive --json task ready --work-root "$work_root"
-```
-
-Setup prompts for missing workspace, Area and Project selections on an interactive text terminal. Use `area list` and `project list` with the current authenticated endpoint to find their exact IDs. Supply all selections explicitly for unattended runs. A subdirectory can reuse the nearest saved root, including outside Git. Each Git worktree keeps its own selection. Pass `--work-root` to select an exact root, including a separate root nested under a configured directory. The selection stores no caller, actor or credential. [Work-root settings and precedence](../architecture/dolt-workspace-contract.md#work-root-selection)
+A subdirectory can reuse the nearest saved root, including outside Git. Each Git worktree keeps its own selection. Pass `--work-root` to select an exact enclosing root, including a separate root nested under a configured directory. The selection stores no caller, actor or credential. [Work-root settings and precedence](../architecture/dolt-workspace-contract.md#work-root-selection)
 
 ## Inspect or resume work
 

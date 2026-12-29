@@ -564,26 +564,9 @@ pub(super) fn fixture(extra: &str, exercise: impl FnOnce(&Device, &Path, &Path, 
          CALL DOLT_COMMIT('-am', 'Seed Issue', '--author', 'Synthetic <fixture@example.invalid>');"
     ));
     with_running(&device, &root, |port| {
-        device.hive(
-            &device.repo,
-            &[
-                "config",
-                "setup",
-                "--workspace",
-                path(&root),
-                "--workspace-id",
-                &workspace,
-                "--database",
-                "db",
-                "--port",
-                port,
-                "--area",
-                AREA,
-                "--project",
-                PROJECT,
-            ],
-            0,
-        );
+        // Exercise handoff and readiness with a saved selection independent of XDG bindings.
+        seed_legacy_selection(&device.repo, &root, &workspace, AREA);
+        verified_work_root_report(&device, &device.repo, &workspace, port);
         exercise(&device, &root, &policy, port);
     });
 }

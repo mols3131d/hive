@@ -195,15 +195,9 @@ impl WorkRoot {
 }
 
 fn setup_required(root: &WorkRoot) -> HiveError {
-    if development() {
-        return invalid(format!(
-            "Work-root setup is required in {}. Run hive-dev config setup with --workspace-slug or --from-file.",
-            root.directory.path.display(),
-        )).with_input("work_root", root.source);
-    }
     invalid(format!(
-        "Work-root setup is required in {}. Run hive config setup --help for workspace alias, portable file and legacy path options. Use --work-root PATH to select the root explicitly.",
-        root.directory.path.display(),
+        "Work-root setup is required in {}. Run {} config setup with --workspace-slug or --from-file. Use --work-root PATH to select the root explicitly.",
+        root.directory.path.display(), namespace(),
     ))
     .with_input("work_root", root.source)
 }

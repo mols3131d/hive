@@ -110,7 +110,7 @@ impl Trial {
         let root = &self.fixture.root;
         let mut command = Command::new(&self.binary);
         command.arg("--json");
-        if !args.contains(&"--work-root") || args.starts_with(&["config", "setup"]) {
+        if !args.contains(&"--work-root") {
             command.arg("--workspace").arg(root.join("workspace"));
         }
         command
@@ -482,12 +482,24 @@ fn installed_write_review_follows_trial_from_backlog_through_independent_accepta
     ]);
     let area_id = area["area_id"].as_str().unwrap();
     let project_id = project["project_id"].as_str().unwrap();
+    let config = trial.fixture.root.join("home/.config/hive");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("scope-bindings.yml"),
+        json!({"version": 1, "workspaces": [{
+            "alias": "trial", "workspace_id": id(1), "root": trial.fixture.root.join("workspace"),
+        }]})
+        .to_string(),
+    )
+    .unwrap();
     trial.run(
         &[
             "config",
             "setup",
             "--work-root",
             ".",
+            "--workspace-slug",
+            "trial",
             "--area",
             area_id,
             "--project",

@@ -231,6 +231,8 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
     let source = a.fixture.dir("source");
     let workspace = init_v1(&a, &source);
     seed(&a, &source);
+    let settings = seed_legacy_selection(&a.repo, &source, &workspace, OTHER_AREA);
+    let settings_before = fs::read(&settings).unwrap();
     let historical = [None, Some("Verify totals")]
         .map(|criteria| legacy_create(&a, &source, &workspace, criteria));
     let v1 = with_running(&a, &source, |_| {
@@ -271,26 +273,7 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
         0
     );
     with_running(&a, &source, |port| {
-        a.hive(
-            &a.repo,
-            &[
-                "config",
-                "setup",
-                "--workspace",
-                path(&source),
-                "--workspace-id",
-                &workspace,
-                "--database",
-                "db",
-                "--port",
-                port,
-                "--area",
-                OTHER_AREA,
-                "--project",
-                PROJECT,
-            ],
-            0,
-        );
+        verified_work_root_report(&a, &a.repo, &workspace, port);
         for (item, result, commit) in historical {
             let replay = a.hive(
                 &a.repo,
@@ -311,6 +294,8 @@ fn task_storage_preserves_work_history_receipts_and_next_number_across_handoff()
         }
         assert_eq!(show(&a, &source, ISSUE), before);
     });
+
+    assert_eq!(fs::read(&settings).unwrap(), settings_before);
 
     // Attach a synthetic snapshot to just one legacy record before backup.
     let schema = &a.hive(

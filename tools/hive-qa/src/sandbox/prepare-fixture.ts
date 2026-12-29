@@ -6,6 +6,7 @@ import {
   identity,
   info,
   privateDir,
+  publish,
 } from "../platform/files.ts";
 import { QAError } from "../platform/runtime.ts";
 
@@ -83,6 +84,8 @@ interface FixtureBuild {
   ): Promise<string>;
 }
 
+export const workspaceAlias = "qa-workspace";
+
 export async function prepareFixture(
   sandbox: FixtureBuild,
   args: Required<Installation>,
@@ -155,6 +158,20 @@ export async function prepareFixture(
       "--register-runtime",
     ]),
   );
+  const workspaceId = uuid(data.workspace_id);
+  const configRoot = privateDir(
+    join(sandbox.env.XDG_CONFIG_HOME, "hive"),
+    true,
+  );
+  const binding = {
+    alias: workspaceAlias,
+    workspace_id: workspaceId,
+    root: sandbox.workspace,
+  };
+  publish(
+    join(configRoot, "scope-bindings.yml"),
+    Buffer.from(JSON.stringify({ version: 1, workspaces: [binding] })),
+  );
   await sandbox.checked(
     "seed",
     [
@@ -166,7 +183,7 @@ export async function prepareFixture(
     join(sandbox.workspace, "db"),
   );
   return {
-    workspace_id: uuid(data.workspace_id),
+    workspace_id: workspaceId,
     workspace_identity: identity(sandbox.workspace),
     work_identity: identity(sandbox.work),
     binary_sha256: pinned,

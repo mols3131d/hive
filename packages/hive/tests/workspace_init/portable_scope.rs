@@ -157,6 +157,24 @@ fn path(value: &Path) -> &str {
     value.to_str().unwrap()
 }
 
+// Match the v1 YAML previously stored in a worktree, including quoted paths.
+fn seed_legacy_selection(root: &Path, workspace: &Path, id: &str, area: &str) -> PathBuf {
+    let file = root.join(".local/hive/hive.yml");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(file.parent().unwrap())
+        .unwrap();
+    let bytes = format!(
+        "version: 1\nwork_root: {}\nworkspace: {}\nworkspace_id: {id}\narea_id: {area}\nproject_id: {PROJECT}\n",
+        json!(root),
+        json!(workspace),
+    );
+    fs::write(&file, bytes).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    file
+}
+
 fn verified_work_root_report(
     device: &Device,
     root: &Path,
@@ -280,24 +298,36 @@ fn portable_scope_concurrent_setup_and_override() {
         std::panic::resume_unwind(panic);
     }
     let result = std::panic::catch_unwind(|| {
-        device.bindings(&second, &second_id, "second", "kit");
+        let config = device.fixture.0.join("config");
+        fs::create_dir_all(config.join("hive")).unwrap();
+        fs::write(
+            config.join("hive/scope-bindings.yml"),
+            json!({"version": 1, "workspaces": [
+                {"alias": "first", "workspace_id": first_id, "root": first},
+                {"alias": "second", "workspace_id": second_id, "root": second, "projects": {"kit": PROJECT}},
+            ]}).to_string(),
+        )
+        .unwrap();
+        let portable = device.fixture.0.join("first-scope.yml");
+        fs::write(
+            &portable,
+            json!({"version": 1, "workspace_id": first_id, "area_id": AREA, "project_id": PROJECT})
+                .to_string(),
+        )
+        .unwrap();
         let root = device.worktree("race");
         let other = device.worktree("unrelated");
-        let legacy = [
+        let apply = [
             "config",
             "setup",
-            "--workspace",
-            path(&first),
+            "--from-file",
+            path(&portable),
             "--workspace-id",
             &first_id,
             "--database",
             "db",
             "--port",
             &first_port,
-            "--area",
-            AREA,
-            "--project",
-            PROJECT,
         ];
         let attachment = [
             "config",
@@ -309,7 +339,7 @@ fn portable_scope_concurrent_setup_and_override() {
             "--project",
             "kit",
         ];
-        let config = device.fixture.0.join("config");
+        let root_before = tree(&root);
         let gate = fs::File::open(&root).unwrap();
         // SAFETY: The file descriptor is held until both setup calls reach publication.
         assert_eq!(unsafe { libc::flock(gate.as_raw_fd(), libc::LOCK_EX) }, 0);
@@ -325,7 +355,7 @@ fn portable_scope_concurrent_setup_and_override() {
                 .spawn()
                 .unwrap()
         };
-        let mut left = spawn(&legacy);
+        let mut left = spawn(&apply);
         let mut right = spawn(&attachment);
         let lifecycle_busy = |id: &str| {
             let file = fs::File::open(
@@ -354,7 +384,6 @@ fn portable_scope_concurrent_setup_and_override() {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let legacy_path = root.join(".local/hive/hive.yml");
         // Keep the gate held across a sustained interval after observing both
         // lifecycle locks. Acquiring those locks alone can briefly be true
         // while an implementation with no work-root lock is about to publish.
@@ -362,7 +391,7 @@ fn portable_scope_concurrent_setup_and_override() {
         let unpublished = loop {
             if left.try_wait().unwrap().is_some()
                 || right.try_wait().unwrap().is_some()
-                || legacy_path.exists()
+                || tree(&root) != root_before
                 || tree(&config) != before
             {
                 break false;
@@ -377,20 +406,18 @@ fn portable_scope_concurrent_setup_and_override() {
         let right = right.wait_with_output().unwrap();
         assert!(
             both_waited && unpublished,
-            "Both formats must wait behind the canonical root lock."
+            "Both selectors must wait behind the canonical root lock."
+        );
+        assert_eq!(tree(&root), root_before);
+        assert_eq!(
+            fs::read_dir(config.join("hive/work-roots"))
+                .unwrap()
+                .count(),
+            2
         );
         let (winner, loser, id) = if left.status.success() {
-            assert!(legacy_path.is_file());
-            assert_eq!(tree(&config), before);
             (left, right, &first_id)
         } else {
-            assert!(!legacy_path.exists());
-            assert_eq!(
-                fs::read_dir(config.join("hive/work-roots"))
-                    .unwrap()
-                    .count(),
-                2
-            );
             (right, left, &second_id)
         };
         let win = response(winner, 0);
@@ -399,6 +426,7 @@ fn portable_scope_concurrent_setup_and_override() {
         let show = ["config", "show", "--scope", "work-root", "--verify-runtime"];
         let won = device.hive(&root, &show, 0);
         assert_eq!(won["data"]["workspace_id"], *id);
+        assert_eq!(won["data"]["sources"]["work_root_config"], "xdg-attachment");
         assert_eq!(
             won["data"]["work_root_config"],
             win["data"]["work_root_config"]
@@ -456,6 +484,22 @@ fn portable_scope_concurrent_setup_and_override() {
         assert_eq!(fs::read(stored).unwrap(), stored_bytes);
         assert!(!other.join(".local").exists());
         println!("ordinary attachment={normal}\noverridden attachment={overridden}");
+
+        // An existing v1 worktree file takes precedence over a different XDG selection.
+        let local = seed_legacy_selection(&other, &first, &first_id, AREA);
+        let local_before = fs::read(&local).unwrap();
+        let preferred = verified_work_root_report(&device, &other, &first_id, &first_port);
+        assert_eq!(preferred["data"]["workspace_id"], first_id);
+        assert_eq!(preferred["data"]["work_root_config"], path(&local));
+        assert_eq!(
+            preferred["data"]["sources"]["work_root_config"],
+            "legacy-work-root"
+        );
+        for args in [&apply[..], &attachment[..]] {
+            device.error(&other, args, 5, "ALREADY_EXISTS");
+        }
+        assert_eq!(fs::read(local).unwrap(), local_before);
+        assert_eq!(fs::read(stored).unwrap(), stored_bytes);
     });
     stop(&second);
     stop(&first);
@@ -573,35 +617,19 @@ fn portable_scope_installed_worktree_and_inactive_restore() {
             2,
             "INVALID_ARGUMENT",
         );
-        a.hive(
-            &legacy,
-            &[
-                "config",
-                "setup",
-                "--workspace",
-                path(&source),
-                "--area",
-                AREA,
-                "--project",
-                PROJECT,
-                "--workspace-id",
-                id,
-                "--database",
-                "db",
-                "--port",
-                &port,
-            ],
-            0,
-        );
-        let legacy_settings = legacy.join(".local/hive/hive.yml");
-        let legacy_before = fs::read(&legacy_settings).unwrap();
-        let legacy_show = a.hive(&legacy, &show, 0);
-        assert_eq!(legacy_show["data"]["area_id"], AREA);
-        a.error(&legacy, &setup, 5, "ALREADY_EXISTS");
-        assert_eq!(fs::read(legacy_settings).unwrap(), legacy_before);
-
         let config = a.fixture.0.join("config");
         let before = tree(&config);
+        let legacy_settings = seed_legacy_selection(&legacy, &source, id, AREA);
+        let legacy_before = fs::read(&legacy_settings).unwrap();
+        let legacy_show = verified_work_root_report(&a, &legacy, id, &port);
+        assert_eq!(legacy_show["data"]["area_id"], AREA);
+        assert_eq!(
+            legacy_show["data"]["sources"]["work_root_config"],
+            "legacy-work-root"
+        );
+        a.error(&legacy, &setup, 5, "ALREADY_EXISTS");
+        assert_eq!(fs::read(&legacy_settings).unwrap(), legacy_before);
+        assert_eq!(tree(&config), before);
         for (args, status, code) in [
             (["unknown", "team/dogfooding", "kit-alpha"], 3, "NOT_FOUND"),
             (
@@ -654,6 +682,14 @@ fn portable_scope_installed_worktree_and_inactive_restore() {
             serde_json::from_slice::<Value>(&bytes).unwrap(),
             json!({"version": 1, "workspace_id": id, "area_id": AREA, "project_id": PROJECT})
         );
+        a.error(
+            &legacy,
+            &["config", "setup", "--from-file", path(&portable)],
+            5,
+            "ALREADY_EXISTS",
+        );
+        assert_eq!(fs::read(&legacy_settings).unwrap(), legacy_before);
+        assert_eq!(tree(&config), before);
         let missing = a.fixture.0.join("missing-scope.yml");
         fs::write(
             &missing,

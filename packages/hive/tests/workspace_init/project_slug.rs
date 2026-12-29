@@ -460,6 +460,51 @@ fn project_slug_retains_v1_history_and_resolves_across_registered_devices() {
     });
 }
 
+#[test]
+#[ignore = "requires pinned Dolt, native Git, local TCP and Linux pidfds"]
+fn project_slug_and_local_alias_must_agree_on_current_schema() {
+    let device = Device::new("alias-conflict");
+    let root = device.fixture.dir("workspace");
+    let workspace = init(&device, &root);
+    device.sql(
+        &root,
+        &format!(
+            "INSERT INTO areas (id, slug, name, revision)
+                VALUES ('{AREA}', 'dogfooding', 'Synthetic Area', '{REV}');
+             INSERT INTO projects (id, slug, name, status, revision) VALUES
+                ('{PROJECT}', '{PROJECT_SLUG}', '{PROJECT_NAME}', 'active', '{REV}'),
+                ('{SECOND_PROJECT}', NULL, 'Other project', 'active', '{REV}');
+             CALL DOLT_COMMIT('-am', 'Seed conflicting selection', '--author', 'Fixture <fixture@example.invalid>');"
+        ),
+    );
+    let config = device.fixture.0.join("config/hive");
+    write_binding(
+        &config.join("scope-bindings.yml"),
+        &root,
+        &workspace,
+        "trial",
+        Some((PROJECT_SLUG, SECOND_PROJECT)),
+    );
+    with_running(&device, &root, |port| {
+        let before = tree(&config);
+        device.error(
+            &device.repo,
+            &setup_args("trial", PROJECT_SLUG),
+            2,
+            "AMBIGUOUS_SCOPE",
+        );
+        assert_eq!(tree(&config), before);
+        assert!(!device.repo.join(".local").exists());
+
+        let exact = device.hive(&device.repo, &setup_args("trial", PROJECT), 0);
+        let shown = verified_work_root_report(&device, &device.repo, &workspace, port);
+        for selection in [&exact, &shown] {
+            assert_eq!(selection["data"]["project_id"], PROJECT);
+            assert_project_selection(selection, json!(PROJECT_SLUG));
+        }
+    });
+}
+
 fn assert_project_selection(report: &Value, slug: Value) {
     assert_eq!(report["data"]["project_name"], PROJECT_NAME);
     assert_eq!(report["data"].get("project_slug"), Some(&slug), "{report}");

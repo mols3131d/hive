@@ -95,7 +95,7 @@ The reviewed local checkout installation above is pinned by the operator. For an
 hive upgrade --use-standard-build
 ```
 
-Hive takes the absolute install root from the running executable and checks it against PATH and both Cargo tracking files. This works for the default Cargo root and custom roots on the Linux filesystem. It requires a single tracked `hive` binary with default features, the release profile, an unrestricted package version and a native Linux target. Hive rejects local installs, copies outside the tracked location, pinned tags or revisions, implicit HEAD, and shadowed PATH selections. It also rejects branch names that Cargo tracking cannot represent unambiguously, such as names containing `+`. The installed Hive must already include the upgrade command. Agent mode denies the command for every role.
+Hive takes the absolute install root from the running executable and checks it against PATH and both Cargo tracking files. This works for the default Cargo root and custom roots on the Linux filesystem. It requires a single tracked `hive` binary with default features, the release profile, an unrestricted package version and a native Linux target. Hive rejects local installs, copies outside the tracked location, pinned tags or revisions, implicit HEAD, and shadowed PATH selections. It also rejects branch names that Cargo tracking cannot represent unambiguously, such as names containing `+`. The installed Hive must already include the upgrade command. Only operators can upgrade Hive. The CLI rejects `upgrade` with `--agent`.
 
 The consent flag selects Cargo's `install --locked --git URL --branch BRANCH --root ROOT --profile release --target TARGET --bin hive hive` procedure. Hive uses private, fresh Cargo target and build directories and runs Cargo from a controlled working directory. The current Cargo configuration, environment and toolchain can affect the build. The check uses the tracked location and channel. It cannot verify which historical options produced the existing binary.
 
@@ -255,7 +255,7 @@ HIVE_RUNTIME_TEST_BIN="$root/install/bin/hive" HIVE_DOLT_BIN="$dolt" \
 
 The first environment exercises readable setup, legacy reuse, ordinary nested access, a request-bound Artifact write and replay, and export/apply against an active registered root. The second restores to a different root, matches exact committed rows and Dolt and Git history, and checks that the CLI refuses apply, start and write for the inactive copy. The fixture reads committed data through Dolt's detached commit database and verifies its read-only enforcement. This procedure demonstrates scope and restore continuity. Installed runtime reads and write resumption on the destination require a separately authorized active workspace.
 
-The setup race fixture uses two active workspaces and tests that only one format can configure the same work root. It also checks independent setup on an unrelated root and verifies that an explicit CLI workspace and scope override preserves the reported attachment path.
+The setup race fixture runs `--workspace-slug` and `--from-file` concurrently against two active workspaces. Only one can attach the same work root. It also checks independent setup on an unrelated root, legacy file precedence and preservation of the attachment path when the CLI overrides the workspace and scope.
 
 ## Run a named QA sandbox
 
