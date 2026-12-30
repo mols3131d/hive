@@ -70,15 +70,15 @@ sync_hive enroll "${pair[@]}" --device receiver --approve-pair
 
 ## Offer from A
 
-While running, finish handoff notes, settle pending writes, verify external workers have stopped, release Claims with evidence and quiesce editors. Optionally [export the work selection](getting-started.md#select-a-work-root) separately. Keep Dolt and the Soul Git tree clean. If running, use `hive --json workspace stop --workspace "$A"` and require `data.process_exit` to be `pidfd_verified`. Runtime exit alone cannot establish worker stop.
+While running, finish handoff notes, settle pending writes, verify external workers have stopped, release Claims with evidence and quiesce editors. Optionally [export the work selection](getting-started.md#select-a-work-root) separately. Keep Dolt and the Git asset tree clean. If running, use `hive --json workspace stop --workspace "$A"` and require `data.process_exit` to be `pidfd_verified`. Runtime exit alone cannot establish worker stop.
 
-Set `evidence` to a short nonsecret reference to the actual stop evidence. Add `--include-conversations` to **preview, offer and receive** only when both sides approve private conversation transfer. Otherwise previous conversations stay on their original roots.
+Set `evidence` to a short nonsecret reference to the actual stop evidence. Private conversation files from earlier versions stay on the source. A legacy offer containing them cannot be received or activated. [Resolve pending transfers before upgrading](wsl2.md#upgrade-a-cargo-git-branch-installation).
 
 ```bash
 sync_hive preview --stop-evidence "$evidence"
 ```
 
-Check the recipient, destination, options and pinned revisions. Review **all Projects and committed history**, including historical receipts and Soul Git ancestors. The preview identifies scope and revisions. It cannot screen historical content for secrets. If anything falls outside approval, stop. Local settings, credentials, drafts and external checkouts stay behind. Allow space for staging and restoration. The uncompressed archive is limited to 128 MiB minus 64 KiB and the ciphertext to 128 MiB.
+Check the recipient, destination, options and pinned revisions. Review **all Projects and committed history**, including historical receipts and Git asset history. The preview identifies scope and revisions. It cannot screen historical content for secrets. If anything falls outside approval, stop. Local settings, credentials, drafts and external checkouts stay behind. Allow space for staging and restoration. The uncompressed archive is limited to 128 MiB minus 64 KiB and the ciphertext to 128 MiB.
 
 Each installation has a 64 KiB limit for the entire local registration, including the Project list, paths and transfer journal. Preview and offer check that the sender can record later phases before freezing the source. The receiver checks its own registration separately because its path and directory identity depend on the chosen target.
 
@@ -104,7 +104,7 @@ sync_hive receive --target "$target" --transfer-id "$id"
 
 Run the command from outside the target. If the staged registration exceeds the limit, use a shorter fresh path and check that the same offer is still pending. If it still cannot fit, withdraw the offer on the sender using the [interruption procedure](#recover-after-an-interruption).
 
-The restore is inactive. Verify the exact offer, target, UUID, revisions, policy and conversation choice against the reviewed source. Only after approving activation, set `activation_approval` from this receive result's `data.approval`.
+The restore is inactive. Verify the exact offer, target, UUID, revisions and policy against the reviewed source. Only after approving activation, set `activation_approval` from this receive result's `data.approval`.
 
 ```bash
 sync_hive activate --target "$target" --approve "$activation_approval"
@@ -134,7 +134,7 @@ Check `sync_hive status` locally and `sync_hive status --remote` when online. Co
 If local state changes during a remote check, run status again before acting. A publication can be confirmed even if the following history check or local update fails. Inspect the current transfer on both installations before retrying. Keep the original transfer ID.
 
 - **Sender** — To withdraw before acceptance, set `id` from the local status and run `sync_hive cancel --transfer-id "$id"`. A frozen source can abort locally. Later phases require a verified remote abort or cancellation. After uncertainty, check status and retry cancellation for the same transfer. Resume only when the unchanged source reports `owned`. If the peer accepted, keep the old root blocked and wait for a return offer.
-- **Receiver** — After a lost receive or activation response, check `sync_hive status`. If the phase is `received` or `accepting`, do not receive the same offer again. Compare the offer, target root and conversation choice with the transfer you approved. Match `data.snapshot` against the sender’s preview, including `workspace_id`, `policy_revision`, `dolt_commit` and `asset_git_commit`. These are the pins recorded at receive time. Run `sync_hive status --remote` and verify the same offer is still pending. In `accepting`, you can also resume if that exact offer was accepted. After review, use the `data.approval` from that remote check with the same target for `sync_hive activate`. Activation rechecks the local files and the signed decision before granting writes. If an interrupted receive left an unregistered copy, preserve it and receive the still-current offer at a fresh target.
+- **Receiver** — After a lost receive or activation response, check `sync_hive status`. If the phase is `received` or `accepting`, do not receive the same offer again. Compare the offer and target root with the transfer you approved. Match `data.snapshot` against the sender’s preview, including `workspace_id`, `policy_revision`, `dolt_commit` and `asset_git_commit`. These are the pins recorded at receive time. Run `sync_hive status --remote` and verify the same offer is still pending. In `accepting`, you can also resume if that exact offer was accepted. After review, use the `data.approval` from that remote check with the same target for `sync_hive activate`. Activation rechecks the local files and the signed decision before granting writes. If an interrupted receive left an unregistered copy, preserve it and receive the still-current offer at a fresh target.
 - **Cancelled or replaced offer** — Remote status keeps the old snapshot for inspection and omits `data.approval`. Leave that restore inactive and discard any earlier approval. Wait for a new offer or review the new `data.remote.transfer_id` and [receive it at a fresh target](#receive-and-activate-on-b).
 - **Unclear or divergent state** — Stop and preserve the journals, roots, keys, control history and all attachments, including possible orphan uploads. Check permissions and history before retrying. Hive verifies at most 64 control commits since the local anchor. Never reset the branch, replace an attachment or manually promote a backup.
 

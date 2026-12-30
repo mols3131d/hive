@@ -152,12 +152,12 @@ fn asset_reads_use_the_declared_format_without_repository_config_includes() {
     for format in ["sha1", "sha256"] {
         let fixture = Fixture::with_object_format(format);
         let assets = fixture.assets();
-        let relative = Path::new("bots/alpha/SOUL.md");
-        let soul = assets.join(relative);
-        fs::create_dir_all(soul.parent().unwrap()).unwrap();
-        fs::write(&soul, "synthetic").unwrap();
+        let relative = Path::new("notes/fixture.md");
+        let file = assets.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "synthetic").unwrap();
         fixture.git(&["add", "--all"]);
-        fixture.git(&["commit", "-m", "Synthetic Soul"]);
+        fixture.git(&["commit", "-m", "Synthetic asset"]);
         let commit = fixture.git(&["rev-parse", "HEAD"]);
         fixture.git(&["repack", "-ad"]);
 
@@ -174,11 +174,10 @@ fn asset_reads_use_the_declared_format_without_repository_config_includes() {
             .unwrap();
         assert!(!ordinary.status.success());
         let directory = ScopedDirectory::open_absolute(&fixture.0).unwrap();
-        assert_eq!(
-            read_asset_blob(&directory, &commit, relative)
-                .unwrap()
-                .unwrap(),
-            b"synthetic",
+        let repo = AssetRepository::open(&directory).unwrap();
+        let reader = AssetObjectReader::new(&repo.objects, &original, commit.len()).unwrap();
+        assert!(
+            committed_asset_tree(&|| reader.command(), &commit).is_ok(),
             "{format}"
         );
         assert_eq!(fs::read(&config).unwrap(), original);
@@ -186,103 +185,22 @@ fn asset_reads_use_the_declared_format_without_repository_config_includes() {
 }
 
 #[test]
-fn asset_blob_reads_only_a_bounded_regular_entry_at_the_selected_commit() {
-    let root = Fixture::new();
-    let assets = root.assets();
-    let relative = Path::new("bots/alpha/SOUL.md");
-    let soul = assets.join(relative);
-    fs::create_dir_all(soul.parent().unwrap()).unwrap();
-    let git = |args: &[&str]| root.git(args);
-    let save = || {
-        git(&["add", "--all"]);
-        git(&["commit", "-m", "Synthetic asset snapshot"]);
-        git(&["rev-parse", "HEAD"])
-    };
-    fs::write(soul.with_file_name("README.md"), "management").unwrap();
-    let missing = save();
-    fs::write(&soul, "committed").unwrap();
-    let committed = save();
-    let blob = git(&["rev-parse", "HEAD:bots/alpha/SOUL.md"]);
-    fs::write(&soul, vec![b'x'; MAX_BLOB_BYTES + 1]).unwrap();
-    let oversized = save();
-    fs::remove_file(&soul).unwrap();
-    symlink("README.md", &soul).unwrap();
-    let linked = save();
-    fs::remove_file(&soul).unwrap();
-    fs::write(&soul, "staged").unwrap();
-    git(&["add", "--all"]);
-    fs::write(&soul, "dirty").unwrap();
-    let index = fs::read(assets.join(".git/index")).unwrap();
-
-    let directory = ScopedDirectory::open_absolute(&root.0).unwrap();
-    let read = |revision| read_asset_blob(&directory, revision, relative);
-    assert_eq!(read(&committed).unwrap().unwrap(), b"committed");
-    assert!(read(&missing).unwrap().is_none());
-    let read_snapshot = |revision| {
-        read_committed_asset_blob(&|| Ok(isolated_git_command(&assets)), revision, relative)
-    };
-    assert_eq!(read_snapshot(&committed).unwrap().unwrap(), b"committed");
-    assert!(matches!(
-        read_snapshot(&linked).unwrap_err().code,
-        ErrorCode::InvalidConfig
-    ));
-    for (revision, expected) in [
-        (&linked[..], ErrorCode::InvalidConfig),
-        (&oversized, ErrorCode::InvalidConfig),
-        (&blob, ErrorCode::ObjectUnavailable),
-        (
-            "0000000000000000000000000000000000000000",
-            ErrorCode::ObjectUnavailable,
-        ),
-        ("HEAD", ErrorCode::InvalidArgument),
-        (&committed[..12], ErrorCode::InvalidArgument),
-    ] {
-        assert_eq!(
-            std::mem::discriminant(&read(revision).unwrap_err().code),
-            std::mem::discriminant(&expected)
-        );
-    }
-    assert_eq!(fs::read(assets.join(".git/index")).unwrap(), index);
-    assert_eq!(git(&["rev-parse", "HEAD"]), linked);
-    assert_eq!(fs::read_to_string(&soul).unwrap(), "dirty");
-
-    fs::rename(&assets, root.0.join("elsewhere")).unwrap();
-    symlink("elsewhere", &assets).unwrap();
-    assert!(matches!(
-        read(&committed).unwrap_err().code,
-        ErrorCode::InvalidConfig
-    ));
-    fs::remove_file(&assets).unwrap();
-    fs::create_dir(&assets).unwrap();
-    symlink("../elsewhere/.git", assets.join(".git")).unwrap();
-    assert!(matches!(
-        read(&committed).unwrap_err().code,
-        ErrorCode::InvalidConfig
-    ));
-    fs::remove_file(assets.join(".git")).unwrap();
-    assert!(matches!(
-        read(&committed).unwrap_err().code,
-        ErrorCode::NotFound
-    ));
-}
-
-#[test]
 fn asset_repository_rejects_external_git_object_storage() {
     let fixture = Fixture::new();
     let assets = fixture.assets();
-    let relative = Path::new("bots/alpha/SOUL.md");
-    let soul = assets.join(relative);
-    fs::create_dir_all(soul.parent().unwrap()).unwrap();
-    fs::write(&soul, "synthetic").unwrap();
+    let relative = Path::new("notes/fixture.md");
+    let file = assets.join(relative);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "synthetic").unwrap();
     fixture.git(&["add", "--all"]);
-    fixture.git(&["commit", "-m", "Synthetic Soul"]);
+    fixture.git(&["commit", "-m", "Synthetic asset"]);
     let commit = fixture.git(&["rev-parse", "HEAD"]);
-    let entry = format!("{commit}:bots/alpha/SOUL.md");
+    let entry = format!("{commit}:notes/fixture.md");
     let oid = fixture.git(&["rev-parse", &entry]);
     let objects = assets.join(".git/objects");
     let outside = fixture.0.join("other-object-store");
     let directory = ScopedDirectory::open_absolute(&fixture.0).unwrap();
-    let inspect = || read_asset_blob(&directory, &commit, relative);
+    let inspect = || PinnedAssets::open(&directory, &commit).map(|_| ());
     let rejects_redirect = || {
         assert_eq!(fixture.git(&["cat-file", "blob", &entry]), "synthetic");
         assert!(matches!(
@@ -313,7 +231,7 @@ fn asset_repository_rejects_external_git_object_storage() {
     fs::rename(&outside, &loose).unwrap();
 
     fixture.git(&["repack", "-ad"]);
-    assert_eq!(inspect().unwrap().unwrap(), b"synthetic");
+    inspect().unwrap();
     let pack = fs::read_dir(objects.join("pack"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -328,32 +246,32 @@ fn asset_repository_rejects_external_git_object_storage() {
 fn asset_reads_stay_pinned_when_the_objects_directory_is_swapped() {
     let fixture = Fixture::new();
     let foreign = Fixture::new();
-    let relative = Path::new("SOUL.md");
+    let relative = Path::new("fixture.md");
     let save = |fixture: &Fixture, content| {
         fs::write(fixture.assets().join(relative), content).unwrap();
         fixture.git(&["add", "--all"]);
-        fixture.git(&["commit", "-m", "Synthetic Soul"]);
+        fixture.git(&["commit", "-m", "Synthetic asset"]);
         fixture.git(&["rev-parse", "HEAD"])
     };
     let selected = save(&fixture, "selected");
     let replacement = save(&foreign, "replacement");
     let root = ScopedDirectory::open_absolute(&fixture.0).unwrap();
     let repository = AssetRepository::open(&root).unwrap();
+    let reader = AssetObjectReader::new(&repository.objects, &[], selected.len()).unwrap();
 
     let objects = fixture.assets().join(".git/objects");
     let original = fixture.0.join("original-objects");
     fs::rename(&objects, &original).unwrap();
     fs::rename(foreign.assets().join(".git/objects"), &objects).unwrap();
     assert_eq!(
-        fixture.git(&["cat-file", "blob", &format!("{replacement}:SOUL.md")]),
+        fixture.git(&["cat-file", "blob", &format!("{replacement}:fixture.md")]),
         "replacement"
     );
-    assert_eq!(
-        repository.read(&selected, relative).unwrap().unwrap(),
-        b"selected"
-    );
+    assert!(committed_asset_tree(&|| reader.command(), &selected).is_ok());
     assert!(matches!(
-        repository.read(&replacement, relative).unwrap_err().code,
+        committed_asset_tree(&|| reader.command(), &replacement)
+            .unwrap_err()
+            .code,
         ErrorCode::ObjectUnavailable
     ));
     assert!(matches!(
@@ -368,71 +286,6 @@ fn asset_reads_stay_pinned_when_the_objects_directory_is_swapped() {
     assert!(matches!(
         repository.verify_selection(&root).unwrap_err().code,
         ErrorCode::ConcurrentChange
-    ));
-}
-
-#[test]
-fn asset_path_rejects_a_substituted_intermediate_tree() {
-    let fixture = Fixture::new();
-    let assets = fixture.assets();
-    let relative = Path::new("bots/alpha/SOUL.md");
-    for (directory, body) in [("bots", "selected"), ("other", "substituted")] {
-        let path = assets.join(directory).join("alpha/SOUL.md");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
-    }
-    fixture.git(&["add", "--all"]);
-    fixture.git(&["commit", "-m", "Synthetic trees"]);
-    let commit = fixture.git(&["rev-parse", "HEAD"]);
-    let root = ScopedDirectory::open_absolute(&fixture.0).unwrap();
-    let inspect = || read_asset_blob(&root, &commit, relative);
-    assert_eq!(inspect().unwrap().unwrap(), b"selected");
-
-    let loose = |entry| {
-        let oid = fixture.git(&["rev-parse", entry]);
-        assets.join(".git/objects").join(&oid[..2]).join(&oid[2..])
-    };
-    let tree = loose("HEAD:bots");
-    fs::remove_file(&tree).unwrap();
-    fs::copy(loose("HEAD:other"), tree).unwrap();
-    assert_eq!(
-        fixture.git(&["cat-file", "blob", "HEAD:bots/alpha/SOUL.md"]),
-        "substituted"
-    );
-    assert!(matches!(
-        inspect().unwrap_err().code,
-        ErrorCode::ObjectUnavailable
-    ));
-}
-
-#[test]
-fn asset_blob_rejects_bytes_that_do_not_match_the_selected_id() {
-    let fixture = Fixture::new();
-    let assets = fixture.assets();
-    let relative = Path::new("SOUL.md");
-    fs::write(assets.join(relative), "original").unwrap();
-    fs::write(assets.join("other"), "modified").unwrap();
-    fixture.git(&["add", "--all"]);
-    fixture.git(&["commit", "-m", "Synthetic blobs"]);
-    let commit = fixture.git(&["rev-parse", "HEAD"]);
-    let loose = |entry| {
-        let oid = fixture.git(&["rev-parse", entry]);
-        assets.join(".git/objects").join(&oid[..2]).join(&oid[2..])
-    };
-    let object = loose("HEAD:SOUL.md");
-    fs::remove_file(&object).unwrap();
-    fs::copy(loose("HEAD:other"), object).unwrap();
-    assert_eq!(
-        fixture.git(&["cat-file", "blob", "HEAD:SOUL.md"]),
-        "modified"
-    );
-
-    let directory = ScopedDirectory::open_absolute(&fixture.0).unwrap();
-    assert!(matches!(
-        read_asset_blob(&directory, &commit, relative)
-            .unwrap_err()
-            .code,
-        ErrorCode::ObjectUnavailable
     ));
 }
 

@@ -1,10 +1,10 @@
 ---
-description: "Use when implementing or verifying Dolt workspace layout, descriptor, XDG configuration, local bindings, runtime state, or private Bot conversation storage."
+description: "Use when implementing or verifying Dolt workspace layout, descriptor, XDG configuration, local bindings or runtime state."
 ---
 
 # Dolt Workspace Layout and Local File Contract
 
-This document specifies the Dolt local filesystem layout, workspace descriptor, XDG configuration, local Area/resource bindings, canonical asset root, runtime state, and private Bot conversation storage for `#22`, `#18`, and `#20` against approved baseline `c66b3c50150e18426485d134de92c6b311dac125`. A workspace authority switch requires separate explicit operator approval.
+This document specifies the Dolt local filesystem layout, workspace descriptor, XDG configuration, local Area/resource bindings, canonical asset root and runtime state for `#22`, `#18`, and `#20` against approved baseline `c66b3c50150e18426485d134de92c6b311dac125`. A workspace authority switch requires separate explicit operator approval.
 
 The Rust CLI supports [descriptor inspection](../guides/cli-verification.md#dolt-workspace-descriptor-inspection), [inactive workspace initialization](../guides/cli-verification.md#dolt-workspace-initialization), and [offline workspace status](#workspace-status).
 
@@ -102,9 +102,9 @@ absolute paths there and leave the external checkout unchanged.
 
 Only an operator can run `hive-dev dev import --source BACKUP --target ROOT`.
 Supply a completed `backup create` directory and a new or empty target with
-an existing parent. Import verifies the paired Dolt and asset Git snapshot,
-omits conversations and preserves the workspace UUID. It never contacts or
-stops the source runtime. Development `workspace status` reports
+an existing parent. Import verifies the paired Dolt and Git asset snapshot
+and preserves the workspace UUID. It never contacts or stops the source
+runtime. Development `workspace status` reports
 `data.development: true` so clients can separate local state even when the
 workspace UUID is shared. The copy has independent local writer authority
 only in development. Existing development state for that UUID blocks import.
@@ -114,25 +114,16 @@ copy remains inactive. Start a registered copy explicitly.
 
 ### Canonical workspace directory layout
 
-A Dolt workspace root (`<workspace-root>/`) separates the nonsecret descriptor, authoritative Dolt store, Git-tracked Soul asset repository, and private local Bot conversations:
+A fresh workspace separates the nonsecret descriptor, authoritative Dolt store and Git asset repository.
 
 ```text
 <workspace-root>/
 ├── hive-workspace.yml          # Versioned nonsecret workspace descriptor
 ├── db/                         # Authoritative local Dolt database (never tracked in ordinary Git)
-├── assets/                     # Canonical Git repository for Bot Soul files
-│   └── bots/
-│       └── <slug>/
-│           ├── SOUL.md         # Required committed Bot identity
-│           ├── README.md       # Optional management-only entrypoint (never runtime context)
-│           └── AGENTS.md       # Optional management-only instructions (never runtime context)
-└── conversations/              # Private local Bot conversation Markdown (0700/0600, outside Git/Dolt)
-    └── bots/
-        └── <bot_id>/
-            └── <conversation_id>.md
+└── assets/                     # Dedicated Git repository for user-owned assets
 ```
 
-- `db/` and `conversations/` must never be tracked in ordinary Git worktrees or placed inside `assets/`.
+- Keep `db/` outside ordinary Git worktrees and `assets/`. An older root may also contain a private `conversations/` directory. Hive leaves it untouched and excludes it from backup and handoff.
 - Credentials, local endpoints, PIDs, runtime locks, runtime recovery markers, and machine-local bindings must never be stored inside `<workspace-root>/` or any shared/tracked file.
 
 ## Shared YAML and filesystem validation
@@ -301,9 +292,8 @@ On Linux, the commands below use registered resolution when explicitly given `--
 
 The [caller and operation](dolt-mvp-contract.md#callers-and-routine-work)
 determine which commands and decision inputs are available. Only the
-operator can run Bot and conversation commands, select a Bot for Context
-or list all Resources or Labels. Agents use `--agent` for scoped work and
-can create Areas directly. Operators may use `area create --direct` without
+operator can list all Resources or Labels. Agents use `--agent` for scoped
+work and can create Areas directly. Operators may use `area create --direct` without
 review evidence. Both paths verify revisions, parent ancestry, sibling slug
 uniqueness, replay and recovery.
 
@@ -324,13 +314,7 @@ Configured calls select the output format from the CLI, the user settings, or th
 | `resource list`, `show`                                                                                                | Workspace. An unscoped list uses the saved direct Area.                                                                  | Select one of `--area`, `--task` or operator-only `--all`. The show requires the Resource UUIDv7.                                                                                                                                                                                                                         |
 | `label list`                                                                                                           | Workspace. An unscoped list uses the saved Project.                                                                      | Select one of `--area`, `--project`, `--task` or operator-only `--all`.                                                                                                                                                                                                                                                   |
 | `directive list`, `show`                                                                                               | Workspace.                                                                                                               | One explicit policy scope. The show requires an exact Directive UUIDv7.                                                                                                                                                                                                                                                   |
-| `bot list`, `show` (metadata)                                                                                          | Workspace.                                                                                                               | The show requires an exact Bot UUIDv7.                                                                                                                                                                                                                                                                                    |
-| `bot show` (Soul)                                                                                                      | Workspace and its registered runtime.                                                                                    | Exact Bot UUIDv7 and full Git commit ID via `--asset-commit`.                                                                                                                                                                                                                                                             |
-| `bot register`, `retire`                                                                                               | Workspace and its registered runtime.                                                                                    | Registration requires slug, name and the clean asset HEAD via `--asset-revision`. Retirement requires the Bot UUIDv7 and expected revision. Both require actor, request ID and current review evidence.                                                                                                                   |
-| `conversation list`                                                                                                    | Workspace and its registered runtime.                                                                                    | Bot UUIDv7, with optional limit and cursor.                                                                                                                                                                                                                                                                               |
-| `conversation show`, `export`                                                                                          | Workspace and its registered runtime.                                                                                    | Bot and conversation UUIDv7s. Export requires a new `--destination`.                                                                                                                                                                                                                                                      |
-| `conversation import`                                                                                                  | Workspace and its registered runtime.                                                                                    | Active Bot UUIDv7 and exactly one of `--file` or `--stdin`.                                                                                                                                                                                                                                                               |
-| `context resolve`                                                                                                      | Workspace and its registered runtime.                                                                                    | Policy root, asset commit, actor and Area, Project or Task scope. A Bot is optional for the operator. Body selection, invocation and evidence remain explicit where required.                                                                                                                                             |
+| `context resolve`                                                                                                      | Workspace and its registered runtime.                                                                                    | Policy root, asset commit, actor and Area, Project or Task scope. Body selection, invocation and evidence remain explicit where required.                                                                                                                                                                                 |
 | `operation show`                                                                                                       | Workspace and its registered runtime.                                                                                    | Task receipts require exact request, Area and Task IDs, actor, invocation and evidence. Planning receipts require `--planning`, an explicit workspace, request and original actor. A child Area requires the original parent as `--area`. Membership requires the original Area, Task and destination `--target-project`. |
 | `validate --all`                                                                                                       | Workspace.                                                                                                               | `--all` confirms whole-workspace validation.                                                                                                                                                                                                                                                                              |
 | `project create`, `add-task`                                                                                           | Workspace.                                                                                                               | Project name for creation. For membership, exact Project and Task IDs, the Task's owning Area and each record's expected revision. Actor and request ID remain explicit. Operators and agents can omit review inputs.                                                                                                     |
@@ -338,13 +322,11 @@ Configured calls select the output format from the CLI, the user settings, or th
 | `area create`                                                                                                          | Workspace.                                                                                                               | Slug, name, actor, request ID and any applicable evidence. Operators may use `--direct`. With neither parent nor revision selector, create a root. For a child, supply `--parent` and the matching parent revision.                                                                                                       |
 | `task add-dependency`, `remove-dependency`, `set-parent`                                                               | Workspace.                                                                                                               | Explicit Task IDs, owning Areas and expected revisions for every affected endpoint. Parent edits identify the current and proposed endpoints as applicable. Supply the actor and request ID. Cross-Area edits require `--evidence-file` covering every endpoint.                                                          |
 
-For Project, Area, Resource, Label, Directive, Bot metadata and validation, a complete endpoint without a workspace or work-root override uses the existing explicit path and its required selectors. Configured Label cursors use the verified launch endpoint, so a cursor issued before a port change must be restarted.
+For Project, Area, Resource, Label, Directive and validation, a complete endpoint without a workspace or work-root override uses the existing explicit path and its required selectors. Configured Label cursors use the verified launch endpoint, so a cursor issued before a port change must be restarted.
 
-Bot, Project, Area and Task relationship writes reuse the registered connection only. Their saved Area and Project do not enter the write. The complete explicit write form includes `--workspace` and all three endpoint fields. A request binds the chosen workspace and explicit operation inputs in either mode, so a retry through either mode can verify the same receipt.
+Project, Area and Task relationship writes reuse the registered connection only. Their saved Area and Project do not enter the write. The complete explicit write form includes `--workspace` and all three endpoint fields. A request binds the chosen workspace and explicit operation inputs in either mode, so a retry through either mode can verify the same receipt.
 
-Soul inspection, Context and Operation use the existing explicit path with `--workspace` and all three endpoint fields when `--work-root` is omitted. Configured calls use only the workspace selection. They keep the command's explicit scope and evidence. A configured Soul read uses the registered runtime's committed Bot registry and the Git objects in the same workspace. The full explicit Soul form retains copy inspection with the descriptor and portable workspace UUID checks. A failed registered-runtime check ends the configured call.
-
-Conversation calls use only the workspace selection from settings. The registered path pairs the committed Bot registry and the opened private conversation root of the same workspace under the lifecycle lock. List cursors bind to the actual runtime endpoint and commit, so a port or commit change requires a fresh page. Import and export publish after the runtime recheck. With `--workspace` and all three endpoint flags and without `--work-root`, list, show and export retain portable UUID validation for explicit copies. Explicit import still requires the owned runtime. See the [private conversation file contract](#private-bot-conversation-file-contract) for file and visibility rules.
+Context and Operation use the existing explicit path with `--workspace` and all three endpoint fields when `--work-root` is omitted. Configured calls use only the workspace selection. They keep the command's explicit scope and evidence. A failed registered-runtime check ends the configured call.
 
 Operation inspection holds the shared lifecycle lock and can verify a committed receipt while a pending request exists. If the receipt is absent, a pending marker yields `COMMIT_UNCERTAIN`; a verified snapshot without a pending marker yields `NOT_FOUND`.
 
@@ -414,13 +396,12 @@ Reports also include `workspace_id`, canonical `workspace_root`, `policy_revisio
 
 ### Canonical asset root (`<workspace-root>/assets/`)
 
-`<workspace-root>/assets/` is a dedicated native Git repository owned by the user and separate from `db/` and `conversations/`.
-
-- **Required Bot Soul:** `assets/bots/<slug>/SOUL.md`, where `<slug>` is a workspace-wide unique immutable lowercase kebab-case identifier matching `bots.slug` in Dolt. Never reuse retired slugs.
-- **Committed snapshot only:** Activation and `context resolve` read `SOUL.md` from an explicit clean committed Git tree (`asset_commit`). Dirty, staged-only, or untracked files are never activation inputs.
-- **Management-file exclusion:** Optional `assets/bots/<slug>/README.md` and `assets/bots/<slug>/AGENTS.md` are management-only files. They are never required for registration or validation, malformed optional files must not enter identity context, and `context resolve` strictly excludes them. Never use `assets/bots/<slug>/` as a host working directory when the host auto-discovers `AGENTS.md`.
-- **Content and path guards:** Require valid UTF-8, strip management frontmatter before injecting the Soul body into runtime context, reject path traversal and symlinks/reparse points escaping `assets/`, and require any identity fields explicitly present in `SOUL.md` to match the `bots` registry row.
-- **Deferred curated memory:** Logical `memories/LATEST.md`, `memories/core/`, and `memories/references/` views over `bot_memories` are proposed deferred for MVP and have no required physical files in `assets/`.
+`<workspace-root>/assets/` is a dedicated native Git repository owned by the
+user and separate from `db/`. Context resolution checks the clean committed
+HEAD against the selected `asset_commit`. It does not load agent profiles
+or inject management files. Backups and sequential handoffs preserve
+committed asset history, including files created with earlier versions.
+Review that history before transferring a workspace.
 
 ### Reserved state and runtime layout
 
@@ -444,7 +425,7 @@ $XDG_RUNTIME_DIR/hive/         # Used only when XDG_RUNTIME_DIR is absolute and 
 ```
 
 - **Active-root verification:** Under the `workspace_id`-keyed lock, writers verify that the target canonical `workspace_root` matches `active-root.json` and `db/` `workspace_meta.workspace_id`. A restored copy at a different path remains inactive until explicitly promoted after verifying the old authority stopped and preserving final history.
-- **Pending-request marker:** Records the format version, exact workspace, request, base commit, bounded launch and session identity, payload fingerprint and receipt digest. Version 1 denotes a Task note and records `area_id` and `issue_id`. Version 2 also records a kind for Task create, update, dependency add or remove, or parent changes. Version 3 uses `artifact_id` for Artifact creation, updates and link additions. Linked operations include `area_id` for a direct Area link or the owner of the linked Task. The fingerprint and receipt bind the exact target. Version 4 records `area_id` and the optional `parent_id` for Area creation, or `project_id` and the member Task's `area_id` when applicable for Project planning, or `bot_id` for Bot registration or retirement. Version 4 also carries exact Area and Task IDs for Task select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen. Reconcile before any replay or new write.
+- **Pending-request marker:** Records the format version, exact workspace, request, base commit, bounded launch and session identity, payload fingerprint and receipt digest. Version 1 denotes a Task note and records `area_id` and `issue_id`. Version 2 also records a kind for Task create, update, dependency add or remove, or parent changes. Version 3 uses `artifact_id` for Artifact creation, updates and link additions. Linked operations include `area_id` for a direct Area link or the owner of the linked Task. The fingerprint and receipt bind the exact target. Version 4 records `area_id` and the optional `parent_id` for Area creation, or `project_id` and the member Task's `area_id` when applicable for Project planning. Version 4 also carries exact Area and Task IDs for Task select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen. Reconcile before any replay or new write.
 - Keep runtime state and local config outside `db/`, `assets/` and backup manifests. Obtain credentials through the explicitly selected machine-local runtime mechanism. Preserve the existing environment-based reader credentials for validation.
 
 #### Workspace status
@@ -468,7 +449,7 @@ A safely readable `pending-request.json` is enough to report `recovery_required`
 
 Enrollment keeps the same workspace UUID, state directory layout and lifecycle lock. The stopped source replaces its existing registration. The receiver reserves a fresh UUID directory containing the lock and blocked registration together. Existing or incomplete receiver state prevents enrollment. Older clients reject the new registration even when the enrolled installation is active. Do not copy, edit, downgrade or delete runtime state to regain access.
 
-The private `active-root.json` record contains integer `version: 3`, `workspace_id`, `access`, the serialized `journal` and a SHA-256 `checksum` over the UUID, access and journal. The checksum detects accidental changes. The protocol separately authenticates remote decisions. The journal binds the pair, installation, trusted control history, local root and phase, including the generation and transaction ID during a move. A registered copy records its canonical root, directory inode, policy revision, Dolt and asset Git commits, Project IDs and slugs, and an optional conversation manifest digest.
+The private `active-root.json` record contains integer `version: 3`, `workspace_id`, `access`, the serialized `journal` and a SHA-256 `checksum` over the UUID, access and journal. The checksum detects accidental changes. The protocol separately authenticates remote decisions. The journal binds the pair, installation, trusted control history, local root and phase, including the generation and transaction ID during a move. A registered copy records its canonical root, directory inode, policy revision, Dolt and asset Git commits and each Project's ID and slug.
 
 | Local access | Permitted behavior                                                                                                                                                                                  |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -485,7 +466,7 @@ For remote sync status, compare the local registration and the identities of the
 
 Before enrollment, transfer or activation, Hive checks that retained history preserves issued Task numbers and confirmed receipts. When receipts exist, a temporary read-only Dolt server on loopback inspects a private copy of the stopped store. Hive checks each supported operation’s evidence and original effects at the commit that introduced the receipt. Unknown operations, missing proof or an unconfirmed server shutdown block the move. Historical approval grants no current permissions.
 
-`backup restore` creates an inactive copy. Every move, including a return, uses a fresh target and preserves previous roots. Hive checks the previous local copy against its recorded revisions and requires both histories to continue from those commits. It rechecks the target's clean revisions and opted-in conversation digest before activation. A former root stays blocked even when its data matches the new root. Start the new root explicitly after activation and update local bindings separately.
+`backup restore` creates an inactive copy. Every move, including a return, uses a fresh target and preserves previous roots. Hive checks the previous local copy against its recorded revisions and requires both histories to continue from those commits. It rechecks the target's clean revisions before activation. A former root stays blocked even when its data matches the new root. Start the new root explicitly after activation and update local bindings separately.
 
 `workspace status` reports `unregistered` when no registration exists. A blocked registration or a different registered root returns `AUTHORITY_UNVERIFIED`. Use `hive sync status --workspace-id UUID` for the local phase and recovery action. Neither an inactive copy nor a stopped or unavailable peer grants write authority.
 
@@ -535,96 +516,17 @@ committed identity and obtain fresh credentials.
 
 If an owned launch has a safely readable pending marker, `workspace stop` durably records the pidfd-verified exit before removing the launch directory and server record. The proof binds the registered workspace lock and state directory, exact launch, canonical store, executable identity and digest, and exact marker identity and digest. Recovery can finish interrupted launch cleanup when the surviving records match that proof.
 
-`workspace recover --dolt-bin PATH` supports v1 Task note, v2 Task create, update, and dependency and parent edits, v3 Artifact create, update and direct Area or Task link additions, and v4 Area create, Project create, Project membership, Bot registration and retirement, and Task select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen markers. It requires the absolute path to the same Dolt executable used by that launch. It holds the registered workspace and canonical Dolt storage locks while a temporary loopback server reads a private copy of the store and working set with a fresh SELECT-only account. It stops the temporary server before clearing the exact marker. Recovery uses the same marker decoder and outcome checks as live reconciliation.
+`workspace recover --dolt-bin PATH` supports v1 Task note, v2 Task create, update, and dependency and parent edits, v3 Artifact create, update and direct Area or Task link additions, and v4 Area create, Project create, Project membership, and Task select, claim, release, recover, submit, submit-epic, request-changes, accept, cancel and reopen markers. It requires the absolute path to the same Dolt executable used by that launch. It holds the registered workspace and canonical Dolt storage locks while a temporary loopback server reads a private copy of the store and working set with a fresh SELECT-only account. It stops the temporary server before clearing the exact marker. Recovery uses the same marker decoder and outcome checks as live reconciliation.
 
-Recovery reports `confirmed` for a matching receipt introduced at clean HEAD. It verifies active Area ancestry at the recorded base for both Task creation and updates. For creation it checks the Task ID, revision, number and counter change. For updates it verifies the exact edit. For Artifacts it verifies the row and direct links, including the exact target and both endpoint revisions for link additions. A Task link identifies the owning Area without adding a direct Area link. A body edit preserves existing links. For Bot registration it verifies the historical Bot row and receipt, including the reviewed asset revision, from Dolt history. For Bot retirement it verifies the active Bot's expected revision and zero Claims at the recorded base, then verifies the exact registry update and receipt at the introducing commit. For parent edits it verifies the exact relationship and incident Task revisions. For Task lifecycle changes it verifies the typed transition and the exact associated Task and Claim insertion or removal, including stored stop evidence and exact closure fields where applicable. Recovery reports `rolled_back` for a verified clean HEAD at the recorded base with no receipt in retained history. The selected workspace stays stopped. Unavailable proof, an unsupported marker, or inconclusive history keeps the marker and returns `COMMIT_UNCERTAIN`. An interruption can leave a private `.recovery-*` directory under the workspace state directory for local inspection and cleanup.
+Recovery reports `confirmed` for a matching receipt introduced at clean HEAD. It verifies active Area ancestry at the recorded base for both Task creation and updates. For creation it checks the Task ID, revision, number and counter change. For updates it verifies the exact edit. For Artifacts it verifies the row and direct links, including the exact target and both endpoint revisions for link additions. A Task link identifies the owning Area without adding a direct Area link. A body edit preserves existing links. For parent edits it verifies the exact relationship and incident Task revisions. For Task lifecycle changes it verifies the typed transition and the exact associated Task and Claim insertion or removal, including stored stop evidence and exact closure fields where applicable. Recovery reports `rolled_back` for a verified clean HEAD at the recorded base with no receipt in retained history. The selected workspace stays stopped. Unavailable proof, an unsupported marker, or inconclusive history keeps the marker and returns `COMMIT_UNCERTAIN`. An interruption can leave a private `.recovery-*` directory under the workspace state directory for local inspection and cleanup.
 
-## Private Bot conversation file contract
+## Synthetic inputs and verification boundaries
 
-Only the operator can import, list, read or export private Bot conversations for human recall outside Dolt and Git. `0001_initial.sql` adds no session table, and Hive maintains **no database table and no global index file** for conversations.
+Use isolated disposable directories, synthetic UUIDs and synthetic records. Never read or write live workspaces, real user data or credentials. Verify native host behavior separately.
 
-### Naming and layout
-
-Store each imported conversation snapshot as one immutable UTF-8 Markdown file under `<workspace-root>/conversations/`:
-
-```text
-<workspace-root>/conversations/bots/<bot_id>/<conversation_id>.md
-```
-
-- `<bot_id>`: canonical lowercase UUIDv7 matching `bots.id` in Dolt.
-- `<conversation_id>`: fresh application-generated lowercase UUIDv7 allocated per import.
-- Directory mode `0700` and file mode `0600` where supported.
-- Repeated imports with the same `--session-ref` allocate a new `<conversation_id>` and create a new file, preserving all earlier files and bytes unchanged.
-
-### Minimal metadata and body format
-
-Each file begins with a delimited YAML frontmatter block (`---` ... `---`) followed by the user-selected UTF-8 Markdown body verbatim:
-
-```markdown
----
-version: 1
-workspace_id: 0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6b
-bot_id: 0195f1b2-5000-7000-8000-000000000001
-bot_slug: trial-bot
-conversation_id: 0195f1b2-6000-7000-8000-000000000001
-imported_at: "2026-11-27T09:00:00Z"
-title: "Release readiness discussion"
-provenance:
-  source: file
-  session_ref: "synthetic-host-session-01"
-  body_sha256: "c13dcf456b4c68087bad7c2a2cfac88ec18cbc08a551cd0d6c3523e307bfa9f2"
----
-
-# Release readiness discussion
-
-Synthetic Bot conversation body preserved verbatim for human recall.
-```
-
-| Field                    | Type    | Requirement                                                                                                                |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `version`                | integer | Required; must equal `1`.                                                                                                  |
-| `workspace_id`           | string  | Required canonical lowercase UUID matching `hive-workspace.yml` and the committed `workspace_meta.workspace_id`.           |
-| `bot_id`                 | string  | Required; lowercase UUIDv7 matching directory `<bot_id>` and `bots.id`.                                                    |
-| `bot_slug`               | string  | Required; lowercase kebab-case slug matching `bots.slug` for `bot_id`.                                                     |
-| `conversation_id`        | string  | Required; lowercase UUIDv7 matching `<conversation_id>.md` filename stem.                                                  |
-| `imported_at`            | string  | Required; RFC 3339 UTC timestamp.                                                                                          |
-| `title`                  | string  | Optional; nonempty single-line string, max `255` chars, no control characters.                                             |
-| `provenance.source`      | string  | Required; `file` or `stdin`.                                                                                               |
-| `provenance.session_ref` | string  | Optional; opaque host session reference, max `255` chars, no control characters; may recur across imports.                 |
-| `provenance.body_sha256` | string  | Required; 64-character lowercase SHA-256 hex digest of the exact UTF-8 body bytes after the closing frontmatter delimiter. |
-
-Frontmatter uses the same strict YAML parser rules (`deny_unknown_fields`, `<= 64 KiB`, no anchors/aliases/tags/duplicate keys). Candidate body size limit is `4 MiB` UTF-8 bytes; reject oversize inputs, invalid UTF-8, or NUL bytes with a typed error and no silent truncation.
-
-### Validation, atomic publication, and reads without an index
-
-- **Import (`conversation import`):**
-  1. Acquire the workspace's OS-held exclusive lock (`$XDG_STATE_HOME/hive/workspaces/<workspace_id>/lock`).
-  2. Validate workspace identity (`hive-workspace.yml`, `active-root.json`, and `db/` `workspace_meta.workspace_id`) and verify the target Bot is registered and **active** (`bots.retired_at IS NULL`). Reject retired Bots on new imports.
-  3. Validate the explicit `--file` (regular file, `O_NOFOLLOW`, no traversal/symlink escape) or `--stdin` input as UTF-8 within size bounds, compute `body_sha256`, and allocate a fresh UUIDv7 `conversation_id`.
-  4. Ensure `conversations/bots/<bot_id>/` exists (`0700`, no symlink escape), write the complete frontmatter and verbatim body to a sibling temporary file (`.tmp-<conversation_id>-<nonce>`, mode `0600`), and `fsync` the temporary file.
-  5. Publish atomically with no-clobber semantics (such as `link` + `unlink` or non-replacing atomic rename) to `<conversation_id>.md` so an existing file can never be overwritten, then `fsync` the parent directory before releasing the lock. Remove the temporary file on any failure.
-  6. Do **not** create a Dolt transaction, Dolt mutation receipt, Task revision update, or global index file.
-- **Historical list, show, and export (`conversation list`, `show`, `export`):**
-  - Permitted for **both active and retired** registered Bots in the selected workspace (`bots` row must exist; `retired_at` may be set).
-  - `conversation list` reads bounded metadata from regular published files in the selected Bot directory. Exclude unpublished staging files and refuse unsafe paths. Validate the workspace, Bot and filename identity. Sort by conversation ID descending and page at 25 by default or up to 100. Bind cursors to the selected workspace, Bot, query, sort and a digest of the observed published metadata. A changed scope or published set returns `STALE_CURSOR`. Return `CONTEXT_LIMIT` if the scan cannot complete within the implementation's bounded metadata budget. Read conversation bodies through explicit show, export or backup.
-  - `conversation show` opens `<conversation_id>.md` via descriptor-relative `O_NOFOLLOW`, validates all frontmatter fields and `body_sha256`, and returns metadata plus body without modifying state or runtime context.
-  - `conversation export` validates the stored file identically and writes a standalone UTF-8 Markdown copy to a new safe destination (no-clobber, no symlink escape).
-- **Context and backup/restore boundaries:**
-  - `context resolve` strictly excludes `conversations/` by default.
-  - Ordinary `backup create` backs up paired Dolt and `assets/` Git revisions and excludes `conversations/` by default, recording in the manifest that conversations were omitted.
-  - `backup create --include-conversations` (under the exclusive workspace lock) includes a `conversations` section in the backup manifest **even when its file list is empty**, binding each entry to `workspace_id`, `bot_id`, `bot_slug`, `conversation_id`, safe relative path, and SHA-256 digest.
-  - `backup restore` without `--include-conversations` validates and restores only the paired Dolt/Soul snapshot into a separate empty inactive target and omits any bundled conversation files.
-  - `backup restore --include-conversations` requires the manifest's `conversations` section before writing the target (returning a typed error if absent), validates digests, paths, `workspace_id`, registered Bot (active or retired), `conversation_id`, and UTF-8 bodies, and restores the files into the inactive target's `conversations/` root outside Git worktrees.
-
-## Synthetic inputs and verification boundaries (`#18` and `#20`)
-
-All verification must run on isolated disposable directories using synthetic UUIDs, synthetic `SOUL.md`, and synthetic UTF-8 Markdown conversations. Never read or write live workspaces, real user data, or credentials. Native host activation and `AGENTS.md` auto-discovery verification remain owned by `#14`/`#20`.
-
-| Boundary                              | Owning issue                | Synthetic inputs                                                                                                                                                            | Required verification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| XDG discovery                         | `#18` (`A01`)               | A synthetic Dolt workspace and its XDG config, with unset, empty, and relative XDG variables                                                                                | Unset, empty, and relative XDG config and data variables fall back correctly; relative or unset `XDG_RUNTIME_DIR` uses loopback; missing `HOME` fails closed                                                                                                                                                                                                                                                                                                                                             |
-| Precedence, bindings & provenance     | `#18` (`A01`, `A11`)        | Synthetic CLI flags, machine-local `bindings.yml` with Git and non-Git directories, `config.yml`, and XDG candidate                                                         | Order `cli > binding > user > xdg-default` with exact `sources.*` provenance; invalid CLI target refuses without fallback; a valid explicit workspace wins over a different directory binding without borrowing that binding’s scope; explicit Area and Project win over same-workspace defaults. Ambiguous scope returns `AMBIGUOUS_SCOPE`. Duplicate canonical binding paths return `INVALID_CONFIG`. A multi-Area Resource returns candidates. External project files and Git config remain untouched |
-| Strict YAML, paths & runtime state    | `#18` (`A11`, `A14`)        | Malformed YAML (unknown/duplicate keys, anchors, tags, `> 64 KiB`, non-UTF-8), symlinks escaping root, descriptor/DB `workspace_id` mismatch, and an inactive restored copy | Typed errors with redacted diagnostics; symlink traversal refused; `workspace_id` mismatch fails closed; `workspace_id`-keyed lock and `active-root.json` block writes to an inactive copy; no secrets or machine-local bindings in `hive-workspace.yml`, `db/`, `assets/`, or backup manifests                                                                                                                                                                                                          |
-| Committed Soul & management exclusion | `#20` (`A06`, `A20`, `D03`) | Synthetic `assets/bots/<slug>/` with committed `SOUL.md`, dirty/untracked `SOUL.md`, optional `README.md`/`AGENTS.md`, and symlink escape                                   | Dirty/untracked Soul and symlink escapes fail; management frontmatter stripped from Soul payload; optional `README.md`/`AGENTS.md` never required and strictly excluded from `context resolve`                                                                                                                                                                                                                                                                                                           |
-| Private Bot conversations             | `#20` (`A06`, `A11`, `D01`) | Synthetic active and retired Bots, two UTF-8 Markdown imports sharing one `--session-ref`, corrupt `body_sha256`, mismatched IDs, oversize/non-UTF-8/symlink input          | Atomic lock-held import creates distinct `conversation_id` files preserving earlier bytes; retired Bot rejects new imports while permitting `list`/`show`/`export`; invalid inputs and corrupt files fail closed; `context resolve` excludes conversation bodies                                                                                                                                                                                                                                         |
-| Conversation backup & restore         | `#20` (`A13`, `D05`)        | Synthetic paired Dolt/Soul backups with and without `--include-conversations` (including empty list and retired Bot history)                                                | Default backup omits conversations; opt-in backup writes manifest section and digests; default restore omits bundled conversations; opt-in restore fails before writing when section is absent and restores verified active/retired history into an inactive target when present                                                                                                                                                                                                                         |
+| Boundary                           | Owning issue         | Synthetic inputs                                                                                                                                                            | Required verification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| XDG discovery                      | `#18` (`A01`)        | A synthetic Dolt workspace and its XDG config, with unset, empty, and relative XDG variables                                                                                | Unset, empty, and relative XDG config and data variables fall back correctly; relative or unset `XDG_RUNTIME_DIR` uses loopback; missing `HOME` fails closed                                                                                                                                                                                                                                                                                                                                             |
+| Precedence, bindings & provenance  | `#18` (`A01`, `A11`) | Synthetic CLI flags, machine-local `bindings.yml` with Git and non-Git directories, `config.yml`, and XDG candidate                                                         | Order `cli > binding > user > xdg-default` with exact `sources.*` provenance; invalid CLI target refuses without fallback; a valid explicit workspace wins over a different directory binding without borrowing that binding’s scope; explicit Area and Project win over same-workspace defaults. Ambiguous scope returns `AMBIGUOUS_SCOPE`. Duplicate canonical binding paths return `INVALID_CONFIG`. A multi-Area Resource returns candidates. External project files and Git config remain untouched |
+| Strict YAML, paths & runtime state | `#18` (`A11`, `A14`) | Malformed YAML (unknown/duplicate keys, anchors, tags, `> 64 KiB`, non-UTF-8), symlinks escaping root, descriptor/DB `workspace_id` mismatch, and an inactive restored copy | Typed errors with redacted diagnostics; symlink traversal refused; `workspace_id` mismatch fails closed; `workspace_id`-keyed lock and `active-root.json` block writes to an inactive copy; no secrets or machine-local bindings in `hive-workspace.yml`, `db/`, `assets/`, or backup manifests                                                                                                                                                                                                          |
+| Asset and backup integrity         | `A13`, `D05`         | Paired Dolt and Git asset revisions in a separate inactive copy                                                                                                             | Verify history, reject unsupported archives and leave the active root unchanged                                                                                                                                                                                                                                                                                                                                                                                                                          |

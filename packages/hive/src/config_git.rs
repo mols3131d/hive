@@ -6,7 +6,6 @@ mod assets;
 pub(crate) use assets::{
     EMPTY_GIT_TREE, InitialAssetProof, PinnedAssets,
     bundle::{AssetCheckout, restore_asset_bundle, with_asset_bundle, with_handoff_asset_bundle},
-    read_asset_blob, read_committed_asset_blob,
 };
 
 use std::env;

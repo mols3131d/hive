@@ -1,6 +1,8 @@
 //! Select transfer targets from historical results before verifying the original
 //! receipt bytes, evidence, fingerprints and changes at the introduction commit.
 
+mod legacy_registry;
+
 use super::{Kind, receipt::ScopedReceipt, require_clean};
 use crate::dolt::receipt_history::{receipt_at, receipt_introduction};
 use crate::dolt::{
@@ -18,7 +20,6 @@ fn transfer_target(kind: Kind, result: Value) -> Result<(Option<String>, String)
         Kind::ArtifactCreate | Kind::ArtifactUpdate | Kind::Linked(_) => {
             (&result["area_id"], &result["artifact_id"])
         }
-        Kind::BotRegister | Kind::BotRetire => (&Value::Null, &result["bot_id"]),
         Kind::SetParent => (&result["issue"]["area_id"], &result["issue"]["issue_id"]),
         Kind::Create
         | Kind::Note
@@ -57,6 +58,10 @@ pub(crate) fn verify_transfer_receipts(
         let introduced = receipt_introduction(snapshot, &request, &receipt)?;
         if receipt.kind == directive_receipt::KIND {
             context::verify_activation_history(snapshot, &request, &receipt, &introduced)?;
+            continue;
+        }
+        if matches!(receipt.kind.as_str(), "bot.register" | "bot.retire") {
+            legacy_registry::verify(snapshot, &request, &receipt, &introduced)?;
             continue;
         }
         let kind: Kind =

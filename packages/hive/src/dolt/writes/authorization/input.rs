@@ -98,6 +98,13 @@ pub(super) fn decode<E: DeserializeOwned>(
     input: Decision<Fields>,
 ) -> Result<Decision<E>, HiveError> {
     let mut fields = input.evidence;
+    // Earlier approval files emitted a null placeholder. Current writes
+    // never store it, and must not accept an identity supplied by the caller.
+    if let Some(value) = fields.0.remove("bot_id")
+        && value.get() != "null"
+    {
+        return Err(workflow::unverified());
+    }
     fields.operation()?;
     fields.endpoint()?;
     fields.rename("task", "issue")?;
@@ -123,6 +130,15 @@ mod tests {
         let wire = format!(r#"{{"decision":"allow","evidence":{raw}}}"#);
         let input = serde_json::from_str(&wire).map_err(|_| workflow::unverified())?;
         Ok(decode::<Value>(input)?.evidence)
+    }
+
+    #[test]
+    fn old_empty_identity_is_not_written_into_a_new_decision() {
+        assert_eq!(
+            evidence(r#"{"operation":"task.create","bot_id":null}"#).unwrap(),
+            json!({"operation":"issue.create"})
+        );
+        assert!(evidence(r#"{"operation":"task.create","bot_id":"someone"}"#).is_err());
     }
 
     #[test]

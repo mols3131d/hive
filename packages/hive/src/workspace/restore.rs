@@ -8,24 +8,14 @@ use crate::workspace::runtime::transfer;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::check_handoff_target;
 
-pub(crate) fn run(
-    source: &Path,
-    target: &Path,
-    include_conversations: bool,
-) -> Result<Value, HiveError> {
+pub(crate) fn run(source: &Path, target: &Path) -> Result<Value, HiveError> {
     #[cfg(target_os = "linux")]
     {
-        linux::restore(
-            source,
-            target,
-            include_conversations,
-            linux::Purpose::Restore,
-        )
-        .map(|result| result.summary)
+        linux::restore(source, target, linux::Purpose::Restore).map(|result| result.summary)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (source, target, include_conversations);
+        let _ = (source, target);
         Err(HiveError::new(
             crate::error::ErrorCode::NotImplemented,
             "Backup restoration is supported only on Linux.",
@@ -37,22 +27,16 @@ pub(crate) fn run(
 pub(crate) fn handoff(
     source: &Path,
     target: &Path,
-    include_conversations: bool,
     receive: transfer::Receive,
 ) -> Result<transfer::RestoredTarget, HiveError> {
-    linux::restore(
-        source,
-        target,
-        include_conversations,
-        linux::Purpose::Handoff(receive),
-    )?
-    .handoff
-    .ok_or_else(|| {
-        HiveError::new(
-            crate::error::ErrorCode::InternalError,
-            "Missing handoff restore.",
-        )
-    })
+    linux::restore(source, target, linux::Purpose::Handoff(receive))?
+        .handoff
+        .ok_or_else(|| {
+            HiveError::new(
+                crate::error::ErrorCode::InternalError,
+                "Missing handoff restore.",
+            )
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -63,7 +47,7 @@ pub(crate) fn import(source: &Path, target: &Path) -> Result<Value, HiveError> {
             "Use hive-dev to import a backup into development.",
         ));
     }
-    linux::restore(source, target, false, linux::Purpose::Import).map(|result| result.summary)
+    linux::restore(source, target, linux::Purpose::Import).map(|result| result.summary)
 }
 
 #[cfg(target_os = "linux")]
@@ -115,7 +99,6 @@ mod linux {
     pub(super) fn restore(
         source: &Path,
         target: &Path,
-        include_conversations: bool,
         purpose: Purpose,
     ) -> Result<Restored, HiveError> {
         let source = ScopedDirectory::open_absolute(&absolute_path(source)?)?;
@@ -132,18 +115,6 @@ mod linux {
                 "This workspace already has development runtime state.",
             ));
         }
-        let conversations = if include_conversations {
-            Some(
-                manifest
-                    .decode_conversations()
-                    .map_err(|_| unverified("The conversation archive section is invalid."))?
-                    .ok_or_else(|| {
-                        unverified("This backup has no conversation archive section.")
-                    })?,
-            )
-        } else {
-            None
-        };
         let (_stage, stage_dir) = target.stage(&manifest.workspace_id)?;
         let stage_path = fd_path(&stage_dir);
         let snapshot = stage_path.join("snapshot");
@@ -156,19 +127,13 @@ mod linux {
         ] {
             create_private_directory(directory)?;
         }
-        copy_payload(
-            &source,
-            &snapshot,
-            std::mem::take(&mut manifest.files),
-            manifest.conversations_included,
-        )?;
+        copy_payload(&source, &snapshot, std::mem::take(&mut manifest.files))?;
 
         let scratch_dir = create_private_directory(&scratch)?;
         let payload_dir = create_private_directory(&payload)?;
         lock_target(&payload_dir)?;
         let assets = payload.join("assets");
         create_private_directory(&assets)?;
-        let conversation_dir = create_private_directory(&payload.join("conversations"))?;
         let installed = Installed::check(&scratch_dir)?;
         installed.prepare_dolt_restore()?;
         // Use a fixed ASCII path to our verified copy, even when the caller's
@@ -210,17 +175,12 @@ mod linux {
         .into_iter()
         .map(|link| Path::new("assets").join(link))
         .collect();
-        let bots = validate_restored_records(
+        validate_restored_records(
             &installed,
             &db,
             &manifest.dolt_commit,
-            &manifest.workspace_id,
             manifest.storage_schema_version,
-            |path| installed.read_committed_soul(&assets, &manifest.asset_git_commit, path),
         )?;
-        if let Some(conversations) = &conversations {
-            conversations.restore(&source, &conversation_dir, &manifest.workspace_id, &bots)?;
-        }
         verify_bootstrap_layout(&payload_dir)?;
         let mut descriptor = private_file(&payload.join(MARKER))?;
         descriptor
@@ -234,7 +194,7 @@ mod linux {
             )
             .map_err(io_error)?;
         let staged = if let Purpose::Handoff(receive) = purpose {
-            let pins = transfer::staged_pins(&installed, &db, &manifest, conversations.as_ref())?;
+            let pins = transfer::staged_pins(&installed, &db, &manifest)?;
             Some((receive, pins))
         } else {
             None
@@ -284,7 +244,6 @@ mod linux {
             "db_commit": manifest.dolt_commit,
             "asset_commit": manifest.asset_git_commit,
             "active_root": if import { "matched" } else { "inactive" },
-            "conversations_restored": include_conversations,
         });
         Ok(Restored { summary, handoff })
     }
@@ -547,7 +506,11 @@ mod linux {
     }
 
     fn read_manifest(source: &ScopedDirectory) -> Result<Manifest, HiveError> {
-        let rejected = || unverified("The backup manifest is invalid or unsupported.");
+        let rejected = || {
+            unverified(
+                "The backup manifest is invalid or unsupported. Use a format 1 backup containing only Dolt data and Git assets. Preserve any other archive for its original Hive version.",
+            )
+        };
         let file = source
             .open_regular(OsStr::new("manifest.json"))?
             .ok_or_else(rejected)?;
@@ -569,7 +532,6 @@ mod linux {
         source: &ScopedDirectory,
         snapshot: &Path,
         files: Vec<DigestEntry>,
-        has_conversations: bool,
     ) -> Result<(), HiveError> {
         let rejected =
             || unverified("Backup files do not match the manifest or exceed the payload limits.");
@@ -585,7 +547,7 @@ mod linux {
             }
         }
 
-        visit_payload(source, has_conversations, |directory, name, path| {
+        visit_payload(source, |directory, name, path| {
             // Only the enumerated, native-layout paths reach filesystem APIs.
             let entry = expected.remove(&path).ok_or_else(rejected)?;
             let output = private_file(&snapshot.join(&path))?;

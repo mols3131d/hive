@@ -5,8 +5,8 @@ use super::*;
 use crate::config_file::MAX_FILE_BYTES;
 use crate::config_git::{is_full_lowercase_oid, with_handoff_asset_bundle};
 use crate::dolt::{
-    PROJECT_SLUG_SCHEMA_VERSION, conversation_archive, is_commit_hash,
-    offline_maintenance::verify_db, validate_restored_records,
+    PROJECT_SLUG_SCHEMA_VERSION, is_commit_hash, offline_maintenance::verify_db,
+    validate_restored_records,
 };
 use crate::workspace::init::{Installed, fd_path, reserve_state, same_directory};
 use crate::workspace::state::{Registration, check_identity, lookup_state};
@@ -26,7 +26,20 @@ pub(crate) struct Pins {
     pub(crate) dolt_commit: String,
     pub(crate) asset_git_commit: String,
     pub(crate) projects: Vec<Value>,
+    // Part of the v3 registration checksum. New transfers never set it.
     pub(crate) conversations_sha256: Option<String>,
+}
+
+impl Pins {
+    pub(crate) fn summary(&self) -> Value {
+        json!({
+            "workspace_id":self.workspace_id,
+            "policy_revision":self.policy_revision,
+            "dolt_commit":self.dolt_commit,
+            "asset_git_commit":self.asset_git_commit,
+            "projects":self.projects,
+        })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Eq, PartialEq)]
@@ -352,14 +365,7 @@ impl Copy {
 
     fn recheck(&self, locked: &Locked) -> Result<(), HiveError> {
         let workspace = read_explicit(Path::new(&self.root))?;
-        if !self.matches(&workspace)?
-            || inspect(
-                locked,
-                &workspace,
-                self.pins.conversations_sha256.is_some(),
-                None,
-            )? != *self
-        {
+        if !self.matches(&workspace)? || inspect(locked, &workspace, None)? != *self {
             return Err(refused());
         }
         Ok(())
@@ -424,11 +430,6 @@ fn continuity(
     Ok(())
 }
 
-fn digest(value: &Value) -> Result<String, HiveError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| refused())?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
-}
-
 fn projects(
     installed: &Installed<'_>,
     db: &Path,
@@ -450,14 +451,9 @@ fn projects(
         .collect())
 }
 
-fn conversation_digest(section: &conversation_archive::Conversations) -> Result<String, HiveError> {
-    digest(&serde_json::to_value(section).map_err(|_| refused())?)
-}
-
 fn inspect(
     locked: &Locked,
     workspace: &Candidate,
-    include: bool,
     previous: Option<&Copy>,
 ) -> Result<Copy, HiveError> {
     let id = workspace.workspace_id();
@@ -499,22 +495,14 @@ fn inspect(
         scratch.path(),
         &scratch.path().join("assets.bundle"),
         |asset, assets, recheck_assets| {
-            let bots = validate_restored_records(&installed, &db, &revision, id, schema, |path| {
-                installed.read_committed_soul(assets, asset, path)
-            })?;
-            let conversations_sha256 = if include {
-                let section = conversation_archive::inspect(&workspace.root, None, id, &bots)?;
-                Some(conversation_digest(&section)?)
-            } else {
-                None
-            };
+            validate_restored_records(&installed, &db, &revision, schema)?;
             let pins = Pins {
                 workspace_id: id.to_owned(),
                 policy_revision: workspace.policy_revision().to_owned(),
                 dolt_commit: revision,
                 asset_git_commit: asset.to_owned(),
                 projects,
-                conversations_sha256,
+                conversations_sha256: None,
             };
             if let Some(previous) = previous {
                 continuity(&installed, &db, assets, &previous.pins, &pins)?;
@@ -582,13 +570,12 @@ pub(crate) fn enroll(id: &str, root: &Path, next: &str) -> Result<(), HiveError>
     if workspace.workspace_id() != id || locked.record.active(&workspace)?.is_some() {
         return Err(refused());
     }
-    let source = inspect(&locked, &workspace, false, None)?;
+    let source = inspect(&locked, &workspace, None)?;
     locked.replace(id, Access::Active(source), next)
 }
 
 pub(crate) fn preview(
     root: &Path,
-    include: bool,
     expected: &str,
     journals: &OutgoingJournals,
 ) -> Result<Pins, HiveError> {
@@ -596,7 +583,7 @@ pub(crate) fn preview(
     let locked = Locked::open(workspace.workspace_id())?;
     locked.expect(expected)?;
     let previous = locked.record.active(&workspace)?.ok_or_else(refused)?;
-    let source = inspect(&locked, &workspace, include, Some(previous))?;
+    let source = inspect(&locked, &workspace, Some(previous))?;
     source.check_outgoing(journals)?;
     Ok(source.pins)
 }
@@ -609,13 +596,15 @@ pub(crate) fn freeze(
     expected_pins: &Pins,
     journals: &OutgoingJournals,
 ) -> Result<Value, HiveError> {
-    let include = expected_pins.conversations_sha256.is_some();
+    if expected_pins.conversations_sha256.is_some() {
+        return Err(refused());
+    }
     let workspace = read_explicit(root)?;
     let id = workspace.workspace_id();
     let mut locked = Locked::open(id)?;
     match locked.expect(expected)? {
         Access::Active(previous) if expected != next && previous.matches(&workspace)? => {
-            let source = inspect(&locked, &workspace, include, Some(previous))?;
+            let source = inspect(&locked, &workspace, Some(previous))?;
             if source.pins != *expected_pins {
                 return Err(refused());
             }
@@ -637,7 +626,7 @@ pub(crate) fn freeze(
         &store.db,
         &store.dolt,
         &store.noms,
-        (destination, include),
+        destination,
         || stopped(&locked, &workspace, &store),
     )?;
     let manifest = &result["manifest"];
@@ -645,8 +634,7 @@ pub(crate) fn freeze(
         || manifest["policy_revision"] != expected_pins.policy_revision
         || manifest["dolt_commit"] != expected_pins.dolt_commit
         || manifest["asset_git_commit"] != expected_pins.asset_git_commit
-        || manifest.get("conversations").map(digest).transpose()?
-            != expected_pins.conversations_sha256
+        || manifest["conversations_included"] != false
     {
         return Err(refused());
     }
@@ -664,12 +652,7 @@ pub(crate) fn advance(id: &str, expected: &str, next: &str) -> Result<(), HiveEr
     locked.replace(id, access.clone(), next)
 }
 
-fn receive(
-    locked: &Locked,
-    workspace: &Candidate,
-    include: bool,
-    access: &Access,
-) -> Result<Copy, HiveError> {
+fn receive(locked: &Locked, workspace: &Candidate, access: &Access) -> Result<Copy, HiveError> {
     let previous = match access {
         Access::Active(_) => return Err(refused()),
         Access::Reserved => None,
@@ -681,7 +664,7 @@ fn receive(
             Some(old)
         }
     };
-    inspect(locked, workspace, include, previous)
+    inspect(locked, workspace, previous)
 }
 
 pub(crate) struct Receive {
@@ -704,7 +687,6 @@ pub(in crate::workspace) fn staged_pins(
     installed: &Installed<'_>,
     db: &Path,
     manifest: &crate::workspace::backup::Manifest,
-    conversations: Option<&conversation_archive::Conversations>,
 ) -> Result<Pins, HiveError> {
     Ok(Pins {
         workspace_id: manifest.workspace_id.clone(),
@@ -717,7 +699,7 @@ pub(in crate::workspace) fn staged_pins(
             &manifest.dolt_commit,
             manifest.storage_schema_version,
         )?,
-        conversations_sha256: conversations.map(conversation_digest).transpose()?,
+        conversations_sha256: None,
     })
 }
 
@@ -760,12 +742,7 @@ impl RestoredTarget {
         let workspace = read_explicit(Path::new(&self.copy.root))?;
         if !self.copy.matches(&workspace)?
             || !same_directory(&self.directory, workspace.root.directory_file())?
-            || receive(
-                locked,
-                &workspace,
-                self.copy.pins.conversations_sha256.is_some(),
-                access,
-            )? != self.copy
+            || receive(locked, &workspace, access)? != self.copy
         {
             return Err(refused());
         }

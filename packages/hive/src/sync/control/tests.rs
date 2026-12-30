@@ -331,6 +331,32 @@ fn checkpoint_keeps_the_offer_at_the_page_boundary_for_the_next_read() {
     assert_eq!(current.anchor.owner, Device::Source);
 }
 
+#[test]
+fn prior_private_transfer_cannot_be_approved_for_activation() {
+    use crate::sync::{Journal, Phase};
+    let mut published = Published {
+        offer: offer(),
+        oid: "b".repeat(40),
+    };
+    published.offer.attempt.conversations = true;
+    let journal = Journal {
+        pair: pair(),
+        anchor: start().anchor,
+        device: Device::Receiver,
+        root: Some("/synthetic/incoming".into()),
+        phase: Phase::Received(published.clone()),
+    };
+    assert!(journal.activation_approval(&published).is_err());
+    let frozen = Journal {
+        device: Device::Source,
+        phase: Phase::Frozen(published.offer.attempt),
+        ..journal
+    };
+    let status = frozen.status(None).unwrap();
+    assert_eq!(status["next"], crate::sync::RETIRED_TRANSFER);
+    assert!(status.get("approval").is_none());
+}
+
 // Digests from b98b100, including the outer registration and the exact approval inputs.
 #[test]
 fn v3_registrations_and_approvals_match_existing_installations() {
@@ -382,9 +408,7 @@ fn v3_registrations_and_approvals_match_existing_installations() {
         match journal.phase {
             Phase::Owned { .. } => {
                 assert_eq!(
-                    journal
-                        .offer_approval(&pins, "synthetic-stop", false)
-                        .unwrap(),
+                    journal.offer_approval(&pins, "synthetic-stop").unwrap(),
                     "5ab648c94937b093ad80f39049faa5f76ee2e8baca67b8d002f0c37301072701"
                 );
                 assert_eq!(

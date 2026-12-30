@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::args::Scope;
 use super::control::{Decision, context};
 use super::{
-    Attempt, Chain, HiveError, Journal, Offer, Outcome, Phase, Published, Stage, approve, bytes,
+    Attempt, Chain, HiveError, Journal, Offer, Outcome, Phase, Published, Stage, approve,
     diagnostics, digest, invalid, nonce, package, transfer, unverified,
 };
 use crate::workspace::runtime::transfer::Pins;
@@ -80,7 +80,6 @@ impl Journal {
                 "Supply a short nonsecret reference to worker stop evidence.",
             ));
         }
-        let include = scope.include_conversations;
         let pair = &self.pair;
         let sender = pair.key(self.device);
         let recipient = pair.key(self.device.peer());
@@ -96,19 +95,19 @@ impl Journal {
                 .checked_add(1)
                 .ok_or_else(unverified)?,
             stop_sha256: digest(evidence.as_bytes()),
-            conversations: include,
+            conversations: false,
         };
-        let pins = transfer::preview(root, include, &expected, &self.outgoing(&probe)?)?;
+        let pins = transfer::preview(root, &expected, &self.outgoing(&probe)?)?;
         if pins.workspace_id != pair.workspace_id {
             return Err(unverified());
         }
-        let approval = self.offer_approval(&pins, evidence, include)?;
+        let approval = self.offer_approval(&pins, evidence)?;
         let Some(token) = approved else {
             return Ok(json!({
-                "scope":"All Projects, committed Dolt history including receipts, and committed Soul Git history.",
-                "warning":"Review the entire history for sensitive content. Keep independent backups. Local settings, drafts, checkouts and omitted conversations stay behind.",
-                "destination":pair.github, "recipient":recipient, "conversations_included":include,
-                "snapshot":pins, "approval":approval,
+                "scope":"All Projects, committed Dolt history including receipts, and committed Git asset history.",
+                "warning":"Review the entire history for sensitive content. Keep independent backups. Local settings, drafts and external checkouts stay behind.",
+                "destination":pair.github, "recipient":recipient,
+                "snapshot":pins.summary(), "approval":approval,
             }));
         };
         approve(&approval, token)?;
@@ -135,7 +134,7 @@ impl Journal {
             &self.outgoing(&tx)?,
         )?;
         let manifest = &result["manifest"];
-        check_snapshot(manifest, &pins, include)?;
+        check_snapshot(manifest, &pins)?;
         let original = serde_json::to_vec_pretty(manifest).map_err(|_| unverified())?;
         if read_manifest(&backup)? != original {
             return Err(unverified());
@@ -170,12 +169,7 @@ impl Journal {
             .map_err(after_publication)
     }
 
-    pub(super) fn receive(
-        &self,
-        id: &str,
-        target: &Path,
-        include: bool,
-    ) -> Result<Value, HiveError> {
+    pub(super) fn receive(&self, id: &str, target: &Path) -> Result<Value, HiveError> {
         if !target.is_absolute()
             || matches!(
                 self.phase,
@@ -193,10 +187,15 @@ impl Journal {
         let tx = &offer.attempt;
         if chain.anchor.owner == self.device
             || tx.id != id
-            || tx.conversations != include
             || matches!(&self.phase, Phase::Received(p) | Phase::Accepting(p) if p == &pending)
         {
             return Err(unverified());
+        }
+        if tx.conversations {
+            return Err(HiveError::new(
+                ErrorCode::AuthorityUnverified,
+                super::RETIRED_TRANSFER,
+            ));
         }
         let pair = &self.pair;
         let payload = pair.github.download(offer.asset_id)?;
@@ -214,9 +213,7 @@ impl Journal {
             return Err(unverified());
         }
         let manifest: Value = serde_json::from_slice(&raw).map_err(|_| unverified())?;
-        if manifest["workspace_id"] != pair.workspace_id
-            || manifest["conversations_included"] != include
-        {
+        if manifest["workspace_id"] != pair.workspace_id {
             return Err(unverified());
         }
         diagnostics::stage(Stage::Write);
@@ -229,14 +226,13 @@ impl Journal {
         let restored = restore::handoff(
             backup.path(),
             target,
-            include,
             transfer::Receive {
                 expected: self.encode()?,
                 access: self.phase.required_access(),
                 journals: next.incoming()?,
             },
         )?;
-        check_snapshot(&manifest, transfer::restored(&restored)?, include)?;
+        check_snapshot(&manifest, transfer::restored(&restored)?)?;
         // A racing cancellation can leave an inactive restore. Never accept
         // its replacement at this root, even when the revisions match.
         let current = self.chain()?;
@@ -357,18 +353,13 @@ fn read_manifest(backup: &Path) -> Result<Vec<u8>, HiveError> {
         .ok_or_else(unverified)
 }
 
-fn check_snapshot(manifest: &Value, pins: &Pins, include: bool) -> Result<(), HiveError> {
-    let conversations = if include {
-        Some(digest(&bytes(&manifest["conversations"])?))
-    } else {
-        None
-    };
+fn check_snapshot(manifest: &Value, pins: &Pins) -> Result<(), HiveError> {
     if manifest["workspace_id"] != pins.workspace_id
         || manifest["dolt_commit"] != pins.dolt_commit
         || manifest["asset_git_commit"] != pins.asset_git_commit
         || manifest["policy_revision"] != pins.policy_revision
-        || manifest["conversations_included"] != include
-        || conversations != pins.conversations_sha256
+        || manifest["conversations_included"] != false
+        || pins.conversations_sha256.is_some()
     {
         return Err(unverified());
     }

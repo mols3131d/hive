@@ -146,12 +146,6 @@ impl Installation {
 
     fn receive(&self, id: &str, tx: &str, root: &Path, lose_reply: bool) -> Value {
         let args = ["--transfer-id", tx, "--target", path(root)];
-        self.sync(
-            id,
-            "receive",
-            &[&args[..], &["--include-conversations"]].concat(),
-            7,
-        );
         if lose_reply {
             // Force a real output failure after the restore and registration.
             let full = fs::OpenOptions::new()
@@ -500,11 +494,7 @@ fn uncertain_offer_requires_remote_abort_before_reopening() {
     let id = init(&a.device, &source);
     a.enroll(&b, &id, Some(&source));
     b.enroll(&a, &id, None);
-    let scope = [
-        "--stop-evidence",
-        "synthetic-stop",
-        "--include-conversations",
-    ];
+    let scope = ["--stop-evidence", "synthetic-stop"];
     let preview = a.sync(&id, "preview", &scope, 0);
     let args = [&scope[..], &["--approve", text(&preview["approval"])]].concat();
     fs::write(host.0.join("stale"), "").unwrap();

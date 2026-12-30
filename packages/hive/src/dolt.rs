@@ -1,15 +1,10 @@
 mod area;
 mod artifact;
-mod bot;
 #[cfg(any(test, target_os = "linux"))]
 mod context;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod context_evidence;
 mod context_resolve;
-#[cfg(unix)]
-mod conversation;
-#[cfg(target_os = "linux")]
-pub(crate) use conversation::archive as conversation_archive;
 mod directive;
 #[cfg(any(test, target_os = "linux"))]
 mod directive_receipt;
@@ -191,10 +186,8 @@ pub(crate) fn validate_restored_records(
     installed: &crate::workspace::init::Installed<'_>,
     db: &std::path::Path,
     commit: &str,
-    workspace_id: &str,
     storage_schema_version: u32,
-    read_soul_blob: impl FnMut(&str) -> Result<Vec<u8>, HiveError>,
-) -> Result<std::collections::BTreeMap<String, String>, HiveError> {
+) -> Result<(), HiveError> {
     let mut reader = records::RecordReader::Offline {
         installed,
         db,
@@ -207,23 +200,7 @@ pub(crate) fn validate_restored_records(
             diagnostics.truncated,
         ));
     }
-    bot::validate_snapshot_souls(&mut reader, workspace_id, read_soul_blob)
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn validate_backup_souls(
-    installed: &crate::workspace::init::Installed<'_>,
-    db: &std::path::Path,
-    commit: &str,
-    workspace_id: &str,
-    read_soul_blob: impl FnMut(&str) -> Result<Vec<u8>, HiveError>,
-) -> Result<std::collections::BTreeMap<String, String>, HiveError> {
-    let mut reader = records::RecordReader::Offline {
-        installed,
-        db,
-        commit,
-    };
-    bot::validate_snapshot_souls(&mut reader, workspace_id, read_soul_blob)
+    Ok(())
 }
 
 fn encode_id_cursor(id: &str, binding: &Value) -> String {

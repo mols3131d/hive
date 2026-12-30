@@ -41,7 +41,6 @@ struct ValidatedRequest<'a> {
     policy_root: &'a Path,
     asset_commit: Option<&'a str>,
     actor_ref: &'a str,
-    bot_id: Option<&'a str>,
     area: Option<&'a str>,
     project: Option<&'a str>,
     issue: Option<&'a str>,
@@ -69,13 +68,13 @@ fn validate_request<'a>(
         return Err(invalid("Supply a bounded nonempty actor reference."));
     }
     let project = common.project.as_ref().map(|value| value.as_str());
-    if [args.area.as_deref(), project, args.bot.as_deref()]
+    if [args.area.as_deref(), project]
         .into_iter()
         .flatten()
         .any(|id| !is_uuid_v7(id))
     {
         return Err(invalid(
-            "Supply exact lowercase UUIDv7 Area, Project and Bot selectors.",
+            "Supply exact lowercase UUIDv7 Area and Project selectors.",
         ));
     }
     if let Some(issue) = &args.issue {
@@ -148,7 +147,6 @@ fn validate_request<'a>(
         policy_root: args.policy_root.as_deref().expect("validated policy root"),
         asset_commit: args.asset_commit.as_deref(),
         actor_ref: actor,
-        bot_id: args.bot.as_deref(),
         area: args.area.as_deref(),
         project,
         issue: args.issue.as_deref(),
@@ -263,7 +261,6 @@ impl ValidatedRequest<'_> {
         super::context_evidence::Selection {
             workspace_id: workspace.workspace_id(),
             actor_ref: self.actor_ref,
-            bot_id: self.bot_id,
             invocation_id: self.invocation_id,
             issue: self.issue,
             area: self.area,
@@ -295,7 +292,6 @@ impl ValidatedRequest<'_> {
                 issue: self.issue,
                 list_handoffs: self.list_handoffs,
                 actor_ref: self.actor_ref,
-                bot_id: self.bot_id,
                 invocation_id: self.invocation_id.unwrap_or_default(),
                 policy_revision: workspace.policy_revision(),
                 budget: self.budget,
@@ -308,7 +304,7 @@ impl ValidatedRequest<'_> {
 }
 
 /// Use only the existing reference discovery path. It checks exact membership,
-/// the policy pin, optional Bot, pinned assets and applicable Directive receipts.
+/// the policy pin, pinned assets and applicable Directive receipts.
 /// No invocation or body selection is supplied or returned.
 #[cfg(target_os = "linux")]
 pub(super) fn verify_references(
@@ -321,7 +317,6 @@ pub(super) fn verify_references(
     let context = ContextResolveArgs {
         policy_root: Some(args.policy_root.clone()),
         actor: Some(args.actor.clone()),
-        bot: args.bot.clone(),
         area: Some(args.area.clone()),
         issue: Some(args.issue.clone()),
         asset_commit: Some(args.asset_commit.clone()),

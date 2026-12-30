@@ -12,7 +12,7 @@ use crate::error::{HiveError, pending_commit_uncertain as uncertain};
 
 // Version 1 has no kind field and always denotes a holder-scoped Issue note. Version 2
 // carries an Issue kind. Version 3 carries an Artifact ID and optional Area.
-// Version 4 carries a typed transition or the Area, Project or Bot identifiers.
+// Version 4 carries a typed transition or the Area or Project identifiers.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pending {
@@ -59,12 +59,6 @@ pub(crate) struct Pending {
         deserialize_with = "present_id"
     )]
     project_id: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present_id"
-    )]
-    bot_id: Option<String>,
     pub(super) receipt_digest: String,
 }
 
@@ -93,8 +87,6 @@ fn version(kind: Kind) -> u8 {
         | Kind::ProjectCreate
         | Kind::ProjectAddIssue
         | Kind::ProjectSetSlug
-        | Kind::BotRegister
-        | Kind::BotRetire
         | Kind::Transition(_) => 4,
     }
 }
@@ -123,7 +115,6 @@ impl Pending {
             issue_id: None,
             artifact_id: None,
             project_id: None,
-            bot_id: None,
             receipt_digest: receipt_digest(receipt),
         };
         match request.kind {
@@ -133,10 +124,6 @@ impl Pending {
             }
             Kind::ProjectCreate | Kind::ProjectAddIssue | Kind::ProjectSetSlug => {
                 marker.project_id = Some(record_id);
-            }
-            Kind::BotRegister | Kind::BotRetire => {
-                marker.area_id = None;
-                marker.bot_id = Some(record_id);
             }
             _ => marker.issue_id = Some(record_id),
         }
@@ -164,15 +151,10 @@ impl Pending {
 
         // Only Area creation may carry a parent. Every other operation
         // carries exactly one non-Area record ID, checked above by kind.
-        let records = [
-            &self.issue_id,
-            &self.artifact_id,
-            &self.project_id,
-            &self.bot_id,
-        ]
-        .into_iter()
-        .flatten()
-        .count();
+        let records = [&self.issue_id, &self.artifact_id, &self.project_id]
+            .into_iter()
+            .flatten()
+            .count();
         if matches!(kind, Kind::AreaCreate) {
             if records != 0 || self.parent_id == self.area_id {
                 return Err(uncertain());
@@ -184,9 +166,7 @@ impl Pending {
         }
         let valid_scope = match kind {
             Kind::ArtifactCreate | Kind::ArtifactUpdate => true,
-            Kind::ProjectCreate | Kind::ProjectSetSlug | Kind::BotRegister | Kind::BotRetire => {
-                self.area_id.is_none()
-            }
+            Kind::ProjectCreate | Kind::ProjectSetSlug => self.area_id.is_none(),
             _ => self.area_id.is_some(),
         };
         if !valid_scope {
@@ -211,7 +191,6 @@ impl Pending {
             Kind::ProjectCreate | Kind::ProjectAddIssue | Kind::ProjectSetSlug => {
                 self.project_id.as_deref()
             }
-            Kind::BotRegister | Kind::BotRetire => self.bot_id.as_deref(),
             _ => self.issue_id.as_deref(),
         }
     }
@@ -229,7 +208,6 @@ impl Pending {
                 &self.artifact_id,
                 &self.parent_id,
                 &self.project_id,
-                &self.bot_id,
             ]
             .into_iter()
             .flatten()
@@ -265,7 +243,6 @@ mod tests {
         let child_area = format!(r#"{root_area},"parent_id":"{area}""#);
         let project_id = format!(r#","project_id":"{record}""#);
         let membership = format!(r#","area_id":"{area}"{project_id}"#);
-        let bot_id = format!(r#","bot_id":"{record}""#);
         let base = "a".repeat(32);
         let fingerprint = "b".repeat(64);
 
@@ -353,8 +330,6 @@ mod tests {
                 Some(area),
                 &membership,
             ),
-            (Kind::BotRegister, "bot.register", 4, None, &bot_id),
-            (Kind::BotRetire, "bot.retire", 4, None, &bot_id),
             (
                 Kind::Transition(Operation::Select),
                 "issue.select",
@@ -508,13 +483,6 @@ mod tests {
             .remove("artifact_id")
             .unwrap();
         registration["bot_id"] = bot_id;
-        let registered = read(&registration).unwrap();
-        assert!(matches!(registered.operation(), Ok(Kind::BotRegister)));
-        assert_eq!(json!(registered), registration);
-        registration["area_id"] = value["area_id"].clone();
-        assert!(read(&registration).is_err());
-        registration.as_object_mut().unwrap().remove("area_id");
-        registration["version"] = json!(3);
         assert!(read(&registration).is_err());
 
         value["version"] = json!(1);

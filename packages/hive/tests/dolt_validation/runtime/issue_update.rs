@@ -358,7 +358,7 @@ pub(super) fn exercise(
     let proof = json!({
         "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
-        "workspace_id": workspace, "actor_ref": actor, "bot_id": null,
+        "workspace_id": workspace, "actor_ref": actor,
         "area_id": area, "task_id": issue, "operations": ["inspect_operation_receipt"],
         "record": {"kind": "operation_receipt", "id": request, "revision": commit},
         "invocation_id": invocation, "db_commit": commit,

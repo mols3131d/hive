@@ -272,8 +272,8 @@ are rejected. Never drop the marker to bypass a refusal.
 The host supplies the objective, actor and permitted scope. Select only
 the assigned records. Agents can inspect workspace status and health,
 validate records, check scoped operation outcomes and resolve Context.
-An operator handles setup, runtime changes, Bot access, conversations,
-inline decisions and workspace-wide Resource or Label lists.
+An operator handles setup, runtime changes, inline decisions and
+workspace-wide Resource or Label lists.
 
 Within the assignment, agents can create Areas and Projects, add Project
 members, write Artifacts and manage Tasks. Use a distinct holder reference
@@ -394,11 +394,8 @@ For `task accept` or `task request-changes`, an independent reviewer supplies th
 Use `hive --agent --json context resolve` for an assigned agent or
 `hive --json context resolve` for the operator. Supply the configured work
 root or the explicit workspace and endpoint, pinned policy checkout,
-reviewed asset Git commit, actor and exact scope. The operator alone can
-add `--bot UUID` to include a verified Soul. The default output omits identity.
-To [resume from the work root and Task](cli-verification.md#resume-from-the-work-root-and-task), discover the current candidates before requesting exact disclosure. Context resumption is read-only and preserves the runtime and Claims. Use the bounded result and authorized exact references. Keep management files and private conversation bodies out of runtime context. If a required handoff or directive cannot be resolved, report the gap and pause the affected action. [Context inputs](cli-verification.md#v2-current-context) · [Context contract](../architecture/dolt-mvp-contract.md#context-resolution)
-
-Only an operator can import user-selected Markdown for an active Bot. Historical conversation reads and local export are separate from work resumption. Local backups omit conversations by default. To carry conversation history in a backup, explicitly include it at backup time and select it again when restoring to a separate inactive target. [Conversation operations](cli-verification.md#import-a-bot-conversation) · [Backup and restore](cli-verification.md#create-a-local-workspace-backup)
+reviewed asset Git commit, actor and exact scope.
+To [resume from the work root and Task](cli-verification.md#resume-from-the-work-root-and-task), discover the current candidates before requesting exact disclosure. Context resumption is read-only and preserves the runtime and Claims. Use the bounded result and authorized exact references. Keep management files and host transcripts out of runtime context. If a required handoff or directive cannot be resolved, report the gap and pause the affected action. [Context inputs](cli-verification.md#v2-current-context) · [Context contract](../architecture/dolt-mvp-contract.md#context-resolution)
 
 ## Retire the old hive-workflow skill
 

@@ -1,10 +1,8 @@
 mod area;
 mod artifact;
-mod bot;
 mod caller;
 mod config;
 mod context;
-mod conversation;
 mod directive;
 pub(crate) mod draft;
 mod issue;
@@ -32,7 +30,6 @@ pub(crate) use area::{AreaCommand, AreaCreateArgs, AreaListArgs, AreaShowArgs, A
 pub(crate) use artifact::{
     ArtifactCreateArgs, ArtifactListArgs, ArtifactShowArgs, ArtifactUpdateArgs, DoltArtifactCommand,
 };
-pub(crate) use bot::{BotCommand, BotRegisterArgs, BotRetireArgs};
 pub(crate) use caller::Caller;
 pub(crate) use config::{
     ConfigCommand, ConfigExportArgs, ConfigScope, ConfigSetupArgs, ConfigShowArgs,
@@ -40,9 +37,6 @@ pub(crate) use config::{
 #[cfg(unix)]
 pub(crate) use config::{ConfigScopeArgs, TaskSchemaArgs};
 pub(crate) use context::{ContextCommand, ContextResolveArgs, MAX_CONTEXT_ARTIFACTS};
-pub(crate) use conversation::{
-    ConversationCommand, ConversationImportArgs, ConversationListArgs, ConversationSelectionArgs,
-};
 pub(crate) use directive::{DirectiveCommand, DirectiveSelection, DirectiveStatus};
 pub(crate) use issue::{
     DependencyAction, IssueCommand, IssueCreateArgs, IssueDependencyArgs, IssueListArgs,
@@ -237,9 +231,6 @@ pub(crate) enum Command {
     /// List or read directives.
     #[command(subcommand)]
     Directive(DirectiveCommand),
-    /// List or inspect registered Bots.
-    #[command(subcommand)]
-    Bot(BotCommand),
     /// Resolve the selected workspace context.
     #[command(subcommand)]
     Context(ContextCommand),
@@ -269,13 +260,6 @@ pub(crate) enum Command {
     Backup(BackupCommand),
     #[command(skip)]
     Label(LabelCommand),
-    /// Inspect preserved Bot conversations.
-    #[command(subcommand)]
-    Conversation(ConversationCommand),
-    #[command(skip)]
-    ConversationList(ConversationListArgs),
-    #[command(skip)]
-    ConversationImport(ConversationImportArgs),
     #[command(skip)]
     Operation(OperationCommand),
     /// Validate workspace records.
@@ -287,9 +271,7 @@ fn command_tree() -> clap::Command {
         Cli::command().mut_subcommands(add_leaf_options),
     ));
     let cli = issue::add_commands(cli);
-    let cli = bot::add_commands(cli);
     let cli = project::add_commands(cli);
-    let cli = conversation::add_commands(cli);
     let cli = artifact::add_commands(cli);
     cli.subcommand(
         WorkspaceAction::augment_subcommands(
@@ -345,9 +327,6 @@ pub(crate) fn parse_args(args: Vec<std::ffi::OsString>) -> Result<Invocation, Pa
     // retain every occurrence at the root and at the selected leaf.
     let mut cli = caller::configure(command_tree(), &args);
     if let Some(result) = artifact::parse(&cli, &args) {
-        return result;
-    }
-    if let Some(result) = conversation::parse(&cli, &args) {
         return result;
     }
     if let Some(result) = project::parse(&cli, &args) {
@@ -485,21 +464,7 @@ fn parse_command(root: &ArgMatches, leaf: &ArgMatches) -> Result<Command, &'stat
             Command::ProjectWrite(decode_args(project)?)
         }
         Some(("project", project)) => Command::ProjectRead(decode_args(project)?),
-        Some(("conversation", conversation)) if conversation.subcommand_name() == Some("list") => {
-            Command::ConversationList(decode_args(leaf)?)
-        }
-        Some(("conversation", conversation))
-            if conversation.subcommand_name() == Some("import") =>
-        {
-            Command::ConversationImport(decode_args(leaf)?)
-        }
         Some(("artifact", artifact)) => Command::DoltArtifact(artifact::decode(artifact, leaf)?),
-        Some(("bot", bot)) if bot.subcommand_name() == Some("register") => {
-            Command::Bot(BotCommand::Register(decode_args(leaf)?))
-        }
-        Some(("bot", bot)) if bot.subcommand_name() == Some("retire") => {
-            Command::Bot(BotCommand::Retire(decode_args(leaf)?))
-        }
         Some(("task", issue)) => issue::parse(root, issue, leaf)?,
         Some(("resource", resource)) => Command::Resource(decode_args(resource)?),
         Some(("workspace", workspace)) => Command::Workspace(decode_args(workspace)?),
@@ -697,10 +662,6 @@ impl Command {
                     | Self::Resource(_)
                     | Self::Label(_)
                     | Self::Directive(_)
-                    | Self::Bot(_)
-                    | Self::Conversation(_)
-                    | Self::ConversationList(_)
-                    | Self::ConversationImport(_)
                     | Self::DoltArtifact(_)
                     | Self::ProjectRead(_)
                     | Self::ProjectWrite(_)
@@ -712,10 +673,6 @@ impl Command {
             return Err("This command does not accept --work-root.");
         }
         match self {
-            Self::ConversationImport(args) => args.validate(common),
-            Self::ConversationList(_) if common.project.is_some() => {
-                Err("Conversation list accepts only explicit workspace and Bot selection.")
-            }
             Self::DoltArtifact(_) if common.project.is_some() => {
                 Err("Use Artifact --scope or --area instead of --project.")
             }
@@ -776,8 +733,6 @@ impl Command {
                 Ok(())
             }
             Self::IssueNote(args) => args.validate(common),
-            Self::Conversation(command) => command.validate(common),
-            Self::Bot(command) => command.validate(common),
             _ => Ok(()),
         }
     }

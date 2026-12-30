@@ -153,7 +153,6 @@ impl<'a> Request<'a> {
             || e.issue_id != self.args.issue
             || e.expected_issue_revision != self.expected
             || e.claim_id.as_deref() != Some(self.args.claim.as_str())
-            || e.bot_id.is_some()
             || e.withdrawn
             || ![
                 &e.authorization_ref,

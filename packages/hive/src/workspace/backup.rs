@@ -14,10 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config_file::ScopedDirectory;
 use crate::config_git::with_asset_bundle;
-use crate::dolt::{
-    conversation_archive, is_commit_hash, is_uuid, offline_maintenance::verify_db,
-    validate_backup_souls,
-};
+use crate::dolt::{is_commit_hash, is_uuid, offline_maintenance::verify_db};
 use crate::error::{ErrorCode, HiveError};
 use crate::workspace::config::Candidate;
 use crate::workspace::init::{Installed, fd_path, sync_tree};
@@ -42,7 +39,7 @@ pub(crate) fn create(
     db: &ScopedDirectory,
     native: &ScopedDirectory,
     noms: &ScopedDirectory,
-    (destination, include_conversations): (&Path, bool),
+    destination: &Path,
     check_stopped: impl Fn() -> Result<(), HiveError>,
 ) -> Result<Value, HiveError> {
     let invalid_destination = || {
@@ -125,7 +122,7 @@ pub(crate) fn create(
         &workspace.root,
         Path::new(&process_fd(&scratch_dir)),
         &bundle,
-        |asset_revision, verified_assets, recheck_assets| {
+        |asset_revision, _, recheck_assets| {
             // The source cwd is pinned by the parent before exec.
             installed.dolt(&source, &["backup", "sync-url", &backup_url], None)?;
             installed.dolt(&scratch, &["backup", "restore", &backup_url, "db"], None)?;
@@ -142,13 +139,6 @@ pub(crate) fn create(
                     "The staged Dolt backup differs from the selected committed revision.",
                 ));
             }
-            let bots = validate_backup_souls(
-                &installed,
-                &restored_db,
-                &revision,
-                workspace.workspace_id(),
-                |path| installed.read_committed_soul(verified_assets, asset_revision, path),
-            )?;
             // This is an empty lock file created by the local native transport.
             for lock in ["dolt/LOCK", "dolt/oldgen/LOCK"] {
                 let lock = payload.join(lock);
@@ -165,19 +155,8 @@ pub(crate) fn create(
                 }
             }
             fs::set_permissions(&bundle, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
-            let files = digest_payload(&payload_dir, false)?;
-            let conversations = if include_conversations {
-                Some(conversation_archive::capture(
-                    &workspace.root,
-                    &payload_dir,
-                    workspace.workspace_id(),
-                    &bots,
-                )?)
-            } else {
-                None
-            };
-            let manifest =
-                Manifest::capture(workspace, &revision, asset_revision, conversations, files)?;
+            let files = digest_payload(&payload_dir)?;
+            let manifest = Manifest::capture(workspace, &revision, asset_revision, files)?;
             // Preserve the sorted JSON keys used by the original backup format.
             let encoded = serde_json::to_value(&manifest)
                 .map_err(|_| unverified("Could not encode the backup manifest."))?;
@@ -196,7 +175,7 @@ pub(crate) fn create(
             sync_tree(payload_dir.directory_file())?;
             if payload_dir.read_bounded(&[OsStr::new("manifest.json")], MAX_MANIFEST_BYTES)?
                 != Some(bytes)
-                || digest_payload(&payload_dir, include_conversations)? != manifest.files
+                || digest_payload(&payload_dir)? != manifest.files
                 || verify_source()? != revision
             {
                 return Err(HiveError::new(
@@ -382,7 +361,6 @@ fn native_filename(name: &str) -> bool {
 
 pub(crate) fn visit_payload(
     payload: &ScopedDirectory,
-    has_conversations: bool,
     mut visit: impl FnMut(&ScopedDirectory, &str, String) -> Result<(), HiveError>,
 ) -> Result<(), HiveError> {
     let unsupported = || unverified("The native backup produced an unsupported file.");
@@ -390,8 +368,6 @@ pub(crate) fn visit_payload(
         let entry = entry.map_err(io_error)?;
         match entry.file_name().to_str() {
             Some("dolt" | "assets.bundle" | "manifest.json") => {}
-            // Conversation payload is verified only with explicit inclusion.
-            Some("conversations") if has_conversations => {}
             _ => return Err(unsupported()),
         }
     }
@@ -422,13 +398,10 @@ pub(crate) fn visit_payload(
     visit(payload, "assets.bundle", "assets.bundle".to_owned())
 }
 
-fn digest_payload(
-    payload: &ScopedDirectory,
-    has_conversations: bool,
-) -> Result<Vec<DigestEntry>, HiveError> {
+fn digest_payload(payload: &ScopedDirectory) -> Result<Vec<DigestEntry>, HiveError> {
     let mut files = Vec::new();
     let mut remaining = MAX_PAYLOAD_BYTES;
-    visit_payload(payload, has_conversations, |directory, name, path| {
+    visit_payload(payload, |directory, name, path| {
         let file = digest_file(directory, name, path, remaining, io::sink())?;
         remaining -= file.bytes;
         files.push(file);

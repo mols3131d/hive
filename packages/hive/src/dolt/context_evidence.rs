@@ -47,7 +47,6 @@ fn deserialize_receipts<'de, D: Deserializer<'de>>(
 pub(super) struct Selection<'a> {
     pub(super) workspace_id: &'a str,
     pub(super) actor_ref: &'a str,
-    pub(super) bot_id: Option<&'a str>,
     pub(super) invocation_id: Option<&'a str>,
     pub(super) issue: Option<&'a str>,
     pub(super) area: Option<&'a str>,
@@ -151,7 +150,6 @@ impl EvidenceFile {
         let binding = CurrentBinding {
             workspace_id: selection.workspace_id,
             actor_ref: selection.actor_ref,
-            bot_id: selection.bot_id,
             invocation_id,
         };
         let mut exact_scope = None;
@@ -322,7 +320,6 @@ mod tests {
         let selection = Selection {
             workspace_id: workspace,
             actor_ref: "fixture-actor",
-            bot_id: None,
             invocation_id: Some(invocation),
             issue: Some(issue),
             area: Some(area),

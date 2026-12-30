@@ -12,8 +12,7 @@ pub(crate) mod transfer;
 
 pub(crate) use access::{
     RuntimeTarget, WriterRuntime, with_exclusive_owned_snapshot, with_explicit_reader,
-    with_operation_snapshot, with_owned_snapshot, with_owned_target, with_owned_target_then,
-    with_writer_runtime,
+    with_operation_snapshot, with_owned_snapshot, with_owned_target, with_writer_runtime,
 };
 pub(crate) use files::require_local_filesystem;
 use files::{
@@ -198,7 +197,6 @@ fn with_registered<T>(
 pub(crate) fn backup(
     options: &CommonOptions,
     destination: &Path,
-    include_conversations: bool,
     format: &mut Format,
 ) -> Result<Value, HiveError> {
     with_registered(
@@ -227,7 +225,7 @@ pub(crate) fn backup(
                 db,
                 native,
                 noms,
-                (destination, include_conversations),
+                destination,
                 check_stopped,
             )
         },
@@ -361,7 +359,6 @@ fn start(
              GRANT INSERT, UPDATE ON db.projects TO '{writer_user}'@'127.0.0.1';
              GRANT INSERT ON db.project_issues TO '{writer_user}'@'127.0.0.1';
              GRANT INSERT, DELETE ON db.issue_dependencies TO '{writer_user}'@'127.0.0.1';
-             GRANT INSERT, UPDATE ON db.bots TO '{writer_user}'@'127.0.0.1';
              GRANT INSERT, DELETE ON db.issue_claims TO '{writer_user}'@'127.0.0.1';
              {schema_grant}
              {artifact_grant}

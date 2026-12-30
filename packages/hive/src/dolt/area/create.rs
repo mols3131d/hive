@@ -29,7 +29,8 @@ struct CreateEvidence {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     // Both keys must be present, including explicit nulls for a workspace-level decision.
     #[serde(deserialize_with = "Option::deserialize")]
     parent_id: Option<String>,
@@ -184,7 +185,6 @@ impl Scope<'_> {
             && evidence.actor_ref == self.actor
             && evidence.parent_id.as_deref() == parent
             && evidence.expected_parent_revision.as_deref() == expected
-            && evidence.bot_id.is_none()
             && !evidence.withdrawn
             && [
                 &evidence.authorization_ref,

@@ -5,14 +5,9 @@ use dolt_fixture::*;
 mod area;
 #[path = "dolt_validation/artifacts.rs"]
 mod artifacts;
-#[path = "dolt_validation/bots.rs"]
-mod bots;
 #[cfg(unix)]
 #[path = "dolt_validation/config_bindings.rs"]
 mod config_bindings;
-#[cfg(unix)]
-#[path = "dolt_validation/conversation.rs"]
-mod conversation;
 #[path = "dolt_validation/directives.rs"]
 mod directives;
 #[path = "dolt_validation/issue_list.rs"]
@@ -40,7 +35,6 @@ mod runtime;
 mod task_schemas;
 
 use std::fs;
-use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -60,10 +54,6 @@ const HOST: &str = "127.0.0.1";
 impl Fixture {
     fn start() -> Self {
         Self::start_with_collation(CASE_INSENSITIVE)
-    }
-
-    fn start_empty() -> Self {
-        Self::start_with_seed(&empty_seed_sql(CASE_INSENSITIVE))
     }
 
     fn start_with_collation(collation: &str) -> Self {
@@ -689,17 +679,18 @@ fn validates_committed_dolt_records_without_writes() {
 
     let baseline = storage_state(&mut admin);
     for sql in [
-        format!("UPDATE issues SET area_id='{}' WHERE id='{}'", id(99), id(10)),
+        format!(
+            "UPDATE issues SET area_id='{}' WHERE id='{}'",
+            id(99),
+            id(10)
+        ),
         format!("UPDATE issues SET status='done' WHERE id='{}'", id(10)),
         format!("UPDATE issues SET number=2 WHERE id='{}'", id(10)),
-        format!("INSERT INTO bot_memories
-                  (id, bot_id, kind, recall_tier, topic_key, title, body, source_ref, author_ref,
-                   authorization_mode, authorization_ref, revision, created_at, updated_at)
-                 VALUES ('{}', '{}', 'durable', NULL, 'fixture', 'Fixture', 'Fixture', 'fixture-source', 'fixture-author',
-                         'delegated', 'fixture-delegation', '{}', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))",
-            id(16), id(15), id(4)),
     ] {
-        assert!(admin.query_drop(&sql).is_err(), "schema accepted a synthetic constraint violation");
+        assert!(
+            admin.query_drop(&sql).is_err(),
+            "schema accepted a synthetic constraint violation"
+        );
     }
     assert_eq!(storage_state(&mut admin), baseline);
 

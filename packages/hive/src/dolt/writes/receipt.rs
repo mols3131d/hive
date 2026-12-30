@@ -5,7 +5,6 @@ use crate::dolt::{
     DoltSuccess, Snapshot,
     area::create as area_create,
     artifact::{create as artifact_create, linked, update as artifact_update},
-    bot::{register as bot_register, retire as bot_retire},
     issue,
     project::planning::{self, add_issue},
     receipt_history::{
@@ -236,8 +235,6 @@ pub(super) enum ScopedReceipt {
     Project(Box<planning::ScopedProject>),
     ProjectAddIssue(Box<add_issue::ScopedMembership>),
     Dependency(Box<issue::dependency::ScopedDependency>),
-    BotRegister(bot_register::RegisterResult),
-    BotRetire(bot_retire::RetireResult),
     Transition(Box<issue::transition::Record>),
     Parent(Box<issue::parent::ScopedParent>),
 }
@@ -345,18 +342,6 @@ impl ScopedReceipt {
                 add_issue::check_receipt(snapshot, request, area, record, actor, receipt)
                     .map(|scoped| Self::ProjectAddIssue(Box::new(scoped)))
             }
-            Kind::BotRegister => {
-                bot_register::check_scope(snapshot, request, record, actor, receipt)
-                    .map(Self::BotRegister)
-            }
-            Kind::BotRetire => bot_retire::check_scope(
-                snapshot,
-                request,
-                record.ok_or_else(uncertain)?,
-                actor,
-                receipt,
-            )
-            .map(Self::BotRetire),
         }
     }
 
@@ -384,13 +369,7 @@ impl ScopedReceipt {
             }
             Self::Project(scoped) => planning::verify_effect(snapshot, commit, receipt, *scoped),
             Self::ProjectAddIssue(scoped) => scoped.verify_effect(snapshot, commit, receipt),
-            Self::BotRegister(result) => {
-                bot_register::verify_effect(snapshot, commit, receipt, &result)
-            }
             Self::Create(result) => result.verify_write_effect(snapshot, commit, receipt),
-            Self::BotRetire(result) => {
-                bot_retire::verify_effect(snapshot, commit, receipt, &result)
-            }
         }
     }
 }

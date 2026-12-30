@@ -13,12 +13,8 @@ use crate::error::{ErrorCode, HiveError};
 use crate::workspace::config;
 
 impl Prepared {
-    fn entries(&self) -> [(&'static str, &File); 3] {
-        [
-            ("db", &self.db),
-            ("assets", &self.assets),
-            ("conversations", &self.conversations),
-        ]
+    fn entries(&self) -> [(&'static str, &File); 2] {
+        [("db", &self.db), ("assets", &self.assets)]
     }
 
     fn verify(&self, target: &File) -> Result<(), HiveError> {
@@ -52,8 +48,8 @@ pub(super) fn publish(
         move_entry(payload, target, name)?;
     }
 
-    let [db, assets, conversations] = PAYLOAD_ENTRIES;
-    require_entries(target, &[db, assets, conversations, pending_name])?;
+    let [db, assets] = PAYLOAD_ENTRIES;
+    require_entries(target, &[db, assets, pending_name])?;
     check_path()?;
     verify_entry(target, pending_name, &pending)?;
     // SAFETY: The target FD is pinned and the sentinel name is a single component.

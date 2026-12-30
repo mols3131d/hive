@@ -10,12 +10,6 @@ mod area_create;
 mod artifact_create;
 #[path = "runtime/artifact_update.rs"]
 mod artifact_update;
-#[path = "runtime/bot_register.rs"]
-mod bot_register;
-#[path = "runtime/bot_retire.rs"]
-mod bot_retire;
-#[path = "runtime/conversation.rs"]
-mod conversation;
 #[path = "runtime/issue_dependency.rs"]
 mod issue_dependency;
 #[path = "runtime/issue_parent.rs"]
@@ -689,7 +683,6 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let directive = id(43);
     let activation = id(44);
     let invocation = id(45);
-    let bot = id(15);
     let activated = serde_json::json!({
         "id": directive, "revision": "directive-r1", "scope": {"kind": "project", "id": project}
     });
@@ -836,19 +829,14 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let policy = fixture.root.join("policy");
     let assets = root.join("assets");
     fs::create_dir_all(policy.join("docs/architecture")).unwrap();
-    fs::create_dir_all(assets.join("bots/fixture")).unwrap();
+    fs::create_dir(&assets).unwrap();
     fs::write(
         policy.join("docs/architecture/dolt-mvp-contract.md"),
         "# Synthetic policy\n\nPrivate policy guidance\n",
     )
     .unwrap();
-    let soul = assets.join("bots/fixture/SOUL.md");
-    fs::write(&soul, "---\nrole: queen\n---\nSynthetic Soul\n").unwrap();
-    fs::write(
-        assets.join("bots/fixture/AGENTS.md"),
-        "excluded fixture management",
-    )
-    .unwrap();
+    let asset = assets.join("AGENTS.md");
+    fs::write(&asset, "excluded fixture management").unwrap();
     let fixture_home = fixture.root.join("home");
     let git = |root: &Path, args: &[&str]| {
         let output = Command::new("git")
@@ -1018,28 +1006,9 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         &asset_pin,
         "--actor",
         "fixture-actor",
-        "--bot",
-        &bot,
         "--task",
         "#4",
     ];
-    let conversation = fixture_root.join("conversation.md");
-    fs::write(&conversation, "Private conversation body").unwrap();
-    run(
-        &[
-            &[
-                "conversation",
-                "import",
-                "--bot",
-                &bot,
-                "--file",
-                conversation.to_str().unwrap(),
-            ][..],
-            &inspect[2..8],
-        ]
-        .concat(),
-        0,
-    );
     let before = run(&inspect, 0);
     assert_eq!(before["context"]["asset_commit"], asset_pin);
     assert_eq!(
@@ -1047,15 +1016,11 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         started["data"]["committed_identity"]["dolt_commit"]
     );
     assert_eq!(before["context"]["policy_revision"], policy_pin);
-    assert_eq!(before["data"]["sections"][0]["section"], "identity");
+    let sections = before["data"]["sections"].as_array().unwrap();
     assert!(
-        before["data"]["sections"][0]["content"]
-            .get("role")
-            .is_none()
-    );
-    assert_eq!(
-        before["data"]["sections"][0]["content"]["soul"]["body"],
-        "Synthetic Soul\n"
+        sections
+            .iter()
+            .all(|section| section["section"] != "identity")
     );
     assert!(!before.to_string().contains("excluded fixture management"));
     assert!(!before.to_string().contains("reader-password"));
@@ -1063,39 +1028,10 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     assert!(!before.to_string().contains("Synthetic artifact"));
     assert!(!before.to_string().contains("Synthetic direction"));
     assert!(!before.to_string().contains("Private policy guidance"));
-    assert!(!before.to_string().contains("Private conversation body"));
-    let limited = run(&[inspect.as_slice(), &["--budget", "1"]].concat(), 2);
-    assert_eq!(limited["error"]["code"], "CONTEXT_LIMIT");
-    assert_eq!(
-        limited["error"]["details"],
-        serde_json::json!({"kind":"soul","id":bot})
-    );
-    let denied = run(&[&["--agent"][..], &inspect].concat(), 6);
-    assert_eq!(denied["error"]["code"], "UNAUTHORIZED");
-    assert!(denied.get("data").is_none());
-
-    let bot_arg = inspect.iter().position(|arg| *arg == "--bot").unwrap();
-    let without_bot = [&inspect[..bot_arg], &inspect[bot_arg + 2..]].concat();
-    let ordinary = run(&without_bot, 0);
-    let agent = run(&[&["--agent"][..], &without_bot].concat(), 0);
-    assert_eq!(agent["data"], ordinary["data"]);
+    let agent = run(&[&["--agent"][..], &inspect].concat(), 0);
+    assert_eq!(agent["data"], before["data"]);
     assert_eq!(agent["context"]["policy_revision"], policy_pin);
     assert_eq!(agent["context"]["asset_commit"], asset_pin);
-    assert_eq!(
-        agent["data"]["sections"].as_array().unwrap().as_slice(),
-        &before["data"]["sections"].as_array().unwrap()[1..],
-    );
-    assert_eq!(
-        agent["data"]["inline_bytes"].as_u64().unwrap() + "Synthetic Soul\n".len() as u64,
-        before["data"]["inline_bytes"].as_u64().unwrap()
-    );
-    for private in [
-        "Synthetic Soul",
-        "Private policy guidance",
-        "Private conversation body",
-    ] {
-        assert!(!agent.to_string().contains(private));
-    }
 
     let configured = [&inspect[..2], &inspect[8..]].concat();
     let partial = [&configured[..], &["--database", "db", "--port", &port]].concat();
@@ -1175,7 +1111,7 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
         serde_json::json!({
             "version": 1, "evidence_id": "fixture-current-secret-marker", "revision": "grant-r1",
             "source_ref": "fixture-current-source", "issuer_ref": "fixture-current-issuer",
-            "workspace_id": workspace, "actor_ref": "fixture-actor", "bot_id": bot, "area_id": area,
+            "workspace_id": workspace, "actor_ref": "fixture-actor", "area_id": area,
             "task_id": issue, "operations": [operation], "record": {"kind": kind, "id": record, "revision": revision},
             "invocation_id": invocation, "db_commit": commit, "valid_from": "2000-01-01T00:00:00Z",
             "expires_at": "2099-01-01T00:00:00Z", "withdrawn": false,
@@ -1192,8 +1128,12 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     let unauthorized = run(&rich, 6);
     assert_eq!(unauthorized["error"]["code"], "UNAUTHORIZED");
     let selected = [rich.as_slice(), &["--include-artifact", artifact.as_str()]].concat();
-    let unbound = [&selected[..bot_arg], &selected[bot_arg + 2..]].concat();
-    assert_eq!(run(&unbound, 6)["error"]["code"], "UNAUTHORIZED");
+    let limited = run(&[selected.as_slice(), &["--budget", "1"]].concat(), 2);
+    assert_eq!(limited["error"]["code"], "CONTEXT_LIMIT");
+    assert_eq!(
+        limited["error"]["details"],
+        serde_json::json!({"kind":"directive","id":directive})
+    );
     let resolved = run(&selected, 0);
     assert_eq!(resolved["context"]["db_commit"], commit);
     assert!(
@@ -1203,9 +1143,16 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
             .ends_with('Z')
     );
     let sections = resolved["data"]["sections"].as_array().unwrap();
-    assert_eq!(sections[1]["content"][0]["body"], "Synthetic direction");
-    assert_eq!(sections[4]["content"]["body"], "Synthetic handoff");
-    assert_eq!(sections[5]["content"][0]["body"], "Synthetic artifact");
+    assert_eq!(
+        sections
+            .iter()
+            .map(|part| part["section"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["directives", "task", "project", "handoff", "artifacts"]
+    );
+    assert_eq!(sections[0]["content"][0]["body"], "Synthetic direction");
+    assert_eq!(sections[3]["content"]["body"], "Synthetic handoff");
+    assert_eq!(sections[4]["content"][0]["body"], "Synthetic artifact");
     for private in [
         "fixture-current-secret-marker",
         "fixture-current-source",
@@ -1242,10 +1189,10 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     assert_eq!(busy["error"]["code"], "LOCK_BUSY");
     drop(lock);
 
-    fs::write(&soul, "dirty asset").unwrap();
+    fs::write(&asset, "dirty asset").unwrap();
     let dirty = run(&inspect, 5);
     assert_eq!(run_configured(&work_root, &configured, 5), dirty);
-    fs::write(&soul, "---\nrole: queen\n---\nSynthetic Soul\n").unwrap();
+    fs::write(&asset, "excluded fixture management").unwrap();
     assert_eq!(dirty["error"]["code"], "DIRTY_CONFLICT");
     assert!(dirty.get("data").is_none());
     let show_path = fixture_root.join("operation-evidence.json");
@@ -1319,7 +1266,6 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
             commit,
         );
         proof["record"]["id"] = id.into();
-        proof["bot_id"] = Value::Null;
         proof["actor_ref"] = "fixture-holder".into();
         proof
     };
@@ -1453,13 +1399,8 @@ fn context_resolves_owned_snapshot_and_clean_asset_commit() {
     )
     .unwrap();
     let second_assets = second_workspace.join("assets");
-    fs::create_dir_all(second_assets.join("bots/fixture")).unwrap();
-    fs::copy(&soul, second_assets.join("bots/fixture/SOUL.md")).unwrap();
-    fs::copy(
-        assets.join("bots/fixture/AGENTS.md"),
-        second_assets.join("bots/fixture/AGENTS.md"),
-    )
-    .unwrap();
+    fs::create_dir_all(&second_assets).unwrap();
+    fs::copy(&asset, second_assets.join("AGENTS.md")).unwrap();
     let second_pin = commit_policy(&second_assets);
     let second_root = second.root.join("work-root");
     let second_settings = second_root.join(".local/hive/hive.yml");
@@ -1737,7 +1678,7 @@ fn issue_note_writer_fixture(
             "evidence": {
                 "version": 1, "operation": "task.note", "workspace_id": workspace,
                 "request_id": request, "fingerprint": digest(payload.to_string().as_bytes()),
-                "actor_ref": actor, "bot_id": null, "area_id": area, "task_id": issue,
+                "actor_ref": actor, "area_id": area, "task_id": issue,
                 "expected_task_revision": expected, "claim_id": claim,
                 "authorization_ref": "fixture-write-authorization",
                 "evidence_id": "fixture-write-evidence", "revision": "r1",
@@ -2658,7 +2599,6 @@ fn issue_create_writer_fixture(
             "artifact_areas",
             "artifact_issues",
             "artifacts",
-            "bots",
             "issue_claims",
             "issue_dependencies",
             "issue_updates",
@@ -2670,6 +2610,13 @@ fn issue_create_writer_fixture(
             "task_schemas",
         ]
     );
+    let retired_grants: Vec<String> = current
+        .query(
+            "SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
+                WHERE TABLE_SCHEMA = 'db' AND TABLE_NAME IN ('bots', 'bot_memories')",
+        )
+        .unwrap();
+    assert!(retired_grants.is_empty());
     for table in ["artifact_issues", "task_schemas"] {
         let direct_grants = "SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
             WHERE TABLE_SCHEMA = 'db' AND TABLE_NAME = ?";
@@ -2801,7 +2748,7 @@ fn issue_create_writer_fixture(
     let inspection = serde_json::json!({
         "version": 1, "evidence_id": "fixture-inspection", "revision": "r1",
         "source_ref": "fixture-source", "issuer_ref": "fixture-issuer",
-        "workspace_id": workspace, "actor_ref": actor, "bot_id": null,
+        "workspace_id": workspace, "actor_ref": actor,
         "area_id": area, "task_id": issue, "operations": ["inspect_operation_receipt"],
         "record": {"kind": "operation_receipt", "id": request, "revision": observed_commit},
         "invocation_id": invocation, "db_commit": observed_commit,

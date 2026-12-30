@@ -18,7 +18,6 @@ pub(crate) enum ErrorCode {
     ConstraintViolation,
     AlreadyExists,
     RequestConflict,
-    AlreadyClaimed,
     ClaimConflict,
     ClaimMismatch,
     StaleRevision,
@@ -55,7 +54,6 @@ impl ErrorCode {
             Self::AlreadyExists
             | Self::RequestConflict
             | Self::ClaimConflict
-            | Self::AlreadyClaimed
             | Self::ClaimMismatch
             | Self::StaleRevision
             | Self::StaleCursor
@@ -253,7 +251,6 @@ mod tests {
             (InvalidTransition, "INVALID_TRANSITION", 4),
             (IncompatiblePolicy, "INCOMPATIBLE_POLICY", 4),
             (AlreadyExists, "ALREADY_EXISTS", 5),
-            (AlreadyClaimed, "ALREADY_CLAIMED", 5),
             (ClaimMismatch, "CLAIM_MISMATCH", 5),
             (StaleRevision, "STALE_REVISION", 5),
             (ConcurrentChange, "CONCURRENT_CHANGE", 5),

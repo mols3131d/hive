@@ -1,6 +1,5 @@
 mod artifacts;
 pub(super) use artifacts::is_kind as is_artifact_kind;
-mod bots;
 mod directives;
 mod issue_updates;
 mod receipts;
@@ -543,7 +542,6 @@ pub(super) fn validate(
         &mut diagnostics,
     )?;
     issue_updates::validate(snapshot, &issue_ids, &mut diagnostics)?;
-    bots::validate(snapshot, &mut diagnostics)?;
     receipts::validate(snapshot, &mut diagnostics)?;
     Ok(diagnostics)
 }

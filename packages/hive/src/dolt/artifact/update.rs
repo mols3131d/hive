@@ -43,7 +43,8 @@ struct UpdateEvidence {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     area_id: Option<String>,
     artifact_id: String,
     expected_artifact_revision: String,
@@ -134,7 +135,6 @@ impl Scope<'_> {
             && evidence.area_id.as_deref() == self.area
             && evidence.artifact_id == self.artifact
             && evidence.expected_artifact_revision == self.expected
-            && evidence.bot_id.is_none()
             && !evidence.withdrawn
             && [
                 &evidence.authorization_ref,

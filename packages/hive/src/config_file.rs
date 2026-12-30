@@ -311,7 +311,7 @@ mod filesystem {
             if !fs::metadata(&path).is_ok_and(|linked| Self::same_inode(&metadata, &linked)) {
                 return Err(HiveError::new(
                     ErrorCode::NotImplemented,
-                    "Soul inspection requires access to Linux /proc/self/fd.",
+                    "Asset inspection requires access to Linux /proc/self/fd.",
                 ));
             }
             // SAFETY: The caller keeps the descriptor alive. fcntl changes only
@@ -355,17 +355,6 @@ mod filesystem {
                 ));
             }
             Err(read_error(error))
-        }
-
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        pub(crate) fn open_directory(
-            &self,
-            components: &[&OsStr],
-        ) -> Result<Option<File>, HiveError> {
-            let Some((first, rest)) = components.split_first() else {
-                return Ok(None);
-            };
-            open_scoped_directory(&self.file, first, rest)
         }
 
         #[cfg(any(target_os = "linux", target_os = "macos"))]

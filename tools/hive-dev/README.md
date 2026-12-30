@@ -95,7 +95,7 @@ hive-dev workspace init --target "$workspace" --register-runtime
 
 ### Import a backup
 
-Only this command imports a [verified regular Hive backup](../../docs/guides/cli-verification.md#create-a-local-workspace-backup). Choose a new target. Conversations are omitted.
+Only this command imports a [verified regular Hive backup](../../docs/guides/cli-verification.md#create-a-local-workspace-backup). Use a format-1 backup without private conversation data and choose a new target.
 
 ```sh
 backup=/absolute/path/to/verified-backup

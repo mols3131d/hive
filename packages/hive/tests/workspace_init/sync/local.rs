@@ -63,7 +63,6 @@ fn receive_rejects_unselectable_targets_before_any_remote_request() {
                 ISSUE,
                 "--transfer-id",
                 REQUEST,
-                "--include-conversations",
                 "--target",
             ])
             .arg(&target)
@@ -156,11 +155,7 @@ fn receive_preserves_the_winner_and_releases_locks_during_host_requests() {
     let id = init(&a.device, &source);
     a.enroll(&b, &id, Some(&source));
     b.enroll(&a, &id, None);
-    let scope = [
-        "--stop-evidence",
-        "synthetic-stop",
-        "--include-conversations",
-    ];
+    let scope = ["--stop-evidence", "synthetic-stop"];
     let preview = a.sync(&id, "preview", &scope, 0);
     let offer = a.sync(
         &id,
@@ -180,7 +175,6 @@ fn receive_preserves_the_winner_and_releases_locks_during_host_requests() {
         &id,
         "--transfer-id",
         tx,
-        "--include-conversations",
         "--target",
     ];
     let output = while_paused(&b, &[&args[..], &[path(&late)]].concat(), &late, || {

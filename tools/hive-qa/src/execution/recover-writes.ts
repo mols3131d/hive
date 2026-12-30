@@ -449,7 +449,6 @@ async function observeReceipt(
   const proof = {
     version: 1,
     workspace_id: intent.workspace_id,
-    bot_id: null,
     evidence_id: invocation,
     revision: "qa-v1",
     source_ref: "hive-qa-fixture",

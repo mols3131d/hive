@@ -351,7 +351,8 @@ fn development_import_isolates_same_uuid_runtimes_and_work_root() {
         let imported = import(&copy, 0);
         assert_eq!(imported["data"]["workspace_id"], id);
         assert_eq!(imported["data"]["active_root"], "matched");
-        assert_eq!(imported["data"]["conversations_restored"], false);
+        assert!(imported["data"].get("conversations_restored").is_none());
+        assert!(!copy.join("conversations").exists());
         assert_eq!(
             imported["data"]["db_commit"],
             original["context"]["db_commit"]
@@ -599,7 +600,6 @@ fn complete_development_reads_use_the_launch_without_an_attachment() {
             &["resource", "list", "--all"],
             &["label", "list", "--all"],
             &["directive", "list", "--workspace-scope"],
-            &["bot", "list"],
         ] {
             let report = response(run(args, "db"), 0);
             assert_eq!(report["context"]["workspace_id"], id, "{args:?}");

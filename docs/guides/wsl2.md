@@ -89,6 +89,15 @@ sha256sum "$hive"
 
 Before running an upgrade, confirm the target revision supports the current XDG layout. Keep installations using `hive/v2/` with their previous executable. An older updater cannot detect this boundary. See [existing installations and mixed layouts](../architecture/dolt-workspace-contract.md#existing-installations-and-mixed-layouts).
 
+Use the original build to reconcile pending writes and finish or cancel
+any transfer before upgrading. Keep older format-2 backups and private
+files intact. To carry the workspace forward, use a
+[format-1 backup](cli-verification.md#create-a-local-workspace-backup)
+of the stopped workspace. It includes Dolt and committed Git assets.
+Earlier registry receipts remain verifiable during a transfer. The CLI
+cannot manage those records or load a profile. Omit `bot_id` from new
+approval and disclosure files. An old null placeholder grants no access.
+
 The reviewed local checkout installation above is pinned by the operator. For an installation tracking an explicit branch of the official Hive GitHub repository, put that installation's `bin` directory first on PATH and run this operator command from Ubuntu WSL2.
 
 ```bash
@@ -233,7 +242,7 @@ Fixtures use different XDG state, data and work-root paths and verify that setup
 
 ## Back up and restore separately
 
-With the registered workspace stopped, ensure Dolt main and the Soul Git repository are clean, editors are quiescent, and there are no active Claims or pending requests. Use new paths outside the workspace and its local state.
+With the registered workspace stopped, ensure Dolt main and the Git asset repository are clean, editors are quiescent, and there are no active Claims or pending requests. Use new paths outside the workspace and its local state.
 
 ```bash
 backup="$root/backup"
@@ -242,7 +251,7 @@ restored="$root/restored"
 "$hive" --json backup restore --source "$backup" --target "$restored"
 ```
 
-Compare the restore's `workspace_id`, `db_commit` and `asset_commit` with the source backup manifest's `workspace_id`, `dolt_commit` and `asset_git_commit`. Restore reports `active_root: inactive` and preserves the original registration. Default backup and restore omit conversations. Carrying conversations requires `--include-conversations` at both stages and a format-2 manifest. Keep backups private and use the [backup and restore reference](cli-verification.md#create-a-local-workspace-backup) for integrity checks, existing targets, and conversation options.
+Compare the restore's `workspace_id`, `db_commit` and `asset_commit` with the source backup manifest's `workspace_id`, `dolt_commit` and `asset_git_commit`. Restore reports `active_root: inactive` and preserves the original registration. Keep backups private and use the [backup and restore reference](cli-verification.md#create-a-local-workspace-backup) for integrity checks, existing targets and compatibility.
 
 ## Verify portable work scope on disposable workspaces
 

@@ -103,7 +103,7 @@ mod tests {
             id: id.into(),
             generation: 10,
             stop_sha256: "a".repeat(64),
-            conversations: true,
+            conversations: false,
         };
         let read = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         let out = journal.outgoing(&tx).unwrap();

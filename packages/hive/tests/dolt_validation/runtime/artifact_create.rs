@@ -68,10 +68,6 @@ fn artifact_create_confirms_replays_and_recovers() {
         "-m",
         "Initialize synthetic assets",
     ]);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(workspace.join("conversations"))
-        .unwrap();
     drop(listener);
     let cli = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hive"));

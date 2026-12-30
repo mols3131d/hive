@@ -2,8 +2,8 @@
 
 use super::{issue_view, records};
 use crate::cli::{
-    AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, ConversationCommand,
-    DoltArtifactCommand, IssueCommand, IssueTransitionCommand, OperationCommand,
+    AreaCommand, Command, CommonOptions, ContextCommand, DoltArtifactCommand, IssueCommand,
+    IssueTransitionCommand, OperationCommand,
 };
 use crate::workspace::config::ScopeNeeds;
 
@@ -119,25 +119,6 @@ pub(super) fn select<'a>(command: &'a Command, common: &'a CommonOptions) -> Sel
             ScopeNeeds::default(),
             write,
         ),
-        Command::Bot(BotCommand::Register(args)) => {
-            (&args.target, None, ScopeNeeds::default(), write)
-        }
-        Command::Bot(BotCommand::Retire(args)) => {
-            (&args.target, None, ScopeNeeds::default(), write)
-        }
-        Command::Bot(BotCommand::Show {
-            target,
-            asset_commit: Some(_),
-            ..
-        }) => (target, None, ScopeNeeds::default(), write),
-        Command::ConversationList(args) => (&args.target, None, ScopeNeeds::default(), write),
-        Command::ConversationImport(args) => (&args.target, None, ScopeNeeds::default(), write),
-        Command::Conversation(
-            ConversationCommand::Show(args)
-            | ConversationCommand::Export {
-                selection: args, ..
-            },
-        ) => (&args.target, None, ScopeNeeds::default(), write),
         Command::Context(ContextCommand::Resolve(args)) => (
             &args.target,
             args.area.as_deref(),

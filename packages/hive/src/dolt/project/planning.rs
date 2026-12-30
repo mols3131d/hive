@@ -48,7 +48,8 @@ struct Evidence<M> {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     membership: M,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     slug_assignment: Option<SlugAssignment>,
@@ -76,7 +77,6 @@ impl<M> Evidence<M> {
             && self.actor_ref == actor
             && self.request_id == request
             && self.fingerprint == fingerprint
-            && self.bot_id.is_none()
             && !self.withdrawn
             && [
                 &self.authorization_ref,

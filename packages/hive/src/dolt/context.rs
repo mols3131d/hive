@@ -1,4 +1,4 @@
-//! Draft context inputs. Workflow scope, policy, Soul and Directive provenance
+//! Draft context inputs. Workflow scope, policy and Directive provenance
 //! must be verified before disclosing these inputs. Snapshot authentication
 //! establishes the database selection, not the actor's workflow authority.
 
@@ -206,7 +206,7 @@ struct Work {
     handoff: Option<UpdateRef>,
 }
 
-// Budget is the remaining allowance after the optional Soul and Directives.
+// Budget is the remaining allowance after Directives.
 fn collect_work(
     snapshot: &mut Snapshot,
     scope: &Scope,
@@ -436,7 +436,6 @@ pub(in crate::dolt) struct SnapshotInputs<'a> {
     pub(in crate::dolt) project: Option<&'a str>,
     pub(in crate::dolt) issue: Option<&'a str>,
     pub(in crate::dolt) actor_ref: &'a str,
-    pub(in crate::dolt) bot_id: Option<&'a str>,
     pub(in crate::dolt) invocation_id: &'a str,
     pub(in crate::dolt) policy_revision: &'a str,
     pub(in crate::dolt) budget: usize,
@@ -459,12 +458,7 @@ pub(in crate::dolt) fn resolve_snapshot(
     let assets = PinnedAssets::open(asset_root, asset_commit)?;
     let scope = resolve_scope(snapshot, inputs.area, inputs.project, inputs.issue)
         .map_err(|error| error.context_limit_ref("snapshot", &snapshot.commit))?;
-    let soul = inputs
-        .bot_id
-        .map(|id| crate::dolt::bot::read_soul(snapshot, asset_root, id, asset_commit))
-        .transpose()?;
     let commit = snapshot.commit.clone();
-    let workspace_id = snapshot.workspace_id.clone();
     let artifacts: Vec<_> = inputs
         .evidence
         .artifacts
@@ -480,18 +474,8 @@ pub(in crate::dolt) fn resolve_snapshot(
         &assembly::Inputs {
             policy_revision: inputs.policy_revision,
             asset_commit,
-            soul: soul.as_ref().map(|soul| assembly::SoulBody {
-                workspace_id: &workspace_id,
-                db_commit: &commit,
-                asset_commit,
-                bot_id: &soul.bot.id,
-                bot_slug: &soul.bot.slug,
-                registry_revision: &soul.bot.revision,
-                body: &soul.body,
-            }),
             request: workflow::Request {
                 actor_ref: inputs.actor_ref,
-                bot_id: inputs.bot_id,
                 invocation_id: inputs.invocation_id,
                 observed_at: inputs.observed_at,
                 input: inputs.evidence.handoff.map(OperatorRequest),

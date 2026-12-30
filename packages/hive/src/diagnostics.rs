@@ -288,7 +288,7 @@ fn next_step(code: ErrorCode, stage: Stage) -> &'static str {
         RequestConflict => {
             "Compare the original request and its payload. Do not reuse its ID for a different operation."
         }
-        AlreadyClaimed | ClaimConflict | ClaimMismatch => {
+        ClaimConflict | ClaimMismatch => {
             "Check the current Claim ID with hive task show. Verify the execution holder with an authorized hive operation show before acting."
         }
         StaleRevision | ConcurrentChange => {
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn claim_recovery_distinguishes_the_visible_id_from_the_authorized_holder() {
         use ErrorCode::*;
-        for code in [AlreadyClaimed, ClaimConflict, ClaimMismatch] {
+        for code in [ClaimConflict, ClaimMismatch] {
             let hint = next_step(code, Stage::Write);
             assert!(hint.contains("Claim ID with hive task show"));
             assert!(hint.contains("holder with an authorized hive operation show"));

@@ -122,16 +122,6 @@ pub(crate) fn with_owned_target<T>(
     target: RuntimeTarget<'_>,
     read: impl FnOnce(&mut Snapshot, DoltTarget<'_>) -> Result<T, HiveError>,
 ) -> Result<T, HiveError> {
-    with_owned_target_then(workspace, target, read, Ok)
-}
-
-/// Finish a read or publish its prepared result after rechecking the launch.
-pub(crate) fn with_owned_target_then<T, U>(
-    workspace: &Candidate,
-    target: RuntimeTarget<'_>,
-    read: impl FnOnce(&mut Snapshot, DoltTarget<'_>) -> Result<T, HiveError>,
-    finish: impl FnOnce(T) -> Result<U, HiveError>,
-) -> Result<U, HiveError> {
     with_owned_snapshot_inner(
         workspace,
         target,
@@ -146,7 +136,7 @@ pub(crate) fn with_owned_target_then<T, U>(
                 },
             )
         },
-        finish,
+        Ok,
     )
 }
 

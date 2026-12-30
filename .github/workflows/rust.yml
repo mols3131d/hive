@@ -83,7 +83,7 @@ jobs:
           "$hive" workspace recover --help
           "$hive" task list --help
           "$hive" task ready --help
-          "$hive" conversation import --help
+          "$hive" context resolve --help
           "$hive" backup restore --help
           config_report=$("$hive" --json config show --scope workspace --workspace "$workspace")
           jq -e '.schema_version == 2 and .ok and .data.scope == "workspace"' <<< "$config_report"
@@ -104,4 +104,6 @@ jobs:
           expect_error 2 INVALID_ARGUMENT --json --workspace first workspace status --workspace second
           expect_error 2 INVALID_ARGUMENT validate --json
           expect_error 2 INVALID_ARGUMENT --json issue list
+          expect_error 2 INVALID_ARGUMENT --json bot list
+          expect_error 2 INVALID_ARGUMENT --json conversation list
           expect_error 2 INVALID_ARGUMENT --json --contract 2 workspace status

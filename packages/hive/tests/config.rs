@@ -1606,7 +1606,12 @@ fn context_resolve_binds_the_committed_policy_contract_to_the_descriptor() {
         report
     };
 
-    for extra in [&["--role", "drone"][..], &["--role=queen"]] {
+    for extra in [
+        &["--role", "drone"][..],
+        &["--role=queen"],
+        &["--bot", id],
+        &["--bot=not-an-id"],
+    ] {
         expect(&[common.as_slice(), extra].concat(), 2, "INVALID_ARGUMENT");
     }
     let mut missing_actor = common.to_vec();
@@ -1657,16 +1662,6 @@ fn context_resolve_binds_the_committed_policy_contract_to_the_descriptor() {
         &[common.as_slice(), &["--budget", "1"]].concat(),
         7,
         "AUTHORITY_UNVERIFIED",
-    );
-    expect(
-        &[common.as_slice(), &["--bot", id]].concat(),
-        7,
-        "AUTHORITY_UNVERIFIED",
-    );
-    expect(
-        &[common.as_slice(), &["--bot", "not-an-id"]].concat(),
-        2,
-        "INVALID_ARGUMENT",
     );
 
     // A checkout at another commit cannot satisfy the pin even if the old object exists.
