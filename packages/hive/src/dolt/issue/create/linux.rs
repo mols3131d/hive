@@ -78,7 +78,8 @@ struct CreateEvidence {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     area_id: String,
     authorization_ref: String,
     evidence_id: String,
@@ -142,7 +143,6 @@ impl CreateEvidence {
             && self.fingerprint == fingerprint
             && self.actor_ref == actor
             && self.area_id == area
-            && self.bot_id.is_none()
             && !self.withdrawn
             && [
                 &self.authorization_ref,

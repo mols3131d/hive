@@ -256,7 +256,6 @@ fn inspect(
     workflow::verify(
         &workflow::Request {
             actor_ref: selected.actor,
-            bot_id: None,
             invocation_id: selected.invocation,
             observed_at: observed,
             input: Some(workflow::CurrentInput::OperatorRequest(selected.evidence)),

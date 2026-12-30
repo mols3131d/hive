@@ -67,6 +67,8 @@ struct Journal {
     phase: Phase,
 }
 
+const RETIRED_TRANSFER: &str = "This transfer includes private files. Preserve all copies and resolve it with the original Hive version.";
+
 fn unverified() -> HiveError {
     HiveError::new(
         ErrorCode::AuthorityUnverified,
@@ -272,13 +274,9 @@ impl Journal {
         next.status(None)
     }
 
-    fn offer_approval(
-        &self,
-        pins: &transfer::Pins,
-        evidence: &str,
-        include: bool,
-    ) -> Result<String, HiveError> {
-        Ok(digest(&bytes(&("offer", self, pins, evidence, include))?))
+    fn offer_approval(&self, pins: &transfer::Pins, evidence: &str) -> Result<String, HiveError> {
+        // Preserve the original no-private-files approval input for paired installations.
+        Ok(digest(&bytes(&("offer", self, pins, evidence, false))?))
     }
 
     fn readme_approval(
@@ -294,6 +292,12 @@ impl Journal {
     }
 
     fn activation_approval(&self, offer: &Published) -> Result<String, HiveError> {
+        if offer.offer.attempt.conversations {
+            return Err(HiveError::new(
+                ErrorCode::AuthorityUnverified,
+                RETIRED_TRANSFER,
+            ));
+        }
         Ok(digest(&bytes(&(
             "activate",
             &self.pair,
@@ -370,7 +374,16 @@ impl Journal {
         } else {
             (None, None)
         };
-        let next = chain.as_ref().map_or(next, |c| self.remote_next(c, next));
+        let retired = attempt.is_some_and(|tx| tx.conversations)
+            || chain
+                .as_ref()
+                .and_then(|c| c.pending.as_ref())
+                .is_some_and(|p| p.offer.attempt.conversations);
+        let next = if retired {
+            RETIRED_TRANSFER
+        } else {
+            chain.as_ref().map_or(next, |c| self.remote_next(c, next))
+        };
         let mut result = json!({
             "workspace_id":self.pair.workspace_id,"device":self.device,"root":self.root,
             "destination":self.pair.github,"phase":phase,"next":next,
@@ -381,12 +394,11 @@ impl Journal {
         if let Phase::Received(p) | Phase::Accepting(p) = &self.phase {
             // Report the exact registered restore even if the initial response
             // was lost. Activation separately rechecks the target on disk.
-            result["snapshot"] = json!(pins.ok_or_else(unverified)?);
-            if chain.as_ref().is_none_or(|c| self.phase.can_activate(c)) {
+            result["snapshot"] = pins.ok_or_else(unverified)?.summary();
+            if !retired && chain.as_ref().is_none_or(|c| self.phase.can_activate(c)) {
                 result["approval"] = self.activation_approval(p)?.into();
             }
             result["offer"] = json!(p.oid);
-            result["conversations_included"] = json!(p.offer.attempt.conversations);
         }
         if let Some(chain) = chain {
             let (decision, tx) = if let Some(p) = &chain.pending {
@@ -472,8 +484,7 @@ pub(crate) fn run(command: &SyncCommand, common: &CommonOptions) -> Result<Value
             workspace_id,
             transfer_id,
             target,
-            include_conversations,
-        } => Journal::load(workspace_id)?.receive(transfer_id, target, *include_conversations),
+        } => Journal::load(workspace_id)?.receive(transfer_id, target),
         Activate {
             workspace_id,
             target,

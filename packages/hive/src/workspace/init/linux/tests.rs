@@ -102,14 +102,12 @@ fn publish_fixture(
     let dolt = open_directory(&source.join("db/.dolt"))?;
     let assets = open_directory(&source.join("assets"))?;
     let git = open_directory(&source.join("assets/.git"))?;
-    let conversations = open_directory(&source.join("conversations"))?;
     let asset_proof = InitialAssetProof::capture(&git, FIXTURE_COMMIT.to_owned())?;
     let prepared = Prepared {
         db,
         dolt,
         assets,
         git,
-        conversations,
         asset_proof,
         registration: state
             .map(|state| registration::FreshRegistration::new(state, path, FIXTURE_ID))

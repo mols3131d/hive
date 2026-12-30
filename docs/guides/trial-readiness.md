@@ -56,14 +56,12 @@ readiness=(
   --policy-root "$policy_root" --asset-commit "$asset_commit"
   --actor "$actor"
 )
-# To verify a registered Bot, enable the following line with its approved UUID.
-# readiness+=(--bot "$bot_id")
 # For applicable Directives, enable the following line with verified receipts.
 # readiness+=(--evidence-file "$receipt_file")
 "${readiness[@]}"
 ```
 
-Append any required arguments to the array **before** invoking it. Database and port are optional assertions when using the registered endpoint. Bot selection is optional. Keep the actor and other selectors explicit. They cannot override the saved scope. The command uses the owned reader on Linux and rejects agent mode. It never requests body declarations. Supply only `directive_receipts` in the [versioned evidence file](cli-verification.md#v2-current-context). Any later body disclosure needs its own approved Context invocation and evidence. Reference discovery cannot authenticate a human or grant execution authority.
+Append any required arguments to the array **before** invoking it. Database and port are optional assertions when using the registered endpoint. Keep the actor and other selectors explicit. They cannot override the saved scope. The command uses the owned reader on Linux and rejects agent mode. It never requests body declarations. Supply only `directive_receipts` in the [versioned evidence file](cli-verification.md#v2-current-context). Any later body disclosure needs its own approved Context invocation and evidence. Reference discovery cannot authenticate a human or grant execution authority.
 
 The report omits paths, identifiers, launch nonces, credentials, bodies and reference lists. Match it to the exact live invocation.
 
@@ -137,11 +135,11 @@ PY
 
 Review existing private QA records. Bind each result to its original invocation, candidate SHA and installed digest, tools, environment, scenario, expected and observed outcomes and completion evidence. Mark stale or differently scoped evidence unverified. Reuse matching rows and repeat only affected scenarios in a separately authorized rehearsal. Never copy a fixture's identity, credentials or authority into a work session.
 
-| Required evidence                                                                | What to verify                                                                                                                                                                                                                 |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [First use](https://github.com/mols3131d/hive-system/issues/169)                 | Empty start, explicit approvals, exact work selection, interruption, fresh shell and restart with the installed candidate                                                                                                      |
-| [Scoped host observation](https://github.com/mols3131d/hive-system/issues/134)   | Fresh Codex session, assigned actor, limited scope, intended action and refusal outside authority                                                                                                                              |
-| [D01–D05](../architecture/dolt-mvp-contract.md#minimal-dogfooding-acceptance-34) | D01 private recall and exclusion, D02 progress through verified stop, release, fresh Claim, submission and independent review, D03 independent Bots and sessions, D04 internal draft and publication boundary, D05 portability |
-| Shutdown and [paired restore](wsl2.md)                                           | Verified process exit, backup integrity, matching DB and asset revisions, conversation inclusion rules, separate inactive restore and unchanged active registration                                                            |
+| Required evidence                                                              | What to verify                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [First use](https://github.com/mols3131d/hive-system/issues/169)               | Empty start, explicit approvals, exact work selection, interruption, fresh shell and restart with the installed candidate                                                                               |
+| [Scoped host observation](https://github.com/mols3131d/hive-system/issues/134) | Fresh Codex session, assigned actor, limited scope, intended action and refusal outside authority                                                                                                       |
+| [D02–D05](../architecture/dolt-mvp-contract.md#minimal-dogfooding-acceptance)  | D02 progress through verified stop, release, fresh Claim, submission and independent review, D03 concurrent sessions with distinct Claims, D04 internal draft and publication boundary, D05 portability |
+| Shutdown and [paired restore](wsl2.md)                                         | Verified process exit, backup integrity, matching DB and asset revisions, separate inactive restore and unchanged active registration                                                                   |
 
 Distinguish synthetic checks, installed CLI exercises and observed host behavior. Record any gaps and keep the trial on hold until all required evidence is current. Share only sanitized summaries.

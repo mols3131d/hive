@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::dolt::{
     area::create as area_create,
     artifact::{create as artifact_create, linked, update as artifact_update},
-    bot::{register as bot_register, retire as bot_retire},
     issue,
     project::planning::{self, add_issue},
 };
@@ -36,10 +35,6 @@ pub(in crate::dolt) enum Kind {
     DependencyRemove,
     #[serde(rename = "issue.set-parent")]
     SetParent,
-    #[serde(rename = "bot.register")]
-    BotRegister,
-    #[serde(rename = "bot.retire")]
-    BotRetire,
     #[serde(untagged)]
     Transition(issue::transition::Operation),
     #[serde(untagged)]
@@ -61,8 +56,6 @@ impl Kind {
             Self::ProjectSetSlug => planning::SET_SLUG,
             Self::DependencyAdd => "issue.add-dependency",
             Self::DependencyRemove => "issue.remove-dependency",
-            Self::BotRegister => bot_register::KIND,
-            Self::BotRetire => bot_retire::KIND,
             Self::Transition(operation) => operation.name(),
             Self::SetParent => "issue.set-parent",
         }
@@ -81,8 +74,6 @@ impl Kind {
             Self::ProjectAddIssue => "Project add-task",
             Self::ProjectSetSlug => "Project set-slug",
             Self::DependencyAdd | Self::DependencyRemove => "Task dependency",
-            Self::BotRegister => "Bot register",
-            Self::BotRetire => "Bot retire",
             Self::SetParent => "Task set-parent",
             Self::Transition(operation) => operation.label(),
         }
@@ -137,8 +128,6 @@ impl Kind {
             Self::ProjectCreate => &[("projects", "INSERT"), ("operation_receipts", "INSERT")],
             Self::ProjectSetSlug => &[("projects", "UPDATE"), ("operation_receipts", "INSERT")],
             Self::ProjectAddIssue => add_issue::GRANTS,
-            Self::BotRegister => &[("bots", "INSERT"), ("operation_receipts", "INSERT")],
-            Self::BotRetire => &[("bots", "UPDATE"), ("operation_receipts", "INSERT")],
         }
     }
 }

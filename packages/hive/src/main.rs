@@ -152,33 +152,23 @@ fn dispatch(mut invocation: Invocation) -> ExitCode {
         #[cfg(target_os = "linux")]
         let mut format = format;
         let result = match command {
-            cli::BackupCommand::Create {
-                destination,
-                include_conversations,
-            } => {
+            cli::BackupCommand::Create { destination } => {
                 #[cfg(target_os = "linux")]
                 {
-                    workspace::runtime::backup(
-                        &invocation.common,
-                        destination,
-                        *include_conversations,
-                        &mut format,
-                    )
+                    workspace::runtime::backup(&invocation.common, destination, &mut format)
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    let _ = (destination, include_conversations);
+                    let _ = destination;
                     Err(HiveError::new(
                         ErrorCode::NotImplemented,
                         "Backup creation is supported only on Linux.",
                     ))
                 }
             }
-            cli::BackupCommand::Restore {
-                source,
-                target,
-                include_conversations,
-            } => workspace::restore::run(source, target, *include_conversations),
+            cli::BackupCommand::Restore { source, target } => {
+                workspace::restore::run(source, target)
+            }
         };
         return match result {
             Ok(data) => {
@@ -306,29 +296,7 @@ fn finish_dolt(
     result: Result<dolt::DoltSuccess, Box<dolt::DoltFailure>>,
 ) -> ExitCode {
     match result {
-        Ok(report) => {
-            let status = output::success(format, name, Some(&report.context), &report.data);
-            if status != ExitCode::SUCCESS {
-                let mut stderr = std::io::stderr().lock();
-                match name {
-                    "conversation export" => {
-                        let _ = writeln!(
-                            stderr,
-                            "error: The conversation export was published, but its success response could not be written."
-                        );
-                    }
-                    "conversation import" => {
-                        let _ = writeln!(
-                            stderr,
-                            "error: Conversation {} for Bot {} was published, but its success response could not be written.",
-                            report.data["conversation_id"], report.data["bot_id"],
-                        );
-                    }
-                    _ => {}
-                }
-            }
-            status
-        }
+        Ok(report) => output::success(format, name, Some(&report.context), &report.data),
         Err(failure) => {
             output::failure(format, Some(name), failure.context.as_ref(), failure.error)
         }

@@ -8,8 +8,6 @@ use super::*;
 use crate::dolt::DOLT_VERSION;
 
 const WORKSPACE: &str = "01900000-0000-7000-8000-000000000001";
-const BOT: &str = "01900000-0000-7000-8000-000000000002";
-const SNAPSHOT: &str = "01900000-0000-7000-8000-000000000003";
 
 fn temporary() -> TempDir {
     tempfile::Builder::new()
@@ -18,7 +16,7 @@ fn temporary() -> TempDir {
         .unwrap()
 }
 
-fn backup(include: bool) -> (TempDir, Value) {
+fn backup() -> (TempDir, Value) {
     let dir = temporary();
     let write = |name: &str, bytes: &[u8]| {
         let path = dir.path().join(name);
@@ -31,13 +29,13 @@ fn backup(include: bool) -> (TempDir, Value) {
         fs::set_permissions(path, Permissions::from_mode(0o600)).unwrap();
         json!({"path": name, "bytes": bytes.len(), "sha256": digest(bytes)})
     };
-    let mut manifest = json!({
-        "format_version": if include {2} else {1},
+    let manifest = json!({
+        "format_version": 1,
         "workspace_id": WORKSPACE, "storage_schema_version": 1,
         "dolt_version": DOLT_VERSION, "dolt_commit": "a".repeat(32),
         "asset_git_commit": "b".repeat(40), "policy_revision": "c".repeat(40),
         "created_at_unix_seconds": 1, "consistency_state": "verified_stopped_committed",
-        "conversations_included": include,
+        "conversations_included": false,
         "files": [
             write("assets.bundle", b"\0synthetic\n"),
             write("dolt/manifest", b"synthetic"),
@@ -48,17 +46,6 @@ fn backup(include: bool) -> (TempDir, Value) {
         .mode(0o700)
         .create(dir.path().join("dolt/oldgen"))
         .unwrap();
-    if include {
-        let mut entry = write(
-            &format!("conversations/bots/{BOT}/{SNAPSHOT}.md"),
-            b"private synthetic bytes",
-        );
-        entry["workspace_id"] = json!(WORKSPACE);
-        entry["bot_id"] = json!(BOT);
-        entry["bot_slug"] = json!("synthetic");
-        entry["conversation_id"] = json!(SNAPSHOT);
-        manifest["conversations"] = json!({"files": [entry]});
-    }
     write(
         "manifest.json",
         &serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -68,28 +55,30 @@ fn backup(include: bool) -> (TempDir, Value) {
 
 #[test]
 fn archive_preserves_exact_bytes_and_empty_directories() {
-    for include in [false, true] {
-        let (dir, _) = backup(include);
-        let mut data = Vec::new();
-        archive::pack(dir.path(), &mut data).unwrap();
-        let stage = archive::unpack(&data).unwrap();
-        assert!(stage.path().join("dolt/oldgen").is_dir());
-        assert_eq!(stage.path().join("conversations").exists(), include);
-        let mut second = Vec::new();
-        archive::pack(stage.path(), &mut second).unwrap();
-        assert_eq!(data, second);
-        assert!(archive::unpack(&data[..data.len() - 1]).is_err());
-        data.push(0);
-        assert!(archive::unpack(&data).is_err());
-        data.pop();
-        *data.last_mut().unwrap() ^= 1;
-        assert!(archive::unpack(&data).is_err());
-    }
+    let (dir, _) = backup();
+    let mut data = Vec::new();
+    archive::pack(dir.path(), &mut data).unwrap();
+    let stage = archive::unpack(&data).unwrap();
+    assert!(stage.path().join("dolt/oldgen").is_dir());
+    assert!(!stage.path().join("conversations").exists());
+    let mut second = Vec::new();
+    archive::pack(stage.path(), &mut second).unwrap();
+    assert_eq!(data, second);
+    assert!(archive::unpack(&data[..data.len() - 1]).is_err());
+    data.push(0);
+    assert!(archive::unpack(&data).is_err());
+    data.pop();
+    let flag = 4 + u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
+    data[flag] = 1;
+    assert!(archive::unpack(&data).is_err());
+    data[flag] = 0;
+    *data.last_mut().unwrap() ^= 1;
+    assert!(archive::unpack(&data).is_err());
 }
 
 #[test]
 fn rejects_links_unsafe_modes_unlisted_data_and_missing_payload() {
-    let (dir, _) = backup(false);
+    let (dir, _) = backup();
     let root = dir.path();
     let refused = || assert!(archive::pack(root, &mut Vec::new()).is_err());
     let bundle = root.join("assets.bundle");
@@ -108,7 +97,7 @@ fn rejects_links_unsafe_modes_unlisted_data_and_missing_payload() {
     refused();
     symlink(other.path(), root.join("dolt/oldgen")).unwrap();
     refused();
-    let (dir, _) = backup(false);
+    let (dir, _) = backup();
     let bundle = dir.path().join("assets.bundle");
     fs::remove_file(&bundle).unwrap();
     symlink(dir.path().join("dolt/manifest"), bundle).unwrap();
@@ -117,7 +106,7 @@ fn rejects_links_unsafe_modes_unlisted_data_and_missing_payload() {
 
 #[test]
 fn hostile_manifest_cannot_select_paths_modes_or_excessive_expansion() {
-    let (dir, original) = backup(true);
+    let (dir, original) = backup();
     let mut data = Vec::new();
     archive::pack(dir.path(), &mut data).unwrap();
     let payload = &data[4 + fs::metadata(dir.path().join("manifest.json"))
@@ -147,9 +136,7 @@ fn hostile_manifest_cannot_select_paths_modes_or_excessive_expansion() {
         ("/files/2/path", json!("assets.bundle")),
         ("/files/0/bytes", json!(u64::MAX)),
         ("/files/1/sha256", json!("0".repeat(64))),
-        ("/conversations/files/0/workspace_id", json!(BOT)),
-        ("/conversations/files/0/path", json!("../private")),
-        ("/conversations_included", json!(false)),
+        ("/conversations_included", json!(true)),
         ("/format_version", json!(3)),
         ("/dolt_commit", json!("unknown")),
     ] {
@@ -257,7 +244,7 @@ fn signed_package_and_control_require_exact_keys_and_context() {
     verify(control, &signature, a).unwrap();
     assert!(verify(control, &signature, b).is_err());
     assert!(verify(b"cancel generation 1", &signature, a).is_err());
-    let (dir, _) = backup(true);
+    let (dir, _) = backup();
     let mut data = seal(dir.path(), control, a, b).unwrap();
     assert!(
         open(&data, control, a, b)

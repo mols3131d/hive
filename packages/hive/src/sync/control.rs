@@ -38,6 +38,7 @@ pub(super) struct Attempt {
     pub id: String,
     pub generation: u64,
     pub stop_sha256: String,
+    // Part of signed history. New offers always set this to false.
     pub conversations: bool,
 }
 

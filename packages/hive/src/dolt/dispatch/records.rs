@@ -1,29 +1,18 @@
 use crate::cli::{
-    AreaCommand, BotCommand, Command, CommonOptions, DirectiveCommand, DoltTargetArgs,
-    LabelCommand, ProjectRead, ResourceCommand,
+    AreaCommand, Command, CommonOptions, DirectiveCommand, DoltTargetArgs, LabelCommand,
+    ProjectRead, ResourceCommand,
 };
 use crate::workspace::config::ScopeNeeds;
 
 #[cfg(target_os = "linux")]
 use super::super::{
-    DoltFailure, DoltSuccess, ReadSource, area, bot, directive, label, project, resource,
+    DoltFailure, DoltSuccess, ReadSource, area, directive, label, project, resource,
     validate_selected,
 };
 
 #[cfg(target_os = "linux")]
 pub(super) fn preflight(command: &Command, common: &CommonOptions) -> Result<(), Box<DoltFailure>> {
     match command {
-        Command::Bot(BotCommand::Show {
-            bot_id,
-            asset_commit,
-            ..
-        }) => {
-            bot::check_id(bot_id)?;
-            if let Some(commit) = asset_commit {
-                bot::check_asset_commit(commit)?;
-            }
-            Ok(())
-        }
         Command::Directive(DirectiveCommand::List {
             selection, page, ..
         }) => {
@@ -79,14 +68,6 @@ pub(super) fn inputs<'a>(
         Command::Directive(
             DirectiveCommand::List { selection, .. } | DirectiveCommand::Show { selection, .. },
         ) => (&selection.target, selection.area.as_deref()),
-        Command::Bot(
-            BotCommand::List { target, .. }
-            | BotCommand::Show {
-                target,
-                asset_commit: None,
-                ..
-            },
-        ) => (target, None),
         Command::Validate(args) => (&args.target, None),
         _ => return None,
     };
@@ -145,17 +126,6 @@ pub(super) fn read(
         Command::Directive(DirectiveCommand::Show { selection, id }) => {
             directive::show_selected(selection, common.project.as_ref(), id, source)
         }
-        Command::Bot(BotCommand::List {
-            status,
-            page,
-            cursor,
-            ..
-        }) => bot::list_selected(status.as_deref(), page.limit, cursor.as_deref(), source),
-        Command::Bot(BotCommand::Show {
-            bot_id,
-            asset_commit: None,
-            ..
-        }) => bot::show_selected(bot_id, source),
         Command::Validate(_) => validate_selected(source),
         _ => unreachable!("only configured record reads are selected"),
     }

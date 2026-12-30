@@ -1,15 +1,11 @@
-//! One envelope for backup, restore and sync. Readers retain the raw
-//! conversation section until the operation selects it for verification.
+//! Strict format 1 envelope shared by backup, restore and sync.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::value::RawValue;
+use serde::{Deserialize, Serialize};
 
 use crate::config_git::is_full_lowercase_oid;
-use crate::dolt::{
-    DOLT_VERSION, conversation_archive, is_commit_hash, is_uuid, supported_storage_schema,
-};
+use crate::dolt::{DOLT_VERSION, is_commit_hash, is_uuid, supported_storage_schema};
 use crate::error::HiveError;
 use crate::workspace::config::Candidate;
 
@@ -19,8 +15,8 @@ const CONSISTENCY_STATE: &str = "verified_stopped_committed";
 const BASE_FORMAT: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, bound(deserialize = "C: Deserialize<'de>"))]
-pub(crate) struct Manifest<C = Box<RawValue>> {
+#[serde(deny_unknown_fields)]
+pub(crate) struct Manifest {
     format_version: u32,
     pub(crate) workspace_id: String,
     pub(crate) storage_schema_version: u32,
@@ -30,37 +26,20 @@ pub(crate) struct Manifest<C = Box<RawValue>> {
     pub(crate) policy_revision: String,
     created_at_unix_seconds: u64,
     consistency_state: String,
-    pub(crate) conversations_included: bool,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    conversations: Option<C>,
+    // Required by format 1. Never accept older archives containing private files.
+    conversations_included: bool,
     pub(crate) files: Vec<DigestEntry>,
 }
 
-// An explicit null is not an omitted section.
-fn present<'de, D: Deserializer<'de>, C: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<C>, D::Error> {
-    C::deserialize(deserializer).map(Some)
-}
-
-impl Manifest<conversation_archive::Conversations> {
+impl Manifest {
     pub(super) fn capture(
         workspace: &Candidate,
         revision: &str,
         asset_revision: &str,
-        conversations: Option<conversation_archive::Conversations>,
         files: Vec<DigestEntry>,
     ) -> Result<Self, HiveError> {
         Ok(Self {
-            format_version: if conversations.is_some() {
-                conversation_archive::FORMAT_VERSION
-            } else {
-                BASE_FORMAT
-            },
+            format_version: BASE_FORMAT,
             workspace_id: workspace.workspace_id().to_owned(),
             storage_schema_version: workspace.storage_schema_version(),
             dolt_version: DOLT_VERSION.to_owned(),
@@ -74,36 +53,16 @@ impl Manifest<conversation_archive::Conversations> {
                 })?
                 .as_secs(),
             consistency_state: CONSISTENCY_STATE.to_owned(),
-            conversations_included: conversations.is_some(),
-            conversations,
+            conversations_included: false,
             files,
         })
-    }
-}
-
-impl Manifest {
-    pub(crate) fn decode_conversations(
-        &self,
-    ) -> serde_json::Result<Option<conversation_archive::Conversations>> {
-        self.conversations
-            .as_ref()
-            .map(|section| serde_json::from_str(section.get()))
-            .transpose()
     }
 
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let manifest: Self = serde_json::from_slice(bytes).ok()?;
-        match (
-            manifest.format_version,
-            manifest.conversations_included,
-            &manifest.conversations,
-        ) {
-            (BASE_FORMAT, false, None) => {}
-            (conversation_archive::FORMAT_VERSION, true, Some(section))
-                if section.get().starts_with('{') => {}
-            _ => return None,
-        }
-        if !supported_storage_schema(manifest.storage_schema_version)
+        if manifest.format_version != BASE_FORMAT
+            || manifest.conversations_included
+            || !supported_storage_schema(manifest.storage_schema_version)
             || manifest.dolt_version != DOLT_VERSION
             || manifest.consistency_state != CONSISTENCY_STATE
             || !is_uuid(&manifest.workspace_id)
@@ -148,7 +107,6 @@ mod tests {
     fn envelope_rejects_unknown_duplicate_and_inconsistent_fields() {
         let original = paired();
         let manifest = parse(&original).unwrap();
-        assert!(manifest.decode_conversations().unwrap().is_none());
         assert_eq!(serde_json::to_value(manifest).unwrap(), original);
         let duplicate = original
             .to_string()
@@ -175,24 +133,11 @@ mod tests {
     }
 
     #[test]
-    fn conversation_envelope_requires_an_object_but_defers_entry_validation() {
+    fn rejects_retired_format_even_with_an_empty_archive() {
         let mut archive = paired();
         archive["format_version"] = json!(2);
-        archive["storage_schema_version"] = json!(2);
         archive["conversations_included"] = json!(true);
-        assert!(parse(&archive).is_none());
-        for invalid in [Value::Null, json!([])] {
-            archive["conversations"] = invalid;
-            assert!(parse(&archive).is_none());
-        }
-        archive["conversations"] = json!({"files":"malformed"});
-        assert!(parse(&archive).unwrap().decode_conversations().is_err());
         archive["conversations"] = json!({"files":[]});
-        let section = parse(&archive)
-            .unwrap()
-            .decode_conversations()
-            .unwrap()
-            .unwrap();
-        assert!(section.files.is_empty());
+        assert!(parse(&archive).is_none());
     }
 }

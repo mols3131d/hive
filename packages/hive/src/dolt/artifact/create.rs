@@ -51,7 +51,8 @@ struct CreateEvidence {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     area_id: Option<String>,
     expected_area_revision: Option<String>,
     authorization_ref: String,
@@ -188,7 +189,6 @@ impl Scope<'_> {
             && evidence.actor_ref == self.actor
             && evidence.area_id.as_deref() == self.area
             && evidence.expected_area_revision.as_deref() == self.expected
-            && evidence.bot_id.is_none()
             && !evidence.withdrawn
             && [
                 &evidence.authorization_ref,
@@ -249,7 +249,7 @@ impl Create<'_> {
             request_id: self.request_id.to_owned(),
             fingerprint: self.fingerprint.clone(),
             actor_ref: current.actor_ref,
-            bot_id: None,
+            _legacy_identity: (),
             area_id: Some(current.area_id),
             expected_area_revision: self.scope.expected.map(str::to_owned),
             authorization_ref: current.authorization_ref,

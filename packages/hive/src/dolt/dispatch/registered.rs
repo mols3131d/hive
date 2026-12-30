@@ -1,9 +1,9 @@
 //! Validate selectors and execute against a resolved, registered workspace.
 
-use super::{conversation, issue_view, records};
+use super::{issue_view, records};
 use crate::cli::{
-    AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, ConversationCommand,
-    DoltArtifactCommand, DoltTargetArgs, IssueCommand, OperationCommand,
+    AreaCommand, Command, CommonOptions, ContextCommand, DoltArtifactCommand, DoltTargetArgs,
+    IssueCommand, OperationCommand,
 };
 use crate::diagnostics::{self, Stage};
 use crate::dolt::{self, DoltFailure, DoltSuccess, ReadSource, artifact, issue};
@@ -81,42 +81,6 @@ pub(super) fn run(
         });
 
     let result = match command {
-        Command::Bot(BotCommand::Register(args)) => {
-            dolt::bot::register::write_resolved(workspace, target, args)
-                .map_err(DoltFailure::without_context)
-        }
-        Command::Bot(BotCommand::Retire(args)) => {
-            dolt::bot::retire::write_resolved(workspace, target, args)
-                .map_err(DoltFailure::without_context)
-        }
-        Command::Bot(BotCommand::Show {
-            bot_id,
-            asset_commit: Some(commit),
-            ..
-        }) => dolt::bot::show_soul_owned(workspace, target, bot_id, commit),
-        Command::ConversationList(args) => {
-            let bot = conversation::selector(args.bot.as_deref(), "--bot")?;
-            let limit = conversation::limit(args)?;
-            dolt::conversation::list_owned(workspace, target, args, bot, limit)
-        }
-        Command::ConversationImport(args) => {
-            let bot = conversation::selector(args.bot.as_deref(), "--bot")?;
-            dolt::conversation::import_owned(workspace, target, args, bot)
-                .map_err(DoltFailure::without_context)
-        }
-        Command::Conversation(command) => {
-            let (args, destination) = match command {
-                ConversationCommand::Show(args) => (args, None),
-                ConversationCommand::Export {
-                    selection,
-                    destination,
-                } => (selection, destination.as_deref()),
-            };
-            let bot = conversation::selector(args.bot.as_deref(), "--bot")?;
-            let id = conversation::selector(args.id.as_deref(), "--id")?;
-            dolt::conversation::read_owned(workspace, target, bot, id, destination)
-                .map_err(DoltFailure::without_context)
-        }
         Command::Context(ContextCommand::Resolve(args)) => {
             dolt::context_resolve::resolve_registered(common, args, workspace, target)
         }

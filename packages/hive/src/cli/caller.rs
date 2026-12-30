@@ -2,8 +2,8 @@
 use clap::{Arg, ArgAction, ArgMatches, Args};
 
 use super::{
-    AreaCommand, Command, CommonArgs, ContextCommand, DoltArtifactCommand, LabelCommand,
-    ProjectWrite, ResourceCommand, WorkspaceAction, WorkspaceCommand,
+    AreaCommand, Command, CommonArgs, DoltArtifactCommand, LabelCommand, ProjectWrite,
+    ResourceCommand, WorkspaceAction, WorkspaceCommand,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -62,7 +62,6 @@ pub(super) fn configure(cli: clap::Command, args: &[std::ffi::OsString]) -> clap
                 ("draft", "apply") => {
                     action.mut_arg("item", |arg| arg.value_name("REQUEST_UUID[=EVIDENCE_FILE]"))
                 }
-                ("context", "resolve") => action.mut_arg("bot", |arg| arg.hide(true)),
                 ("resource" | "label", "list") => action.mut_arg("all", |arg| arg.hide(true)),
                 _ => action,
             };
@@ -105,6 +104,7 @@ impl Command {
             Self::Draft(_)
             | Self::ProjectRead(_)
             | Self::Area(AreaCommand::List(_) | AreaCommand::Show(_) | AreaCommand::Tree(_))
+            | Self::Context(_)
             | Self::Directive(_)
             | Self::Resource(ResourceCommand::Show(_))
             | Self::Issue(_)
@@ -116,19 +116,13 @@ impl Command {
                 | WorkspaceAction::Runtime(WorkspaceCommand::Status(_)),
             )
             | Self::ProjectWrite(ProjectWrite::SetSlug(_)) => return true,
-            Self::Context(ContextCommand::Resolve(args)) => return operator || args.bot.is_none(),
             Self::Resource(ResourceCommand::List(args)) => return operator || !args.all,
             Self::Label(LabelCommand::List(args)) => return operator || !args.all,
             #[cfg(target_os = "linux")]
             Self::Dev(_) | Self::Sync(_) => return operator,
-            Self::Upgrade { .. }
-            | Self::Config(_)
-            | Self::Bot(_)
-            | Self::Workspace(_)
-            | Self::Backup(_)
-            | Self::Conversation(_)
-            | Self::ConversationList(_)
-            | Self::ConversationImport(_) => return operator,
+            Self::Upgrade { .. } | Self::Config(_) | Self::Workspace(_) | Self::Backup(_) => {
+                return operator;
+            }
         };
         review.caller = caller;
         operator || review.permits_agent()

@@ -125,4 +125,4 @@ when verifying a diagnostic-capable installation. It compares a successful
 read and a missing Area lookup in both modes and requires recognized events
 in the enabled runs. Omit the flag for compatibility testing with older binaries.
 The managed `cli.write.denied` case separately checks that agents cannot
-list Bots or override a denied Task approval.
+list workspace-wide labels or override a denied Task approval.

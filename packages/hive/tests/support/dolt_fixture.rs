@@ -150,7 +150,6 @@ pub(crate) fn seed_sql(collation: &str) -> String {
     let prerequisite = id(12);
     let dependent = id(13);
     let claim = id(14);
-    let bot = id(15);
     format!(
         "ALTER DATABASE {DATABASE} COLLATE {collation};
          {SCHEMA}
@@ -169,8 +168,7 @@ pub(crate) fn seed_sql(collation: &str) -> String {
          UPDATE issues SET status='done', closed_at=UTC_TIMESTAMP(6), closed_by_ref='fixture-reviewer', resolution_note='Accepted'
            WHERE id='{prerequisite}';
          INSERT INTO issue_dependencies VALUES ('{child}', '{prerequisite}'), ('{dependent}', '{prerequisite}');
-         INSERT INTO issue_claims VALUES ('{child}', '{claim}', 'fixture-holder', UTC_TIMESTAMP(6));
-         INSERT INTO bots (id, slug, display_name, revision) VALUES ('{bot}', 'fixture', 'Fixture', '{revision}');"
+         INSERT INTO issue_claims VALUES ('{child}', '{claim}', 'fixture-holder', UTC_TIMESTAMP(6));"
     )
 }
 

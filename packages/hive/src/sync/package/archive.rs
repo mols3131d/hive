@@ -1,9 +1,9 @@
 //! Version 1 uses the original manifest as its only file table. A big-endian
-//! u32 length, manifest bytes and one flag (optional empty conversation bots
-//! directory) precede raw files in path order. Directory and file types and
-//! modes are implicit. No general archive extractor or decompressor runs.
+//! u32 length, manifest bytes and one reserved byte (zero) precede raw files
+//! in path order. Directory and file types and modes are implicit. No general
+//! archive extractor or decompressor runs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -15,33 +15,29 @@ use tempfile::TempDir;
 use super::{MAX_ARCHIVE_BYTES, digest, invalid, io_error};
 use crate::config_file::ScopedDirectory;
 use crate::config_git::is_full_lowercase_oid;
-use crate::dolt::{is_commit_hash, is_uuid_v7};
+use crate::dolt::is_commit_hash;
 use crate::error::HiveError;
-use crate::workspace::backup::{DigestEntry, MAX_FILES, MAX_MANIFEST_BYTES, Manifest};
+use crate::workspace::backup::{DigestEntry, MAX_MANIFEST_BYTES, Manifest};
 use crate::workspace::init::fd_path;
 
+const DIRECTORIES: [&str; 2] = ["dolt", "dolt/oldgen"];
+
 struct Layout {
-    directories: BTreeSet<String>,
     files: BTreeMap<String, DigestEntry>,
     size: usize,
 }
 
 impl Layout {
-    fn parse(bytes: &[u8], bots: bool) -> Result<Self, HiveError> {
+    fn parse(bytes: &[u8]) -> Result<Self, HiveError> {
         let manifest = Manifest::parse(bytes).ok_or_else(invalid)?;
-        if bots && !manifest.conversations_included {
-            return Err(invalid());
-        }
-        let conversations = manifest.decode_conversations().map_err(|_| invalid())?;
         let mut layout = Self {
-            directories: BTreeSet::from(["dolt".into(), "dolt/oldgen".into()]),
             files: BTreeMap::new(),
             size: 0,
         };
         for entry in manifest.files {
             if entry.path != "assets.bundle" {
                 let (base, name) = entry.path.rsplit_once('/').ok_or_else(invalid)?;
-                if !matches!(base, "dolt" | "dolt/oldgen")
+                if !DIRECTORIES.contains(&base)
                     || !(name == "manifest"
                         || is_commit_hash(name.strip_suffix(".darc").unwrap_or(name)))
                 {
@@ -54,32 +50,6 @@ impl Layout {
             || !layout.files.contains_key("dolt/manifest")
         {
             return Err(invalid());
-        }
-        if let Some(section) = conversations {
-            layout.directories.insert("conversations".into());
-            if bots {
-                layout.directories.insert("conversations/bots".into());
-            }
-            if section.files.len() > MAX_FILES || (!bots && !section.files.is_empty()) {
-                return Err(invalid());
-            }
-            for entry in section.files {
-                let directory = format!("conversations/bots/{}", entry.bot_id);
-                if entry.workspace_id != manifest.workspace_id
-                    || !is_uuid_v7(&entry.bot_id)
-                    || !is_uuid_v7(&entry.conversation_id)
-                    || entry.bot_slug.is_empty()
-                    || entry.path != format!("{directory}/{}.md", entry.conversation_id)
-                {
-                    return Err(invalid());
-                }
-                layout.directories.insert(directory);
-                layout.add(DigestEntry {
-                    path: entry.path,
-                    bytes: entry.bytes as u64,
-                    sha256: entry.sha256,
-                })?;
-            }
         }
         Ok(layout)
     }
@@ -106,7 +76,7 @@ impl Layout {
         for entry in fs::read_dir(fd_path(directory.directory_file())).map_err(io_error)? {
             let name = entry.map_err(io_error)?.file_name();
             let path = format!("{prefix}{}", name.to_str().ok_or_else(invalid)?);
-            if self.directories.contains(&path) {
+            if DIRECTORIES.contains(&path.as_str()) {
                 let child = directory.require_child_directory(&name)?;
                 count += self.inspect(&child, &format!("{path}/"))?;
             } else if path != "manifest.json" && !self.files.contains_key(&path) {
@@ -167,18 +137,15 @@ pub(super) fn pack(path: &Path, data: &mut Vec<u8>) -> Result<(), HiveError> {
     let root = ScopedDirectory::open_absolute(path)?;
     let mut manifest = Vec::new();
     append(&root, "manifest.json", MAX_MANIFEST_BYTES, &mut manifest)?;
-    let bots = root
-        .open_directory(&[OsStr::new("conversations"), OsStr::new("bots")])?
-        .is_some();
-    let layout = Layout::parse(&manifest, bots)?;
-    if layout.inspect(&root, "")? != layout.directories.len() + layout.files.len() + 1
+    let layout = Layout::parse(&manifest)?;
+    if layout.inspect(&root, "")? != DIRECTORIES.len() + layout.files.len() + 1
         || data.len() + 5 + manifest.len() + layout.size > MAX_ARCHIVE_BYTES
     {
         return Err(invalid());
     }
     data.extend_from_slice(&(manifest.len() as u32).to_be_bytes());
     data.extend_from_slice(&manifest);
-    data.push(u8::from(bots));
+    data.push(0);
     data.reserve_exact(layout.size);
     for entry in layout.files.values() {
         let start = data.len();
@@ -197,10 +164,10 @@ pub(super) fn unpack(data: &[u8]) -> Result<TempDir, HiveError> {
         return Err(invalid());
     }
     let (manifest, data) = data.split_at_checked(length).ok_or_else(invalid)?;
-    let (&bots @ (0 | 1), mut data) = data.split_first().ok_or_else(invalid)? else {
+    let (&0, mut data) = data.split_first().ok_or_else(invalid)? else {
         return Err(invalid());
     };
-    let layout = Layout::parse(manifest, bots == 1)?;
+    let layout = Layout::parse(manifest)?;
     if data.len() != layout.size {
         return Err(invalid());
     }
@@ -208,7 +175,7 @@ pub(super) fn unpack(data: &[u8]) -> Result<TempDir, HiveError> {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .map_err(io_error)?;
-    for path in &layout.directories {
+    for path in DIRECTORIES {
         fs::DirBuilder::new()
             .mode(0o700)
             .create(stage.path().join(path))

@@ -42,16 +42,12 @@ pub(super) fn partial_matches(
     config_error_matches
         .or(area_matches)
         .or_else(|| retry_write_failure(cli, args, error.kind(), "area", &["create"]))
-        .or_else(|| retry_scoped_read_failure(cli, args, error, "bot"))
         .or_else(|| retry_scoped_read_failure(cli, args, error, "directive"))
         .or_else(|| retry_scoped_read_failure(cli, args, error, "context"))
-        .or_else(|| retry_conversation_failure(cli, args, error.kind(), "show"))
-        .or_else(|| retry_conversation_failure(cli, args, error.kind(), "export"))
         .or_else(|| {
             [
                 "task",
                 "draft",
-                "bot",
                 "resource",
                 "label",
                 "operation",
@@ -65,7 +61,7 @@ pub(super) fn partial_matches(
             // A root error can stop the dedicated parsers before they
             // recognize their own domain.
             let probe = caller_probe.as_ref()?;
-            ["project", "artifact", "conversation"]
+            ["project", "artifact"]
                 .into_iter()
                 .find_map(|domain| retry_domain_failure(probe, args, error, domain))
         })
@@ -319,10 +315,7 @@ pub(super) fn recover_unknown_long(
             replay_unknown_options(cli, args, error, (domain, action), equals, true)
         });
     }
-    let named_write = matches!(
-        (domain, action),
-        ("area" | "project", "create") | ("bot", "register")
-    );
+    let named_write = matches!((domain, action), ("area" | "project", "create"));
     let positional_write = matches!(
         (domain, action),
         ("project", "add-task" | "set-slug")
@@ -330,7 +323,6 @@ pub(super) fn recover_unknown_long(
                 "task",
                 "add-dependency" | "remove-dependency" | "select" | "claim"
             )
-            | ("bot", "retire")
     );
     if !(named_write
         || positional_write
@@ -351,7 +343,6 @@ pub(super) fn recover_unknown_long(
                     | "migrate-task-artifacts"
             ) | ("artifact", "create")
                 | ("backup", "create" | "restore")
-                | ("conversation", "import")
                 | (_, "list" | "show")
         ))
     {
@@ -377,10 +368,7 @@ pub(super) fn recover_unknown_long(
         || (domain == "task" && super::issue::LIST_ACTIONS.contains(&action))
         || named_write
         || backup
-        || matches!(
-            (domain, action),
-            ("label", "list") | ("artifact", "create") | ("conversation", "import")
-        );
+        || matches!((domain, action), ("label", "list") | ("artifact", "create"));
     // When the command has positional IDs, first let those slots consume
     // ordinary tokens. Try a separated unknown-option value if that fails.
     let modes: &[bool] = if positional_write
@@ -485,7 +473,6 @@ fn retry_domain_failure(
         "draft" => &["new", "edit", "status", "apply"],
         #[cfg(target_os = "linux")]
         "sync" => &["view"],
-        "bot" => &["register", "retire"],
         "project" => &["create", "add-task", "set-slug"],
         "artifact" => &["create", "update"],
         _ => &[],
@@ -631,10 +618,10 @@ fn retry_scoped_read_failure(
             recover_scope(leaf).mut_args(|arg| match arg.get_id().as_str() {
                 "database" | "workspace_id" | "port" | "cursor" | "area" | "asset_commit"
                 | "include_artifact" | "evidence_file" | "invocation_id" => recover_value(arg),
-                "status" | "limit" | "actor" | "issue" | "bot" | "budget" | "policy_root" => {
+                "status" | "limit" | "actor" | "issue" | "budget" | "policy_root" => {
                     recover_value(arg.value_parser(StringValueParser::new()))
                 }
-                "bot_id" | "id" => arg
+                "id" => arg
                     .value_parser(StringValueParser::new())
                     .allow_negative_numbers(true),
                 _ => arg,
@@ -661,97 +648,6 @@ fn retry_scoped_read_failure(
         .split_once(' ')
         .is_some_and(|(matched, _)| matched == domain))
     .then_some(matches)
-}
-
-pub(super) fn retry_conversation_failure(
-    cli: &clap::Command,
-    args: &[OsString],
-    kind: ErrorKind,
-    action: &str,
-) -> Option<ArgMatches> {
-    if !matches!(
-        kind,
-        ErrorKind::UnknownArgument
-            | ErrorKind::ArgumentConflict
-            | ErrorKind::ValueValidation
-            | ErrorKind::InvalidValue
-            | ErrorKind::InvalidUtf8
-            | ErrorKind::TooManyValues
-    ) {
-        return None;
-    }
-    const SCOPED_VALUES: &[&str] = &["workspace", "project", "project-root", "at"];
-    let leaf_values: &[&str] = match action {
-        "list" => &["bot", "limit", "cursor", "workspace-id", "database", "port"],
-        "import" => &[
-            "bot",
-            "file",
-            "title",
-            "session-ref",
-            "workspace-id",
-            "database",
-            "port",
-        ],
-        "export" => &[
-            "bot",
-            "id",
-            "workspace-id",
-            "database",
-            "port",
-            "destination",
-        ],
-        _ => &["bot", "id", "workspace-id", "database", "port"],
-    };
-    let recover_metadata = |command: clap::Command, leaf: bool| {
-        command.mut_args(|arg| {
-            let Some(long) = arg.get_long() else {
-                return arg;
-            };
-            if !SCOPED_VALUES.contains(&long)
-                && !(leaf && leaf_values.contains(&long))
-                && long != "authority"
-            {
-                return arg;
-            }
-            let attached_only = long == "authority";
-            arg.action(ArgAction::Append)
-                .value_parser(OsStringValueParser::new())
-                .num_args(0..=1)
-                .require_equals(attached_only)
-        })
-    };
-    let retry = recover_metadata(cli.clone(), false)
-        .mut_subcommand("conversation", |conversation| {
-            conversation.mut_subcommand(action, |leaf| recover_metadata(leaf, true))
-        });
-    // Join a split single-dash value only after a known value-taking option.
-    // Clap still recognizes all long options, equals values and the -- boundary.
-    // These matches supply output metadata only. The original error is retained.
-    let mut args = args.iter().cloned().peekable();
-    let mut normalized = Vec::new();
-    normalized.extend(args.next());
-    while let Some(mut arg) = args.next() {
-        if arg == "--" {
-            normalized.push(arg);
-            normalized.extend(args);
-            break;
-        }
-        if arg
-            .to_str()
-            .and_then(|arg| arg.strip_prefix("--"))
-            .is_some_and(|name| SCOPED_VALUES.contains(&name) || leaf_values.contains(&name))
-            && args.peek().is_some_and(
-                |value| matches!(value.as_encoded_bytes(), [b'-', next, ..] if *next != b'-'),
-            )
-        {
-            arg.push("=");
-            arg.push(args.next().expect("peeked selector value"));
-        }
-        normalized.push(arg);
-    }
-    let matches = retry.try_get_matches_from(normalized).ok()?;
-    let (command, _) = matched_leaf(cli, &matches)?;
-    (command == format!("conversation {action}")).then_some(matches)
 }
 
 // Only recover output flags. Keep the strict parser's error even when a

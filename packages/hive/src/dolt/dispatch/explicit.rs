@@ -1,8 +1,8 @@
 //! Commands using an explicit endpoint, without saved workspace resolution.
 
 use crate::cli::{
-    self, AreaCommand, BotCommand, Command, CommonOptions, ContextCommand, ConversationCommand,
-    DirectiveCommand, DoltArtifactCommand, IssueCommand, ResourceCommand,
+    self, AreaCommand, Command, CommonOptions, ContextCommand, DirectiveCommand,
+    DoltArtifactCommand, IssueCommand, ResourceCommand,
 };
 use crate::dolt::{self, DoltFailure, DoltSuccess};
 use crate::error::{ErrorCode, HiveError};
@@ -38,24 +38,6 @@ pub(super) fn run(
         Command::Resource(ResourceCommand::Show(args)) => dolt::resource::show(args),
         Command::ProjectRead(args) => dolt::project::read(args),
         Command::ProjectWrite(args) => dolt::project::write(common, args),
-        Command::Bot(BotCommand::Register(args)) => dolt::bot::register(common, args),
-        Command::Bot(BotCommand::Retire(args)) => dolt::bot::retire(common, args),
-        Command::Bot(BotCommand::List {
-            target,
-            status,
-            page,
-            cursor,
-            ..
-        }) => dolt::bot::list(target, status.as_deref(), page.limit, cursor.as_deref()),
-        Command::Bot(BotCommand::Show {
-            target,
-            bot_id,
-            asset_commit,
-        }) => dolt::bot::show(
-            target,
-            bot_id,
-            common.workspace.as_deref().zip(asset_commit.as_deref()),
-        ),
         Command::Directive(DirectiveCommand::List {
             selection,
             status,
@@ -79,15 +61,6 @@ pub(super) fn run(
             dolt::issue::dependency::write(common, args, *action)
         }
         Command::IssueParent(args) => dolt::issue::parent::write(common, args),
-        Command::ConversationImport(args) => super::conversation::import(common, args),
-        Command::Conversation(ConversationCommand::Show(args)) => {
-            super::conversation::read(common, args, None)
-        }
-        Command::Conversation(ConversationCommand::Export {
-            selection,
-            destination: Some(destination),
-        }) => super::conversation::read(common, selection, Some(destination)),
-        Command::ConversationList(args) => super::conversation::list(common, args),
         command if let Some((args, view)) = super::issue_view(command) => {
             dolt::issue::list(args, common.project.as_ref(), view)
         }

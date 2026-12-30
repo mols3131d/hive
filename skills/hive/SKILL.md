@@ -40,7 +40,7 @@ and report the missing authority. Leave operator commands to the operator.
 - Verify Claim ownership before resuming. Confirm execution stopped before release or submission. A replacement needs a fresh Claim after verified release or recovery.
 - Use `task note --kind handoff` before stopping. Return the Task ID, report ID and exact link scope. Review only another execution's submission. Check the submission ID and current Task revision. The reviewer must differ from both submitter and holder.
 - Request changes with `task request-changes` or accept with `task accept`. Completion leaves external issues unchanged.
-- Leave Bot access and private conversations to the operator. External publication needs separate user authorization.
+- External publication needs separate user authorization.
 
 To open Hive Web read-only, an operator with workspace-wide access runs `npm run start -w hive-web` from the Hive repo root with a built app, `HIVE_WEB_WORKSPACE` and `HIVE_WEB_BIN` set to absolute paths and `HIVE_WEB_ACTOR` unset.
 

@@ -11,8 +11,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-#[path = "workspace_init/conversation_backup.rs"]
-mod conversation_backup;
 #[path = "workspace_init/portable_scope.rs"]
 mod portable_scope;
 
@@ -525,7 +523,7 @@ fn config_readers_refuse_incomplete_staging_even_with_a_valid_descriptor() {
 }
 
 #[test]
-fn config_and_conversation_readers_refuse_the_publication_sentinel() {
+fn config_and_task_readers_refuse_the_publication_sentinel() {
     let fixture = Fixture::new();
     let target = fixture.dir("workspace");
     let uuid = "01900000-0000-7000-8000-000000000001";
@@ -559,7 +557,7 @@ fn config_and_conversation_readers_refuse_the_publication_sentinel() {
         fixture
             .hive()
             .env_clear()
-            .args(["--json", "conversation", "show", "--workspace"])
+            .args(["--json", "task", "show", "#1", "--workspace"])
             .arg(&target)
             .args([
                 "--workspace-id",
@@ -568,20 +566,15 @@ fn config_and_conversation_readers_refuse_the_publication_sentinel() {
                 "fixture",
                 "--port",
                 "1",
-                "--bot",
-                uuid,
-                "--id",
-                uuid,
             ])
             .output()
             .unwrap(),
         2,
     );
     assert_eq!(error["error"]["code"], "INVALID_CONFIG");
-    assert_eq!(
-        error["error"]["message"],
-        "Workspace initialization is incomplete."
-    );
+    let diagnostic = error["error"]["message"].as_str().unwrap();
+    assert!(diagnostic.starts_with("Workspace initialization is incomplete."));
+    assert!(diagnostic.contains("hive config show --scope workspace"));
     assert!(error["context"].is_null());
     assert!(error["data"].is_null());
     assert_eq!(fs::read_link(sentinel).unwrap(), fixture.0.join("missing"));
@@ -1000,20 +993,7 @@ fn publishes_verified_workspace_with_isolated_children() {
     let db_head: Value = serde_json::from_slice(&db_head.stdout).unwrap();
     assert_eq!(data["db_commit"], db_head["rows"][0]["revision"]);
     assert_eq!(data["workspace_id"], db_head["rows"][0]["workspace_id"]);
-    assert_eq!(
-        target
-            .join("conversations")
-            .metadata()
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o700
-    );
-    assert_eq!(
-        fs::read_dir(target.join("conversations")).unwrap().count(),
-        0
-    );
+    assert!(!target.join("conversations").exists());
     assert_eq!(fs::read_dir(unrelated_git).unwrap().count(), 0);
     assert!(!target.join("assets/.git/hooks/pre-commit").exists());
     assert_eq!(fs::read_dir(&xdg).unwrap().count(), 0);
@@ -1273,7 +1253,7 @@ exec {dolt} "$@"
 }
 
 #[test]
-fn backup_help_includes_conversation_option() {
+fn backup_help_excludes_the_retired_conversation_option() {
     let fixture = Fixture::new();
     let run = |args: &[&str]| fixture.hive().args(args).output().unwrap();
     let v2_root = run(&["--help"]);
@@ -1284,11 +1264,11 @@ fn backup_help_includes_conversation_option() {
     );
     let help = run(&["backup", "create", "--help"]);
     assert!(help.status.success(), "{help:?}");
-    assert!(String::from_utf8_lossy(&help.stdout).contains("--include-conversations"));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("--include-conversations"));
     let help = run(&["backup", "restore", "--help"]);
     assert!(help.status.success(), "{help:?}");
     assert!(String::from_utf8_lossy(&help.stdout).contains("--source <SNAPSHOT>"));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("--include-conversations"));
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("--include-conversations"));
 }
 
 #[test]
@@ -1351,34 +1331,26 @@ fn creates_and_restores_exact_local_backup_and_refuses_unverified_inputs() {
     };
     let db = root.join("db");
     let asset_root = root.join("assets");
-    let source_soul = b"---
-bot_slug: synthetic
-display_name: Synthetic Bot
-role: queen
----
-# Synthetic Soul
-
-Two lines.
-";
-    let soul = "bots/synthetic/SOUL.md";
-    fs::create_dir_all(asset_root.join("bots/synthetic")).unwrap();
-    let prior_soul = b"# Earlier Synthetic Soul\n";
-    fs::write(asset_root.join(soul), prior_soul).unwrap();
-    execute(assets(&asset_root).args(["add", soul]));
-    execute(assets(&asset_root).args(["commit", "-m", "Add earlier synthetic Soul"]));
-    fs::write(asset_root.join(soul), source_soul).unwrap();
-    let linked_soul = "bots/synthetic/current.md";
-    symlink("SOUL.md", asset_root.join(linked_soul)).unwrap();
+    let source_asset = b"# Synthetic report\n\nTwo lines.\n";
+    let asset = "reports/synthetic/report.md";
+    fs::create_dir_all(asset_root.join("reports/synthetic")).unwrap();
+    let prior_asset = b"# Earlier Synthetic report\n";
+    fs::write(asset_root.join(asset), prior_asset).unwrap();
+    execute(assets(&asset_root).args(["add", asset]));
+    execute(assets(&asset_root).args(["commit", "-m", "Add earlier synthetic report"]));
+    fs::write(asset_root.join(asset), source_asset).unwrap();
+    let linked_asset = "reports/synthetic/current.md";
+    symlink("report.md", asset_root.join(linked_asset)).unwrap();
     let linked_directory = "synthetic-assets";
-    symlink("bots/synthetic", asset_root.join(linked_directory)).unwrap();
-    let linked_chain = "bots/synthetic/linked.md";
+    symlink("reports/synthetic", asset_root.join(linked_directory)).unwrap();
+    let linked_chain = "reports/synthetic/linked.md";
     symlink(
         "../../synthetic-assets/current.md",
         asset_root.join(linked_chain),
     )
     .unwrap();
     execute(assets(&asset_root).args(["add", "."]));
-    execute(assets(&asset_root).args(["commit", "-m", "Revise synthetic Soul"]));
+    execute(assets(&asset_root).args(["commit", "-m", "Revise synthetic report"]));
     let previous = initial["db_commit"].as_str().unwrap();
     let changes = format!(
         "UPDATE workspace_counters SET next_value = 18446744073709551615 WHERE name = 'issue_number';
@@ -1389,8 +1361,6 @@ Two lines.
          VALUES ('01900000-0000-7000-8000-000000000009', 18446744073709551614,
            '01900000-0000-7000-8000-000000000007', 'Synthetic Issue', 'task', 'todo',
            '01900000-0000-7000-8000-00000000000a', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
-         INSERT INTO bots VALUES ('01900000-0000-7000-8000-000000000001', 'synthetic',
-           'Synthetic Bot', '01900000-0000-7000-8000-000000000002', NULL);
          INSERT INTO resources VALUES ('01900000-0000-7000-8000-000000000003', 'reference',
            'Synthetic reference', NULL, '01900000-0000-7000-8000-000000000004');
          INSERT INTO operation_receipts VALUES ('01900000-0000-7000-8000-000000000005',
@@ -1429,11 +1399,10 @@ Two lines.
         "-m",
         "Remove synthetic receipt from current view",
     ]));
-    fs::write(
-        root.join("conversations/private.md"),
-        "synthetic-private-marker",
-    )
-    .unwrap();
+    // A pre-removal workspace may still contain private history outside the asset tree.
+    fs::create_dir(root.join("conversations")).unwrap();
+    let private_history = root.join("conversations/private.md");
+    fs::write(&private_history, "synthetic-private-marker").unwrap();
 
     let run_backup = |destination: &str| {
         fixture
@@ -1563,9 +1532,9 @@ Two lines.
     expect_failure("failed", 5, "LOCK_BUSY");
     drop(lock);
 
-    fs::write(asset_root.join(soul), "dirty").unwrap();
+    fs::write(asset_root.join(asset), "dirty").unwrap();
     expect_failure("failed", 5, "DIRTY_CONFLICT");
-    fs::write(asset_root.join(soul), source_soul).unwrap();
+    fs::write(asset_root.join(asset), source_asset).unwrap();
     execute(database(&db).args(["sql", "-q", "UPDATE workspace_counters SET next_value = 43"]));
     expect_failure("failed", 5, "DIRTY_CONFLICT");
     execute(database(&db).args(["checkout", "--", "workspace_counters"]));
@@ -1707,13 +1676,13 @@ Two lines.
     assert_eq!(result["data"]["workspace_id"], manifest["workspace_id"]);
     assert_eq!(result["data"]["db_commit"], manifest["dolt_commit"]);
     assert_eq!(result["data"]["asset_commit"], manifest["asset_git_commit"]);
-    assert_eq!(result["data"]["conversations_restored"], false);
+    assert!(result["data"].get("conversations_restored").is_none());
     assert_eq!(restored.metadata().unwrap().mode() & 0o777, 0o700);
+    assert!(!restored.join("conversations").exists());
+    assert!(!backup.join("conversations").exists());
     assert_eq!(
-        fs::read_dir(restored.join("conversations"))
-            .unwrap()
-            .count(),
-        0
+        fs::read_to_string(&private_history).unwrap(),
+        "synthetic-private-marker"
     );
     assert!(!restored.join("db/config.yaml").exists());
     assert!(!restored.join("db/.doltcfg").exists());
@@ -1733,8 +1702,8 @@ Two lines.
     assert_eq!(legacy["data"]["active_root"], "inactive");
     assert_eq!(legacy["data"]["asset_commit"], manifest["asset_git_commit"]);
     assert_eq!(
-        fs::read_link(legacy_root.join("assets").join(linked_soul)).unwrap(),
-        Path::new("SOUL.md")
+        fs::read_link(legacy_root.join("assets").join(linked_asset)).unwrap(),
+        Path::new("report.md")
     );
     fs::write(&backup_bundle, saved_bundle).unwrap();
     fs::write(&backup_manifest, saved_manifest).unwrap();
@@ -1761,6 +1730,18 @@ Two lines.
     // is published for invalid inputs when the target was absent.
     let manifest_path = backup.join("manifest.json");
     let empty = fixture.dir("still-empty");
+    let unexpected = backup.join("conversations");
+    fs::create_dir(&unexpected).unwrap();
+    fs::write(unexpected.join("private.md"), "synthetic-private-marker").unwrap();
+    let rejected = response(run_restore(&backup, "still-empty"), 7);
+    assert_eq!(rejected["ok"], false);
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_to_string(unexpected.join("private.md")).unwrap(),
+        "synthetic-private-marker"
+    );
+    fs::remove_file(unexpected.join("private.md")).unwrap();
+    fs::remove_dir(unexpected).unwrap();
     let original = fs::read(&manifest_path).unwrap();
     let mut invalid = manifest.clone();
     for (field, value) in [
@@ -1893,8 +1874,8 @@ Two lines.
 
     let checked = restored.join("assets");
     for (path, target) in [
-        (linked_soul, "SOUL.md"),
-        (linked_directory, "bots/synthetic"),
+        (linked_asset, "report.md"),
+        (linked_directory, "reports/synthetic"),
         (linked_chain, "../../synthetic-assets/current.md"),
     ] {
         assert_eq!(
@@ -1902,15 +1883,15 @@ Two lines.
             Path::new(target)
         );
     }
-    assert_eq!(fs::read(checked.join(linked_chain)).unwrap(), source_soul);
+    assert_eq!(fs::read(checked.join(linked_chain)).unwrap(), source_asset);
     let revision = manifest["asset_git_commit"].as_str().unwrap();
     assert_eq!(
-        execute(assets(&checked).args(["show", &format!("{revision}:{soul}")])),
-        source_soul
+        execute(assets(&checked).args(["show", &format!("{revision}:{asset}")])),
+        source_asset
     );
     assert_eq!(
-        execute(assets(&checked).args(["show", &format!("{revision}^:{soul}")])),
-        prior_soul
+        execute(assets(&checked).args(["show", &format!("{revision}^:{asset}")])),
+        prior_asset
     );
     assert_eq!(
         execute(assets(&checked).args(["rev-parse", &format!("{revision}^^")])),

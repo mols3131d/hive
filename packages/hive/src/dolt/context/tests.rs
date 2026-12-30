@@ -48,7 +48,6 @@ const RESOURCE: &str = "01900000-0000-7000-8000-000000000055";
 const SIBLING_RESOURCE: &str = "01900000-0000-7000-8000-000000000057";
 const SIBLING_REPORT: &str = "01900000-0000-7000-8000-000000000058";
 const REPORT: &str = "01900000-0000-7000-8000-000000000053";
-const BOT: &str = "01900000-0000-7000-8000-000000000054";
 const GIT_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const AT: &str = "2026-01-01 00:00:00";
 
@@ -132,7 +131,6 @@ fn committed_scope_and_resume() {
          INSERT INTO issues (id, number, area_id, parent_id, title, body, acceptance_criteria,
              type, status, revision, created_at, updated_at)
          VALUES ('{ISSUE}', 1, '{AREA}', '{OTHER}', 'Task', 'é', 'OK', 'task', 'todo', 'r1', '{AT}', '{AT}');
-         INSERT INTO bots (id, slug, display_name, revision) VALUES ('{BOT}', 'bot', 'Fixture Bot', 'bot-r1');
          INSERT INTO project_issues VALUES ('{PROJECT}', '{ISSUE}'), ('{PROJECT}', '{OTHER}'), ('{UNRELATED}', '{aliased_issue}');
          INSERT INTO issue_dependencies VALUES ('{ISSUE}', '{OTHER}');
          INSERT INTO issue_updates VALUES
@@ -720,7 +718,6 @@ fn prerequisite_summaries_keep_cross_area_blockers_opaque() {
 fn request(input: Option<CurrentInput<'_>>) -> Request<'_> {
     Request {
         actor_ref: "fixture-actor",
-        bot_id: None,
         invocation_id: INVOCATION,
         observed_at: workflow::parse_time("2026-01-02T00:00:00Z").unwrap(),
         input,
@@ -782,6 +779,16 @@ fn validates_current_exact_declaration_and_rejects_historical_or_mismatched_evid
             .code,
         ErrorCode::AuthorityUnverified
     ));
+    let mut historical = evidence.clone();
+    historical["bot_id"] = Value::Null;
+    let historical = serde_json::to_vec(&historical).unwrap();
+    assert!(
+        workflow::verify(
+            &request(Some(CurrentInput::OperatorRequest(&historical))),
+            &expected
+        )
+        .is_ok()
+    );
     for (field, value, code) in [
         ("area_id", json!(ROOT), ErrorCode::Unauthorized),
         ("task_id", json!(OTHER), ErrorCode::Unauthorized),
@@ -792,7 +799,7 @@ fn validates_current_exact_declaration_and_rejects_historical_or_mismatched_evid
             ErrorCode::InvalidArgument,
         ),
         ("workspace_id", json!(OTHER), ErrorCode::Unauthorized),
-        ("bot_id", json!(OTHER), ErrorCode::Unauthorized),
+        ("bot_id", json!(OTHER), ErrorCode::InvalidArgument),
         ("actor_ref", json!("other-actor"), ErrorCode::Unauthorized),
         ("invocation_id", json!(OTHER), ErrorCode::Unauthorized),
         (
@@ -910,9 +917,9 @@ fn approval_ids(index: usize) -> (String, String) {
 }
 
 fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
-    use assembly::{Inputs, SelectedArtifact, SoulBody, assemble};
+    use assembly::{Inputs, SelectedArtifact, assemble};
 
-    let mut note = declaration(
+    let note = declaration(
         &snapshot.commit,
         ISSUE,
         "task_update",
@@ -920,7 +927,7 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         &snapshot.commit,
         "read_handoff_body",
     );
-    let mut report = declaration(
+    let report = declaration(
         &snapshot.commit,
         ISSUE,
         "artifact",
@@ -928,9 +935,6 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         "report-r1",
         "disclose_artifact_body",
     );
-    for evidence in [&mut note, &mut report] {
-        evidence["bot_id"] = json!(BOT);
-    }
     let note = serde_json::to_vec(&note).unwrap();
     let report = serde_json::to_vec(&report).unwrap();
     let receipts: Vec<_> = (0..4).map(approval_ids).collect();
@@ -946,24 +950,12 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
     let mut inputs = Inputs {
         policy_revision: GIT_PIN,
         asset_commit: GIT_PIN,
-        soul: Some(SoulBody {
-            workspace_id: WORKSPACE,
-            db_commit: &commit,
-            asset_commit: GIT_PIN,
-            bot_id: BOT,
-            bot_slug: "bot",
-            registry_revision: "bot-r1",
-            body: "soul",
-        }),
-        request: Request {
-            bot_id: Some(BOT),
-            ..request(Some(CurrentInput::OperatorRequest(&note)))
-        },
+        request: request(Some(CurrentInput::OperatorRequest(&note))),
         activation_receipts: &approvals,
         artifacts: &artifacts,
         #[cfg(target_os = "linux")]
         list_handoffs: false,
-        budget: Some(4 + 4 * 7 + 8 + 15 + 15),
+        budget: Some(4 * 7 + 8 + 15 + 15),
         cursor: None,
         evidence_fingerprint: "fixture-evidence",
     };
@@ -975,24 +967,15 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
             .iter()
             .map(|section| section["section"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        [
-            "identity",
-            "directives",
-            "task",
-            "project",
-            "handoff",
-            "artifacts"
-        ]
+        ["directives", "task", "project", "handoff", "artifacts"]
     );
-    assert_eq!(sections[0]["content"]["soul"]["id"], BOT);
-    assert!(sections[0]["content"].get("role").is_none());
-    assert_eq!(sections[1]["content"].as_array().unwrap().len(), 4);
+    assert_eq!(sections[0]["content"].as_array().unwrap().len(), 4);
     assert_eq!(
-        sections[2]["content"]["record"]["acceptance_criteria"],
+        sections[1]["content"]["record"]["acceptance_criteria"],
         "OK"
     );
-    assert_eq!(sections[4]["content"]["id"], HANDOFF);
-    assert_eq!(sections[5]["content"][0]["body"], "selected report");
+    assert_eq!(sections[3]["content"]["id"], HANDOFF);
+    assert_eq!(sections[4]["content"][0]["body"], "selected report");
     assert_eq!(result.data["inline_bytes"], inputs.budget.unwrap());
     assert_eq!(
         result.data["refs"]["resources"],
@@ -1034,21 +1017,6 @@ fn assert_required_assembly(snapshot: &mut Snapshot, scope: &Scope) {
         matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::ContextLimit))
     );
     inputs.budget = None;
-    inputs.request.bot_id = None;
-    assert!(
-        matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::AuthorityUnverified))
-    );
-    inputs.request.bot_id = Some(BOT);
-    let soul = inputs.soul.take();
-    assert!(
-        matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::AuthorityUnverified))
-    );
-    inputs.soul = soul;
-    inputs.soul.as_mut().unwrap().registry_revision = "wrong-revision";
-    assert!(
-        matches!(assemble(snapshot, scope, &inputs), Err(e) if matches!(e.code, ErrorCode::AuthorityUnverified))
-    );
-    inputs.soul.as_mut().unwrap().registry_revision = "bot-r1";
     let mut wrong = approvals.clone();
     wrong.insert(DIRECTIVE, &receipts[1].1);
     inputs.activation_receipts = &wrong;

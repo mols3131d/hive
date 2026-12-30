@@ -335,15 +335,7 @@ fn blocked(root: &Path) {
             "{failure}"
         );
     }
-    assert!(
-        backup(
-            &options,
-            &root.join("unused"),
-            false,
-            &mut Format::default()
-        )
-        .is_err()
-    );
+    assert!(backup(&options, &root.join("unused"), &mut Format::default()).is_err());
 }
 
 #[test]
@@ -361,9 +353,9 @@ fn frozen_restart_and_return() {
         assert!(
             serde_json::from_slice::<Registration>(&fs::read(at(&state, NAME)).unwrap()).is_err()
         );
-        let pins = preview(&root, true, OWNED, &outgoing()).unwrap();
+        let pins = preview(&root, OWNED, &outgoing()).unwrap();
         assert_eq!(pins.dolt_commit, init["db_commit"]);
-        assert!(pins.conversations_sha256.is_some());
+        assert!(pins.conversations_sha256.is_none());
         write_new(&state, "pending-request.json", b"interrupted").unwrap();
         assert!(freeze(&root, OWNED, FROZEN, &destination, &pins, &outgoing()).is_err());
         fs::remove_file(at(&state, "pending-request.json")).unwrap();
@@ -377,7 +369,7 @@ fn frozen_restart_and_return() {
             offered: json!({"large": "x".repeat(MAX_FILE_BYTES)}).to_string(),
             ..outgoing()
         };
-        assert!(preview(&root, true, ACTIVATED, &outgoing()).is_err());
+        assert!(preview(&root, ACTIVATED, &outgoing()).is_err());
         let error = freeze(&root, OWNED, FROZEN, &destination, &pins, &oversized).unwrap_err();
         assert!(matches!(error.code, ErrorCode::ContextLimit));
         assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
@@ -394,7 +386,7 @@ fn frozen_restart_and_return() {
         assert!(reopen(&root, FROZEN, OWNED).is_err());
         fs::remove_file(dirty).unwrap();
         reopen(&root, FROZEN, ACTIVATED).unwrap();
-        assert_eq!(preview(&root, true, ACTIVATED, &outgoing()).unwrap(), pins);
+        assert_eq!(preview(&root, ACTIVATED, &outgoing()).unwrap(), pins);
 
         let retry = r#"{"phase":"frozen","id":2}"#;
         assert!(freeze(&root, ACTIVATED, retry, base, &pins, &outgoing()).is_err());
@@ -405,7 +397,6 @@ fn frozen_restart_and_return() {
             crate::workspace::restore::handoff(
                 &destination,
                 path,
-                true,
                 Receive {
                     expected: OFFERED.to_owned(),
                     access: RequiredAccess::Frozen,
@@ -416,11 +407,11 @@ fn frozen_restart_and_return() {
         let published = restore(&target).unwrap();
         assert_eq!(restored(&published).unwrap(), &pins);
         assert!(restore(&root).is_err());
-        // A new restore with the same commits, conversations and projects is
+        // A new restore with the same commits and projects is
         // still a different directory. Neither recheck may accept it.
         let original = base.join("original");
         fs::rename(&target, &original).unwrap();
-        crate::workspace::restore::run(&destination, &target, true).unwrap();
+        crate::workspace::restore::run(&destination, &target).unwrap();
         assert!(restored(&published).is_err());
         assert!(incoming(&published, RECEIVED).is_err());
         assert_eq!(read(id).unwrap().as_deref(), Some(OFFERED));
@@ -451,10 +442,7 @@ fn frozen_restart_and_return() {
         assert!(activate(&target, ACCEPTING, ACTIVATED).is_err());
         assert!(incoming_pins(id, ACTIVATED).is_err());
         blocked(&root);
-        assert_eq!(
-            preview(&target, true, ACTIVATED, &outgoing()).unwrap(),
-            pins
-        );
+        assert_eq!(preview(&target, ACTIVATED, &outgoing()).unwrap(), pins);
     });
 }
 
@@ -576,10 +564,8 @@ fn typed_receipts_before_enrollment() {
             } else {
                 "issue.create"
             };
-            let fingerprint = digest(&json!([
-                1, operation, id, ID, "sample", "task", "Sample", null
-            ]))
-            .unwrap();
+            let request_body = json!([1, operation, id, ID, "sample", "task", "Sample", null]);
+            let fingerprint = format!("{:x}", Sha256::digest(request_body.to_string()));
             let mut evidence = json!({
                 "version":1,"operation":operation,"workspace_id":id,"area_id":ID,
                 "request_id":request,"fingerprint":fingerprint,"actor_ref":"sample",
@@ -626,6 +612,129 @@ fn typed_receipts_before_enrollment() {
             );
         }
     });
+}
+
+#[test]
+#[ignore = "requires pinned Dolt, Git and a local filesystem"]
+fn historical_registry_receipts_before_enrollment() {
+    isolated(
+        "historical_registry_receipts_before_enrollment",
+        true,
+        |base| {
+            let scratch = File::open(base).unwrap();
+            let installed = Installed::check(&scratch).unwrap();
+            let registered = "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6c";
+            let retired = "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6d";
+            let register = "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6e";
+            let retire = "0195f1b2-3c4d-7e8f-9a0b-1c2d3e4f5a6f";
+            for case in ["valid", "wrong-name", "unreconciled", "wrong-time"] {
+                let root = base.join(case);
+                fs::create_dir(&root).unwrap();
+                let init = crate::workspace::init::run(&root, true).unwrap();
+                let id = init["workspace_id"].as_str().unwrap();
+                let asset = init["asset_commit"].as_str().unwrap();
+                let db = root.join("db");
+                let head = || {
+                    crate::dolt::offline_maintenance::store_revisions(&installed, &db)
+                        .unwrap()
+                        .head
+                };
+
+                // Reproduce each original effect and its receipt in the same commit.
+                let commit = |request: &str,
+                              operation: &str,
+                              body: Value,
+                              mut evidence: Value,
+                              result: Value,
+                              change: String| {
+                    let fingerprint = format!("{:x}", Sha256::digest(body.to_string()));
+                    let common = json!({
+                        "version": 1, "operation": operation, "workspace_id": id, "request_id": request,
+                        "fingerprint": fingerprint, "actor_ref": "sample", "authorization_ref": "approval",
+                        "evidence_id": "fixture", "revision": "rev", "source_ref": "source",
+                        "issuer_ref": "issuer", "withdrawn": false,
+                        "valid_from": "2025-01-01T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z"
+                    });
+                    evidence
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(common.as_object().unwrap().clone());
+                    let sql = format!(
+                        "{change};
+                    INSERT INTO operation_receipts VALUES
+                    ('{request}','{operation}','{fingerprint}','sample','approval',
+                     '{evidence}',DOLT_HASHOF('HEAD'),'{result}','2026-01-01')"
+                    );
+                    installed.dolt(&db, &["sql", "-q", &sql], None).unwrap();
+                    installed
+                        .dolt(&db, &["commit", "-Am", operation], None)
+                        .unwrap();
+                };
+                let name = if case == "wrong-name" {
+                    "Changed"
+                } else {
+                    "Sample"
+                };
+                commit(
+                    register,
+                    "bot.register",
+                    json!([1, "bot.register", id, "sample", "fixture", "Sample", asset]),
+                    json!({"asset_revision": asset}),
+                    json!({"version": 1, "bot_id": ID, "bot_revision": registered, "asset_revision": asset}),
+                    format!(
+                        "INSERT INTO bots VALUES ('{ID}','fixture','{name}','{registered}',NULL)"
+                    ),
+                );
+                let prior = head();
+                let observed = "2025-12-31T00:00:00Z";
+                let reconciled = case != "unreconciled";
+                let date = if case == "wrong-time" {
+                    "2026-01-02"
+                } else {
+                    "2026-01-01"
+                };
+                commit(
+                    retire,
+                    "bot.retire",
+                    json!([
+                        1,
+                        "bot.retire",
+                        id,
+                        "sample",
+                        ID,
+                        registered,
+                        prior,
+                        reconciled,
+                        "stop",
+                        observed
+                    ]),
+                    json!({
+                        "expected_bot_revision": registered, "reviewer_ref": "reviewer", "reviewed_at": observed,
+                        "execution": {"bot_id": ID, "db_commit": prior, "reconciled": reconciled,
+                                      "source_ref": "stop", "observed_at": observed}
+                    }),
+                    json!({"version": 1, "bot_id": ID, "bot_revision": retired}),
+                    format!(
+                        "UPDATE bots SET revision='{retired}', retired_at='{date}' WHERE id='{ID}'"
+                    ),
+                );
+                let original = head();
+                let result = enroll(id, &root, OWNED);
+                if case == "valid" {
+                    result.unwrap();
+                    assert_eq!(read(id).unwrap().as_deref(), Some(OWNED));
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(
+                        matches!(error.code, ErrorCode::AuthorityUnverified),
+                        "{case}: {error}"
+                    );
+                    assert_eq!(read(id).unwrap(), None);
+                }
+                assert_eq!(head(), original, "{case}");
+            }
+        },
+    );
 }
 
 pub(crate) fn registration_fixture(

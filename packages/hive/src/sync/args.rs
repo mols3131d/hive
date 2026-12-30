@@ -56,9 +56,6 @@ pub(crate) struct Scope {
     /// Operator's evidence reference for stopped workers and quiescent editors.
     #[arg(long)]
     pub stop_evidence: String,
-    /// Transfer private conversations too. Requires matching receiver opt-in.
-    #[arg(long)]
-    pub include_conversations: bool,
 }
 
 #[derive(Args)]
@@ -127,8 +124,6 @@ pub(crate) enum SyncCommand {
         transfer_id: String,
         #[arg(long)]
         target: PathBuf,
-        #[arg(long)]
-        include_conversations: bool,
     },
     /// Accept the exact verified offer and register the new root, without starting.
     Activate {

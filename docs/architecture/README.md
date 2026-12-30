@@ -21,13 +21,13 @@ covers browser support, frontend dependencies and CJK Markdown.
 ## Dolt v2 development baseline
 
 The operator adopted Dolt v2 in [#22](https://github.com/mols3131d/hive-system/issues/22#issuecomment-7198810176).
-[#34](https://github.com/mols3131d/hive-system/issues/34) established the identity,
-conversation and continuity boundaries. [#183](https://github.com/mols3131d/hive/issues/183)
-removes agent roles while preserving the initial migration, stable IDs and domain guards.
+[#183](https://github.com/mols3131d/hive/issues/183) removes agent roles.
+Hive tracks work through actors, Claims and handoffs. The host manages agent
+profiles and sessions.
 
 - [Dolt architecture](dolt-redesign.md) covers Areas, Tasks, continuity and storage ownership.
 - [MVP contract](dolt-mvp-contract.md) covers callers, domain operations, open questions and acceptance.
-- [Workspace contract](dolt-workspace-contract.md) covers the descriptor, XDG configuration, local bindings, runtime state and private conversations.
+- [Workspace contract](dolt-workspace-contract.md) covers the descriptor, XDG configuration, local bindings, and runtime state.
 - [Relational schema](dolt-schema.md) covers tables, constraints and validation.
 
 Begin with [read-only schema and record validation (#10)](https://github.com/mols3131d/hive-system/issues/10)

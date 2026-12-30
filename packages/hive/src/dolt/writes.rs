@@ -325,7 +325,7 @@ fn open_verified_writer(
             "SELECT GRANTEE, TABLE_NAME, PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES
          WHERE TABLE_SCHEMA = 'db' AND GRANTEE = ?
          AND TABLE_NAME IN ('issues', 'issue_updates', 'workspace_counters', 'operation_receipts', 'task_schemas',
-                            'artifacts', 'artifact_areas', 'artifact_issues', 'areas', 'projects', 'project_issues', 'issue_dependencies', 'bots', 'issue_claims')",
+                            'artifacts', 'artifact_areas', 'artifact_issues', 'areas', 'projects', 'project_issues', 'issue_dependencies', 'issue_claims')",
             (&grantee,),
         )
         .map_err(read_error)?;

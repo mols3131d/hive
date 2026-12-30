@@ -14,7 +14,6 @@ export const shareableErrorCodes = new Set([
   "CONSTRAINT_VIOLATION",
   "ALREADY_EXISTS",
   "REQUEST_CONFLICT",
-  "ALREADY_CLAIMED",
   "CLAIM_CONFLICT",
   "CLAIM_MISMATCH",
   "STALE_REVISION",

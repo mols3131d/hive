@@ -327,12 +327,10 @@ fn readiness_checks_each_launch_and_only_the_intended_work() {
             "fail",
             Some("context"),
         );
-        observe(
-            &[&args[..], &["--bot", ABSENT]].concat(),
-            3,
-            "fail",
-            Some("context"),
-        );
+        let obsolete = device.hive(&device.repo, &[&args[..], &["--bot", ABSENT]].concat(), 2);
+        assert_eq!(obsolete["error"]["code"], "INVALID_ARGUMENT");
+        assert!(obsolete.get("data").is_none());
+        private(&obsolete.to_string());
         observe(
             &replace(&args, "--task", PARENT),
             2,

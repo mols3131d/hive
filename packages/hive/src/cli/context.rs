@@ -21,9 +21,6 @@ pub(crate) struct ContextResolveArgs {
     /// Exact workflow participant reference.
     #[arg(long, value_name = "REF")]
     pub(crate) actor: Option<String>,
-    /// Include the verified Soul of this active registered Bot.
-    #[arg(long, value_name = "UUID")]
-    pub(crate) bot: Option<String>,
     #[arg(long, value_name = "UUID")]
     pub(crate) area: Option<String>,
     /// Read a Task by UUID or quoted number such as '#42', including its saved schema and documents.

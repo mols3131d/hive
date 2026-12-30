@@ -5,8 +5,8 @@ pub(super) mod bundle;
 mod tests;
 
 use super::{
-    MAX_BLOB_BYTES, disable_status_filters, git_command, git_line, is_full_lowercase_oid,
-    is_full_oid, relative_git_path, unavailable_blob,
+    disable_status_filters, git_command, git_line, is_full_lowercase_oid, is_full_oid,
+    unavailable_blob,
 };
 use std::ffi::OsStr;
 use std::path::Path;
@@ -17,17 +17,6 @@ use sha2::{Digest, Sha256};
 
 use crate::config_file;
 use crate::error::{ErrorCode, HiveError};
-
-pub(crate) fn read_asset_blob(
-    root: &crate::config_file::ScopedDirectory,
-    revision: &str,
-    relative: &Path,
-) -> Result<Option<Vec<u8>>, HiveError> {
-    let repository = AssetRepository::open(root)?;
-    let body = repository.read(revision, relative)?;
-    repository.verify_selection(root)?;
-    Ok(body)
-}
 
 /// Bind current context to the explicitly selected clean asset HEAD.
 pub(crate) struct PinnedAssets<'a> {
@@ -63,10 +52,6 @@ impl<'a> PinnedAssets<'a> {
         };
         pinned.recheck()?;
         Ok(pinned)
-    }
-
-    pub(crate) fn read_blob(&self, relative: &Path) -> Result<Option<Vec<u8>>, HiveError> {
-        self.repository.read(self.revision, relative)
     }
 
     pub(crate) fn recheck(&self) -> Result<(), HiveError> {
@@ -297,13 +282,6 @@ impl AssetRepository {
             && self.git_dir.same_directory(&current.git_dir)?
             && self.objects.same_directory(&current.objects)?)
     }
-
-    fn read(&self, revision: &str, relative: &Path) -> Result<Option<Vec<u8>>, HiveError> {
-        validate_asset_blob_selection(revision, relative)?;
-        let config = self.git_dir.read(OsStr::new("config"))?.unwrap_or_default();
-        let reader = AssetObjectReader::new(&self.objects, &config, revision.len())?;
-        read_committed_asset_blob(&|| reader.command(), revision, relative)
-    }
 }
 
 struct AssetObjectReader<'a> {
@@ -355,7 +333,7 @@ impl<'a> AssetObjectReader<'a> {
             )
         };
         let repository = tempfile::Builder::new()
-            .prefix("hive-soul-git-")
+            .prefix("hive-asset-git-")
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(scratch)
             .map_err(io_error)?;
@@ -381,41 +359,6 @@ impl<'a> AssetObjectReader<'a> {
         command.env("GIT_OBJECT_DIRECTORY", objects);
         Ok(command)
     }
-}
-
-fn validate_asset_blob_selection(revision: &str, relative: &Path) -> Result<(), HiveError> {
-    if !is_full_oid(revision) {
-        return Err(HiveError::new(
-            ErrorCode::InvalidArgument,
-            "A snapshot requires a full Git commit object ID",
-        ));
-    }
-    relative_git_path(relative)?;
-    Ok(())
-}
-
-pub(crate) fn read_committed_asset_blob(
-    git: &impl Fn() -> Result<Command, HiveError>,
-    revision: &str,
-    relative: &Path,
-) -> Result<Option<Vec<u8>>, HiveError> {
-    validate_asset_blob_selection(revision, relative)?;
-    let mut oid = committed_asset_tree(git, revision)?;
-    let mut path = relative.components().peekable();
-    while let Some(component) = path.next() {
-        let tree = verified_asset_object(git, "tree", &oid, 1024 * 1024)?;
-        let Some(child) = asset_tree_child(
-            &tree,
-            component.as_os_str().as_encoded_bytes(),
-            revision.len() / 2,
-            path.peek().is_none(),
-        )?
-        else {
-            return Ok(None);
-        };
-        oid = child;
-    }
-    verified_asset_object(git, "blob", &oid, MAX_BLOB_BYTES).map(Some)
 }
 
 fn committed_asset_tree(
@@ -507,73 +450,6 @@ fn asset_config_value(
             "Could not determine the assets Git repository format.",
         )),
     }
-}
-
-struct AssetTreeEntry<'a> {
-    mode: &'a [u8],
-    name: &'a [u8],
-    oid: &'a [u8],
-}
-
-impl AssetTreeEntry<'_> {
-    fn hex_oid(&self) -> String {
-        use std::fmt::Write;
-
-        let mut hex = String::with_capacity(2 * self.oid.len());
-        for byte in self.oid {
-            write!(hex, "{byte:02x}").expect("writing to a string cannot fail");
-        }
-        hex
-    }
-}
-
-fn take_asset_tree_entry<'a>(
-    tree: &mut &'a [u8],
-    oid_bytes: usize,
-) -> Result<AssetTreeEntry<'a>, HiveError> {
-    // Each raw tree entry is "<mode> <name>\0" plus a binary object ID.
-    let mut parts = tree.splitn(2, |byte| *byte == 0);
-    let header = parts.next().ok_or_else(unavailable_blob)?;
-    let rest = parts.next().ok_or_else(unavailable_blob)?;
-    let mut header = header.splitn(2, |byte| *byte == b' ');
-    let mode = header.next().ok_or_else(unavailable_blob)?;
-    let name = header.next().ok_or_else(unavailable_blob)?;
-    let (oid, rest) = rest
-        .split_at_checked(oid_bytes)
-        .ok_or_else(unavailable_blob)?;
-    *tree = rest;
-    Ok(AssetTreeEntry { mode, name, oid })
-}
-
-fn asset_tree_child(
-    mut tree: &[u8],
-    name: &[u8],
-    oid_bytes: usize,
-    leaf: bool,
-) -> Result<Option<String>, HiveError> {
-    let mut found = None;
-    while !tree.is_empty() {
-        let entry = take_asset_tree_entry(&mut tree, oid_bytes)?;
-        if entry.name != name {
-            continue;
-        }
-        if found.is_some() {
-            return Err(unavailable_blob());
-        }
-        let matches_path_type = if leaf {
-            matches!(entry.mode, b"100644" | b"100755")
-        } else {
-            entry.mode == b"40000"
-        };
-        if !matches_path_type {
-            return Err(HiveError::new(
-                ErrorCode::InvalidConfig,
-                "The committed Soul path must use directories and end in a regular file.",
-            ));
-        }
-        found = Some(entry.hex_oid());
-    }
-    Ok(found)
 }
 
 fn execute_asset(

@@ -35,14 +35,13 @@ pub(crate) use target::{
 pub(crate) use tools::{Installed, probe_versions, restrict_db_modes};
 
 const POLICY_REVISION: &str = "c66b3c50150e18426485d134de92c6b311dac125";
-const PAYLOAD_ENTRIES: [&str; 3] = ["db", "assets", "conversations"];
+const PAYLOAD_ENTRIES: [&str; 2] = ["db", "assets"];
 
 struct Prepared {
     db: File,
     dolt: File,
     assets: File,
     git: File,
-    conversations: File,
     asset_proof: InitialAssetProof,
     registration: Option<registration::FreshRegistration>,
 }
@@ -90,7 +89,6 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
         }
         let db = open_directory(&payload.join("db"))?;
         let assets = open_directory(&payload.join("assets"))?;
-        let conversations = open_directory(&payload.join("conversations"))?;
         let (db_commit, dolt) = tools.initialize_db(&fd_path(&db), &workspace_id)?;
         let (asset_commit, git) = tools.initialize_assets(&fd_path(&assets))?;
         let asset_proof = InitialAssetProof::capture(&git, asset_commit)?;
@@ -99,7 +97,6 @@ pub(super) fn run(target: &Path, register_runtime: bool) -> Result<Value, HiveEr
             dolt,
             assets,
             git,
-            conversations,
             asset_proof,
             registration,
         };

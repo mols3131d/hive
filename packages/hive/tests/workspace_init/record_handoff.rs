@@ -466,6 +466,7 @@ fn resume(session: Session<'_>) -> Value {
         ),
         ("actor_ref", json!("fixture-other"), 6, "UNAUTHORIZED"),
         ("task_id", json!(ABSENT), 6, "UNAUTHORIZED"),
+        ("bot_id", json!(ABSENT), 2, "INVALID_ARGUMENT"),
     ] {
         let mut denied = session.declaration(&found, note, "read_handoff_body");
         denied[key] = value;
@@ -784,8 +785,8 @@ fn record_handoff_requires_explicit_selection_across_pages() {
         assert_eq!(refused["error"]["code"], "AMBIGUOUS_SCOPE");
         assert!(!refused.to_string().contains("Selected body"));
 
-        let denied = session.run(&[query.as_slice(), &["--bot", ABSENT]].concat(), 6);
-        assert_eq!(denied["error"]["code"], "UNAUTHORIZED");
+        let denied = session.run(&[query.as_slice(), &["--bot", ABSENT]].concat(), 2);
+        assert_eq!(denied["error"]["code"], "INVALID_ARGUMENT");
         assert!(denied.get("data").is_none());
         let third = &listed["data"]["artifacts"][2];
         assert_eq!(third["revision"], "rev-3");

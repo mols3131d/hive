@@ -37,7 +37,8 @@ pub(super) struct NoteEvidence {
     pub(super) request_id: String,
     pub(super) fingerprint: String,
     pub(super) actor_ref: String,
-    pub(super) bot_id: Option<String>,
+    #[serde(default, skip_serializing, rename = "bot_id")]
+    _legacy_identity: (),
     pub(super) area_id: String,
     pub(super) issue_id: String,
     pub(super) expected_issue_revision: String,
@@ -67,7 +68,6 @@ pub(in crate::dolt) struct ScopedNote {
     pub(in crate::dolt) result: NoteResult,
     claim_id: Option<String>,
     expected_issue_revision: String,
-    has_bot: bool,
 }
 
 impl ScopedNote {
@@ -77,7 +77,7 @@ impl ScopedNote {
         introduced: &str,
         receipt: &HistoricalReceipt,
     ) -> Result<VerifiedReceipt, HiveError> {
-        if self.claim_id.is_none() || self.has_bot {
+        if self.claim_id.is_none() {
             return Err(pending_commit_uncertain());
         }
         verify_effect(snapshot, introduced, receipt, self, Some(HOLDER_NOTE_KINDS))?;
@@ -133,7 +133,6 @@ pub(in crate::dolt) fn check_scope(
                 result,
                 claim_id: Some(scope.claim_id),
                 expected_issue_revision: scope.expected_issue_revision,
-                has_bot: false,
             });
         }
         Proof::Reviewed(e) => e,
@@ -147,7 +146,6 @@ pub(in crate::dolt) fn check_scope(
         || evidence.area_id != area
         || evidence.issue_id != issue
         || evidence.authorization_ref != receipt.authorization_ref
-        || evidence.bot_id.as_deref().is_some_and(|id| !is_uuid_v7(id))
         || evidence
             .claim_id
             .as_deref()
@@ -177,7 +175,6 @@ pub(in crate::dolt) fn check_scope(
         result,
         claim_id: evidence.claim_id,
         expected_issue_revision: evidence.expected_issue_revision,
-        has_bot: evidence.bot_id.is_some(),
     })
 }
 

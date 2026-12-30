@@ -8,7 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const REVISION: &str = "1111111111111111111111111111111111111111";
 const WORKSPACE: &str = "workspace-fixture";
 const PROJECT: &str = "project-fixture";
-const BOT: &str = "bot-fixture";
 const FILE: &str = "input-fixture.md";
 
 const CONFIGURED_SETUP_ERROR: (&str, i32) = if cfg!(target_os = "linux") {
@@ -129,7 +128,6 @@ fn top_level_help_and_version_run_without_a_workspace() {
         for domain in [
             "task",
             "workspace",
-            "conversation",
             "backup",
             "project",
             "artifact",
@@ -141,6 +139,8 @@ fn top_level_help_and_version_run_without_a_workspace() {
         }
         for obsolete in [
             "\n  issue ",
+            "\n  bot ",
+            "\n  conversation ",
             "\n  memory ",
             "--contract",
             "--at ",
@@ -794,7 +794,6 @@ fn dedicated_parsers_preserve_work_root_at_root_and_leaf() {
             FILE,
         ],
         &["artifact", "list"],
-        &["conversation", "list", "--bot", id],
     ] {
         let name = command[..2].join(" ");
         for args in [
@@ -939,205 +938,6 @@ fn malformed_dolt_config_scope_preserves_late_and_json_options() {
         let args = [command.as_slice(), &[contract_literal, "--json"]].concat();
         assert_scope_error(&args, flag);
     }
-}
-
-#[test]
-fn bot_metadata_requires_a_target_and_exact_show_id() {
-    let sandbox = Sandbox::new();
-    for (command, args) in [
-        ("bot list", &["bot", "list", "--status", "retired"][..]),
-        (
-            "bot show",
-            &["bot", "show", BOT, "--database", "fixture_db"],
-        ),
-    ] {
-        let mut flags = vec!["--json"];
-        flags.extend(args);
-        let (code, status) = if command == "bot show" && cfg!(target_os = "linux") {
-            ("INVALID_ARGUMENT", 2)
-        } else {
-            CONFIGURED_SETUP_ERROR
-        };
-        assert_json_failure(&sandbox.run(&flags), &flags, command, code, status);
-    }
-
-    let target = [
-        "--database",
-        "fixture_db",
-        "--port",
-        "3307",
-        "--workspace-id",
-        "01900000-0000-7000-8000-000000000001",
-    ];
-    for (args, explicit_target) in [
-        (&["list"][..], false),
-        (&["list", "--status", "Active"], true),
-        (&["list", "--limit", "0"], true),
-        (&["list", "--limit", "101"], true),
-        (&["list", "--after", "legacy-key"], true),
-        (&["list", "--workspace", "fixture"], true),
-        (&["list", "--project", "project-fixture"], true),
-        (&["list", "--at", REVISION], true),
-        (&["list", "--authority"], true),
-        (&["show", BOT], true),
-        (&["show", "01900000-0000-4000-8000-00000000000a"], true),
-        (&["show", "01900000-0000-7000-8000-00000000000A"], true),
-    ] {
-        let mut flags = vec!["--json", "bot"];
-        flags.extend(args);
-        if explicit_target {
-            flags.extend(target);
-        }
-        let output = sandbox.run(&flags);
-        let (code, status) = if !explicit_target {
-            CONFIGURED_SETUP_ERROR
-        } else if args.contains(&"--workspace") {
-            if cfg!(target_os = "linux") {
-                ("NOT_FOUND", 3)
-            } else {
-                ("NOT_IMPLEMENTED", 7)
-            }
-        } else {
-            ("INVALID_ARGUMENT", 2)
-        };
-        assert!(output.stderr.is_empty());
-        assert_json_failure(&output, &flags, &format!("bot {}", args[0]), code, status);
-    }
-    sandbox.assert_empty();
-}
-
-#[test]
-fn malformed_dolt_bot_arguments_preserve_trailing_contract_and_format() {
-    let sandbox = Sandbox::new();
-    let target = [
-        "--database",
-        "fixture_db",
-        "--port",
-        "3307",
-        "--workspace-id",
-        "01900000-0000-7000-8000-000000000001",
-    ];
-    let check = |args: &[&str], leaf: &str, code, exit| {
-        let output = sandbox.run(args);
-        let report: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{args:?}: {error}\n{output:?}"));
-        assert_eq!(output.status.code(), Some(exit), "{args:?}: {report}");
-        assert!(output.stderr.is_empty(), "{args:?}");
-        assert_eq!(report["schema_version"], 2, "{args:?}");
-        assert_eq!(report["command"], format!("bot {leaf}"));
-        assert_eq!(report["error"]["code"], code);
-        assert!(report.get("context").is_none(), "{args:?}");
-        report
-    };
-    for (options, code, exit) in [
-        (
-            &["show", "01900000-0000-7000-8000-00000000000A"][..],
-            "INVALID_ARGUMENT",
-            2,
-        ),
-        (&["list", "--limit", "malformed"], "INVALID_ARGUMENT", 2),
-        (&["list", "--limit", "-1"], "INVALID_ARGUMENT", 2),
-        (&["list", "--limit=-1"], "INVALID_ARGUMENT", 2),
-        (&["list", "--limit", "101"], "INVALID_ARGUMENT", 2),
-        (&["list", "--limit"], "INVALID_ARGUMENT", 2),
-        (
-            &["list", "--project", "INVALID_PROJECT"],
-            "INVALID_ARGUMENT",
-            2,
-        ),
-        (&["list", "--cursor", "malformed"], "STALE_CURSOR", 5),
-        (&["list", "--cursor"], "INVALID_ARGUMENT", 2),
-        (&["list", "--cursor", "-1"], "INVALID_ARGUMENT", 2),
-        (&["list", "--cursor=-1"], "STALE_CURSOR", 5),
-        (&["list", "--status", "-1"], "INVALID_ARGUMENT", 2),
-        (&["list", "--status=-1"], "INVALID_ARGUMENT", 2),
-    ] {
-        let (leaf, options) = options.split_first().unwrap();
-        let args = [&["bot", leaf][..], &target, options, &["--json"]].concat();
-        check(&args, leaf, code, exit);
-    }
-
-    let report = check(
-        &[
-            "bot",
-            "show",
-            "01900000-0000-7000-8000-00000000000a",
-            "--asset-commit",
-            REVISION,
-            "--asset-commit",
-            REVISION,
-            "--json",
-        ],
-        "show",
-        "INVALID_ARGUMENT",
-        2,
-    );
-    assert_eq!(report["error"]["message"], "Arguments conflict.");
-
-    let command = ["bot", "list"];
-    let trailing = ["--json"];
-    for (flag, value) in [
-        ("--database", "fixture_db"),
-        ("--workspace-id", "01900000-0000-7000-8000-000000000001"),
-        ("--port", "3307"),
-        ("--status", "active"),
-        ("--cursor", "cursor-fixture"),
-        ("--limit", "25"),
-    ] {
-        let other = target
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .filter(|pair| pair[0] != flag)
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>();
-        for invalid in [&[flag][..], &[flag, "-1"]] {
-            let args = [&command[..], &other, invalid, &trailing].concat();
-            check(&args, "list", "INVALID_ARGUMENT", 2);
-        }
-        let duplicate = [flag, value, flag, value];
-        let args = [&command[..], &other, &duplicate, &trailing].concat();
-        let report = check(&args, "list", "INVALID_ARGUMENT", 2);
-        assert_eq!(
-            report["error"]["message"], "Arguments conflict.",
-            "{args:?}"
-        );
-    }
-
-    for flag in ["--project", "--workspace"] {
-        let empty = format!("{flag}=");
-        for invalid in [&[flag][..], &[flag, "-1"], &[empty.as_str()]] {
-            let root = [invalid, &trailing, &command, &target].concat();
-            let leaf = [&command[..], &target, invalid, &trailing].concat();
-            check(&root, "list", "INVALID_ARGUMENT", 2);
-            check(&leaf, "list", "INVALID_ARGUMENT", 2);
-        }
-    }
-
-    for (literal, exit) in [
-        ("--project=--json", 2),
-        ("--cursor=--json", 5),
-        ("--status=--json", 2),
-        ("--database=--json", 2),
-        ("--workspace-id=--json", 2),
-    ] {
-        let command = ["bot", "list"];
-        let trailing = [];
-        let args = [&command[..], &target, &[literal], &trailing].concat();
-        let output = sandbox.run(&args);
-        assert_eq!(output.status.code(), Some(exit), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}");
-        assert!(!output.stderr.is_empty(), "{args:?}");
-        if literal == "--project=--json" {
-            let args = [&[literal][..], &command, &target, &trailing].concat();
-            let output = sandbox.run(&args);
-            assert_eq!(output.status.code(), Some(exit), "{args:?}");
-            assert!(output.stdout.is_empty(), "{args:?}");
-            assert!(!output.stderr.is_empty(), "{args:?}");
-        }
-    }
-    sandbox.assert_empty();
 }
 
 #[test]
@@ -2279,81 +2079,6 @@ fn malformed_project_write_values_keep_the_envelope() {
 }
 
 #[test]
-fn malformed_bot_register_keeps_the_late_envelope() {
-    let sandbox = Sandbox::new();
-    for command in [["help", "bot", "register"], ["bot", "help", "register"]] {
-        for args in [
-            command.to_vec(),
-            [&["--workspace", "task"][..], &command].concat(),
-        ] {
-            let help = sandbox.run(&args);
-            assert!(help.status.success(), "{args:?}: {help:?}");
-            assert!(String::from_utf8_lossy(&help.stdout).contains("--asset-revision"));
-            assert!(help.stderr.is_empty());
-        }
-    }
-    let command = ["bot", "register", "--slug", "fixture"];
-    let selectors = ["--json"];
-    for invalid in [
-        &["--unknown=--contract=1"][..],
-        &["--slug", "duplicate-slug"],
-        &["unexpected-position"],
-    ] {
-        let args = [&command[..], invalid, &selectors].concat();
-        let output = sandbox.run(&args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["schema_version"], 2);
-        assert_eq!(report["command"], "bot register");
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-    }
-    let literal = sandbox.run(&["bot", "register", "--unknown=--json"]);
-    assert_eq!(literal.status.code(), Some(2));
-    assert!(literal.stdout.is_empty());
-    assert!(!literal.stderr.is_empty());
-    sandbox.assert_empty();
-}
-
-#[test]
-fn bot_retire_uses_only_the_help_and_error_surface() {
-    let sandbox = Sandbox::new();
-    for command in [
-        ["bot", "retire", "--help"],
-        ["help", "bot", "retire"],
-        ["bot", "help", "retire"],
-    ] {
-        let output = sandbox.run(&command);
-        assert!(output.status.success(), "{command:?}: {output:?}");
-        let help = String::from_utf8_lossy(&output.stdout);
-        assert!(help.contains("--if-match") && help.contains("--evidence-file"));
-    }
-    for invalid in [
-        &[][..],
-        &["--if-match", "duplicate"][..],
-        &["--unknown", "ignored-value"][..],
-        &["--unknown=--contract=1"][..],
-        &["extra-position"][..],
-    ] {
-        let output = sandbox.run(
-            &[
-                &["bot", "retire", "fixture", "--if-match", "revision"][..],
-                invalid,
-                &["--json"],
-            ]
-            .concat(),
-        );
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-        assert!(output.stderr.is_empty());
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["schema_version"], 2);
-        assert_eq!(report["command"], "bot retire");
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-    }
-    sandbox.assert_empty();
-}
-
-#[test]
 fn unknown_project_long_option_recovery_keeps_literals() {
     let sandbox = Sandbox::new();
     for args in [
@@ -2445,344 +2170,6 @@ fn duplicate_and_missing_config_scope_options_preserve_parse_errors() {
 }
 
 #[test]
-fn conversation_show_rejects_default_selection_and_preserves_late_json() {
-    let sandbox = Sandbox::new();
-    let uuid = "01900000-0000-7000-8000-000000000001";
-    let target = [
-        "--workspace-id",
-        uuid,
-        "--database",
-        "fixture",
-        "--port",
-        "3306",
-    ];
-    let selectors = ["--bot", uuid, "--id", uuid];
-    let late = ["--json"];
-    let command = ["conversation", "show"];
-    let default = sandbox.0.join(".local/share/hive/userdata");
-    fs::create_dir_all(&default).unwrap();
-    fs::write(
-        default.join("hive-workspace.yml"),
-        format!(
-            "version: 2\nworkspace_id: {uuid}\nschema_version: 1\npolicy_revision: {REVISION}\n"
-        ),
-    )
-    .unwrap();
-
-    #[cfg(target_os = "linux")]
-    for (args, code, exit) in [
-        (
-            [&command[..], &target, &selectors, &late].concat(),
-            "INVALID_CONFIG",
-            2,
-        ),
-        (
-            [&command[..], &["--workspace", "."], &selectors, &late].concat(),
-            "NOT_FOUND",
-            3,
-        ),
-    ] {
-        assert_json_failure(&sandbox.run(&args), &args, "conversation show", code, exit);
-    }
-
-    for args in [
-        [
-            &command[..],
-            &["--workspace", "."],
-            &target,
-            &["--bot", uuid],
-            &late,
-        ]
-        .concat(),
-        [
-            &command[..],
-            &["--workspace", "."],
-            &target,
-            &["--bot=--json", "--id", uuid],
-            &late,
-        ]
-        .concat(),
-        [
-            &command[..],
-            &["--workspace", "."],
-            &target,
-            &["--bot", uuid, "--id", "private-invalid-selector"],
-            &late,
-        ]
-        .concat(),
-    ] {
-        let output = sandbox.run(&args);
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?} {report}");
-        assert!(output.stderr.is_empty());
-        assert_eq!(report["schema_version"], 2);
-        assert_eq!(report["command"], "conversation show");
-        assert_eq!(report["ok"], false);
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-        assert!(report.get("data").is_none());
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("private-invalid-selector")
-        );
-    }
-
-    let literal = [
-        &command[..],
-        &["--workspace", "."],
-        &target,
-        &["--bot=--json", "--id", uuid],
-    ]
-    .concat();
-    let output = sandbox.run(&literal);
-    assert!(output.stdout.is_empty());
-    assert_eq!(output.status.code(), Some(2));
-}
-
-#[test]
-fn conversation_show_recovers_json_for_duplicate_and_hyphenated_selectors() {
-    let sandbox = Sandbox::new();
-    let uuid = "01900000-0000-7000-8000-000000000001";
-    let command = [
-        "conversation",
-        "show",
-        "--workspace",
-        ".",
-        "--workspace-id",
-        uuid,
-        "--database",
-        "fixture",
-        "--port",
-        "3306",
-    ];
-    let late = ["--json"];
-    for selectors in [
-        &["--bot", uuid, "--bot", uuid, "--id", uuid][..],
-        &[
-            "--bot",
-            uuid,
-            "--id",
-            uuid,
-            "--id",
-            "private-invalid-selector",
-        ],
-        &["--bot", "-invalid", "--id", uuid],
-        &["--bot", uuid, "--id", "-invalid"],
-        &["--bot", uuid, "--bot=--json", "--id", uuid],
-        &["--bot", uuid, "--id", uuid, "--id=--contract"],
-        &["--bot=-invalid", "--id", uuid],
-        &["--bot", uuid, "--id=-invalid"],
-        &["--bot", uuid, "--id"],
-        &["--id", uuid, "--bot"],
-    ] {
-        let args = [&command[..], selectors, &late].concat();
-        let output = sandbox.run(&args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stderr.is_empty(), "{args:?}");
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["schema_version"], 2, "{args:?}");
-        assert_eq!(report["command"], "conversation show");
-        assert_eq!(report["ok"], false);
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-        assert!(report.get("data").is_none());
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(!stdout.contains("-invalid"));
-    }
-
-    for selectors in [
-        &["--bot", uuid, "--bot=--json", "--id", uuid][..],
-        &["--bot", "123", "--id", uuid, "--id=--json"],
-        &["--bot", "-invalid", "--id", uuid, "--", "--json"],
-        &["--bot", uuid, "--id", uuid, "--id", uuid, "--", "--json"],
-        &["--bot", uuid, "--id", uuid, "--id", "--", "--json"],
-    ] {
-        let args = [&command[..], selectors].concat();
-        let output = sandbox.run(&args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stdout.is_empty(), "{args:?}");
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("-invalid"));
-    }
-    sandbox.assert_empty();
-}
-
-#[test]
-fn conversation_show_recovers_output_for_target_and_scope_errors() {
-    let sandbox = Sandbox::new();
-    let uuid = "01900000-0000-7000-8000-000000000001";
-    fs::write(
-        sandbox.0.join("hive-workspace.yml"),
-        format!(
-            "version: 2\nworkspace_id: {uuid}\nschema_version: 1\npolicy_revision: {REVISION}\n"
-        ),
-    )
-    .unwrap();
-    let command = ["conversation", "show"];
-    let output_options = ["--json"];
-    let target = [
-        ["--workspace", "."],
-        ["--workspace-id", uuid],
-        ["--database", "fixture"],
-        ["--port", "3306"],
-        ["--bot", uuid],
-        ["--id", uuid],
-    ];
-    let check = |args: &[&str]| {
-        let output = sandbox.run(args);
-        let report: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{args:?}: {error}\n{output:?}"));
-        assert!(output.status.code().is_some_and(|code| code != 0));
-        assert!(output.stderr.is_empty(), "{args:?}");
-        assert_eq!(report["schema_version"], 2, "{args:?}");
-        assert_eq!(report["command"], "conversation show", "{args:?}");
-        assert_eq!(report["ok"], false, "{args:?}");
-        assert!(report.get("data").is_none(), "{args:?}");
-        let message = report["error"]["message"].as_str().unwrap();
-        for private in ["INVALID", "-hidden", "private-selector", "other-copy"] {
-            assert!(!message.contains(private), "{report}");
-        }
-        (output.status.code(), report)
-    };
-
-    for (flag, valid, duplicate, invalid, root_allowed) in [
-        ("--port", "3306", "3306", "private-selector", false),
-        (
-            "--database",
-            "fixture",
-            "fixture",
-            "private-selector!",
-            false,
-        ),
-        ("--workspace-id", uuid, uuid, "private-selector", false),
-        ("--bot", uuid, uuid, "private-selector", false),
-        ("--id", uuid, uuid, "private-selector", false),
-        (
-            "--workspace",
-            ".",
-            "other-copy",
-            "https://private-selector",
-            true,
-        ),
-        (
-            "--project",
-            "example-project",
-            "other-project",
-            "INVALID",
-            true,
-        ),
-    ] {
-        let other = target
-            .iter()
-            .filter(|pair| pair[0] != flag)
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>();
-        let empty = format!("{flag}=");
-        for (values, expected_message) in [
-            (
-                &[flag, valid, flag, duplicate][..],
-                (!root_allowed).then_some("Arguments conflict."),
-            ),
-            (&[flag, ""], None),
-            (&[empty.as_str()], None),
-            (&[flag, "-1"], None),
-            (
-                &[flag, "-hidden"],
-                Some("An argument has a missing or invalid value."),
-            ),
-            (
-                &[flag, invalid],
-                (flag == "--project").then_some("An argument has a missing or invalid value."),
-            ),
-        ] {
-            for at_root in [false, true] {
-                if at_root && !root_allowed {
-                    continue;
-                }
-                let (root, leaf) = if at_root {
-                    (values, &[][..])
-                } else {
-                    (&[][..], values)
-                };
-                let early = [&output_options[..], root, &command, &other, leaf].concat();
-                let late = [root, &command, &other, leaf, &output_options].concat();
-                let early = check(&early);
-                let late = check(&late);
-                assert_eq!(early, late, "{flag} {values:?} at_root={at_root}");
-                if let Some(message) = expected_message {
-                    assert_eq!(late.0, Some(2));
-                    assert_eq!(late.1["error"]["code"], "INVALID_ARGUMENT");
-                    assert_eq!(late.1["error"]["message"], message, "{flag} {values:?}");
-                }
-            }
-        }
-
-        for at_root in [false, true] {
-            if at_root && !root_allowed {
-                continue;
-            }
-            let literal = format!("{flag}=--json");
-            let literal = [literal.as_str()];
-            let (root, leaf) = if at_root {
-                (&literal[..], &[][..])
-            } else {
-                (&[][..], &literal[..])
-            };
-            let args = [
-                root,
-                &command,
-                &other,
-                &["--port", "3306", "--port", "3306"],
-                leaf,
-                &[],
-            ]
-            .concat();
-            let output = sandbox.run(&args);
-            assert_eq!(output.status.code(), Some(2), "{args:?}");
-            assert!(output.stdout.is_empty(), "{args:?}");
-            assert!(!output.stderr.is_empty(), "{args:?}");
-        }
-    }
-}
-
-#[test]
-fn soul_inspection_checks_uuid_before_resolving_a_target() {
-    let sandbox = Sandbox::new();
-    for endpoint in [
-        &["--work-root", "missing-selected-root"][..],
-        &[
-            "--workspace",
-            "missing-copy",
-            "--workspace-id",
-            "01900000-0000-7000-8000-000000000001",
-            "--database",
-            "db",
-            "--port",
-            "3307",
-        ],
-    ] {
-        let mut args = vec![
-            "--json",
-            "bot",
-            "show",
-            "not-a-uuid",
-            "--asset-commit",
-            REVISION,
-        ];
-        args.extend_from_slice(endpoint);
-        let output = sandbox.run(&args);
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(2), "{report}");
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-        assert_eq!(
-            report["error"]["message"],
-            "Use an exact lowercase UUIDv7 for the Bot ID."
-        );
-        assert!(output.stderr.is_empty());
-    }
-    sandbox.assert_empty();
-}
-
-#[test]
 fn label_list_preserves_scope_and_output_boundaries() {
     let sandbox = Sandbox::new();
     let id = "01900000-0000-7000-8000-000000000001";
@@ -2850,70 +2237,6 @@ fn label_list_preserves_scope_and_output_boundaries() {
         assert!(!output.stderr.is_empty(), "{output:?}");
     }
 
-    sandbox.assert_empty();
-}
-
-#[test]
-fn conversation_list_recovers_scoped_output_without_consuming_values_as_flags() {
-    let sandbox = Sandbox::new();
-    let uuid = "01900000-0000-7000-8000-000000000001";
-    let command = [
-        "conversation",
-        "list",
-        "--workspace",
-        ".",
-        "--workspace-id",
-        uuid,
-        "--database",
-        "fixture",
-        "--port",
-        "3306",
-    ];
-    for malformed in [
-        vec!["--bot", uuid, "--limit", "0"],
-        vec!["--bot", uuid, "--limit", "101"],
-        vec!["--bot", uuid, "--limit", "-private-value"],
-        vec!["--bot", uuid, "--limit", "2", "--limit", "2"],
-        vec!["--bot", uuid, "--cursor"],
-        vec!["--bot", "-private-value"],
-        vec!["--bot", uuid, "--project", "INVALID"],
-        vec!["--bot", uuid, "--private-value"],
-    ] {
-        let args = [&command[..], &malformed[..], &["--json"]].concat();
-        let output = sandbox.run(&args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stderr.is_empty(), "{args:?}");
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["schema_version"], 2);
-        assert_eq!(report["command"], "conversation list");
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-        assert!(report.get("data").is_none());
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("private-value")
-        );
-    }
-    for tail in [
-        &["--bot=--json"][..],
-        &["--bot", uuid, "--limit", "0", "--", "--json"],
-    ] {
-        let output = sandbox.run(&[&command[..], tail].concat());
-        assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
-    }
-    let args = ["--json", "conversation", "list", "--bot", uuid];
-    assert_json_failure(
-        &sandbox.run(&args),
-        &args,
-        "conversation list",
-        if cfg!(target_os = "linux") {
-            "INVALID_CONFIG"
-        } else {
-            "NOT_IMPLEMENTED"
-        },
-        if cfg!(target_os = "linux") { 2 } else { 7 },
-    );
     sandbox.assert_empty();
 }
 
@@ -3213,70 +2536,6 @@ fn workspace_recover_keeps_the_marker_on_unavailable_evidence() {
 }
 
 #[test]
-fn conversation_export_preserves_error_and_literal_boundaries() {
-    let sandbox = Sandbox::new();
-    let uuid = "01900000-0000-7000-8000-000000000001";
-    let command = [
-        "conversation",
-        "export",
-        "--workspace",
-        ".",
-        "--workspace-id",
-        uuid,
-        "--database",
-        "fixture",
-        "--port",
-        "3306",
-        "--bot",
-        uuid,
-        "--id",
-        uuid,
-    ];
-    let late = ["--json"];
-    for destination in [
-        &[][..],
-        &["--destination"],
-        &["--destination="],
-        &["--destination", "-synthetic-path"],
-        &["--destination", "first.md", "--destination=--json"],
-        &["--destination", "list", "--destination=--json"],
-        &["--destination=--json", "--bot", "synthetic-invalid"],
-    ] {
-        let args = [&command[..], destination, &late].concat();
-        let output = sandbox.run(&args);
-        let report: Value = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|error| panic!("{args:?}: {error}\n{output:?}"));
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(output.stderr.is_empty(), "{args:?}");
-        assert_eq!(report["schema_version"], 2, "{args:?}");
-        assert_eq!(report["command"], "conversation export");
-        assert_eq!(report["ok"], false);
-        assert_eq!(report["error"]["code"], "INVALID_ARGUMENT");
-        assert!(report.get("data").is_none());
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("synthetic-")
-        );
-    }
-
-    for suffix in [
-        &["--destination=--json", "--bot", "synthetic-invalid"][..],
-        &["--destination", "-synthetic-path", "--", "--json"],
-    ] {
-        let output = sandbox.run(&[&command[..], suffix].concat());
-        assert_eq!(output.status.code(), Some(2));
-        assert!(output.stdout.is_empty());
-        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic-"));
-    }
-
-    let legacy = [&command[..], &["--destination=--contract", "--json"]].concat();
-    let output = sandbox.run(&legacy);
-    assert_json_failure(&output, &legacy, "conversation export", "NOT_FOUND", 3);
-    sandbox.assert_empty();
-}
-
-#[test]
 fn configured_planning_writes_only_default_the_connection() {
     let sandbox = Sandbox::new();
     let id = "01900000-0000-7000-8000-000000000001";
@@ -3494,25 +2753,6 @@ fn task_note_help_lists_progress_options() {
         assert!(help.stderr.is_empty());
         assert!(String::from_utf8(help.stdout).unwrap().contains(expected));
     }
-    sandbox.assert_empty();
-}
-
-#[test]
-fn conversation_import_help_exposes_explicit_input() {
-    let sandbox = Sandbox::new();
-    for args in [
-        ["conversation", "import", "--help"],
-        ["help", "conversation", "import"],
-    ] {
-        let help = sandbox.run(&args);
-        assert!(help.status.success());
-        let help = String::from_utf8(help.stdout).unwrap();
-        assert!(help.contains("Usage: hive conversation import"));
-        assert!(help.contains("--stdin"));
-    }
-    let help = sandbox.run(&["conversation", "--help"]);
-    assert!(help.status.success());
-    assert!(String::from_utf8(help.stdout).unwrap().contains("import"));
     sandbox.assert_empty();
 }
 
@@ -4111,6 +3351,48 @@ fn task_reconciliation_preserves_contract_selection_and_structured_errors() {
 }
 
 #[test]
+fn removed_registry_and_conversation_routes_are_invalid_for_all_callers() {
+    let sandbox = Sandbox::new();
+    for prefix in [&["--json"][..], &["--json", "--agent"]] {
+        for route in [
+            &["bot", "list"][..],
+            &["bot", "show", "--help"],
+            &["bot", "register", "--help"],
+            &["bot", "retire", "--help"],
+            &["conversation", "list"],
+            &["conversation", "show", "--help"],
+            &["conversation", "import", "--help"],
+            &["conversation", "export", "--help"],
+            &["context", "resolve", "--bot", "private-id", "--help"],
+            &["workspace", "readiness", "--bot=private-id", "--help"],
+            &["backup", "create", "--include-conversations", "--help"],
+            &["backup", "restore", "--include-conversations", "--help"],
+            #[cfg(target_os = "linux")]
+            &["sync", "preview", "--include-conversations", "--help"],
+            #[cfg(target_os = "linux")]
+            &["sync", "offer", "--include-conversations", "--help"],
+            #[cfg(target_os = "linux")]
+            &["sync", "receive", "--include-conversations", "--help"],
+        ] {
+            let args = [prefix, route].concat();
+            let output = sandbox.run(&args);
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+            assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["error"]["code"], "INVALID_ARGUMENT", "{args:?}");
+            assert!(report.get("data").is_none());
+            assert!(!report.to_string().contains("private-id"));
+        }
+    }
+    for path in [["context", "resolve"], ["workspace", "readiness"]] {
+        let output = sandbox.run(&[&path[..], &["--help"]].concat());
+        assert!(output.status.success(), "{path:?}: {output:?}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("--bot"));
+    }
+    sandbox.assert_empty();
+}
+
+#[test]
 fn obsolete_routes_and_options_fail_with_the_dolt_json_envelope() {
     let sandbox = Sandbox::new();
     for suffix in [
@@ -4193,16 +3475,6 @@ fn malformed_commands_recover_only_actual_output_flags() {
             "backup restore",
             &["backup", "restore", "--review-probe=synthetic-value"][..],
         ),
-        (
-            "conversation import",
-            &[
-                "conversation",
-                "import",
-                "--file",
-                "synthetic-file",
-                "--review-probe=synthetic-value",
-            ][..],
-        ),
     ] {
         let text = sandbox.run(args);
         assert_eq!(text.status.code(), Some(2), "{text:?}");
@@ -4243,12 +3515,6 @@ fn malformed_commands_recover_only_actual_output_flags() {
             "synthetic-target",
             "--review-probe=literal",
         ][..],
-        &[
-            "conversation",
-            "import",
-            "--file=--json",
-            "--review-probe=literal",
-        ][..],
     ] {
         let output = sandbox.run(args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -4264,7 +3530,6 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
     for (tail, command) in [
         (&["project", "list", "--json"][..], "project list"),
         (&["artifact", "list", "--json"][..], "artifact list"),
-        (&["conversation", "list", "--json"][..], "conversation list"),
         (&["task", "list", "--all", "--json"][..], "task list"),
         (
             &[
@@ -4337,7 +3602,6 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
         ("project list --bogus", "project list"),
         ("artifact list --bogus", "artifact list"),
         ("artifact list --kind bad", "artifact list"),
-        ("conversation list --bogus", "conversation list"),
         (
             "project create --name A --name B --actor a --request-id r",
             "project create",
@@ -4384,14 +3648,6 @@ fn obsolete_roles_and_repeated_markers_fail_even_with_late_json() {
         Some(2)
     );
 
-    let args = ["--agent", "conversation", "list", "--json"];
-    assert_json_failure(
-        &sandbox.run(&args),
-        &args,
-        "conversation list",
-        "UNAUTHORIZED",
-        6,
-    );
     let args = ["--agent", "project", "list", "--bogus", "--json"];
     assert_json_failure(
         &sandbox.run(&args),
@@ -4491,21 +3747,8 @@ fn agent_operation_denials_precede_target_or_data_access() {
             "workspace stop",
         ),
         (&["config", "show"][..], "config show"),
-        (
-            &[
-                "context",
-                "resolve",
-                "--bot",
-                "unavailable",
-                "--policy-root",
-                "unavailable",
-            ][..],
-            "context resolve",
-        ),
-        (&["bot", "list"][..], "bot list"),
         (&["resource", "list", "--all"][..], "resource list"),
         (&["label", "list", "--all"][..], "label list"),
-        (&["conversation", "list"][..], "conversation list"),
     ] {
         let args: Vec<_> = ["--json", "--agent"]
             .into_iter()
@@ -4582,6 +3825,7 @@ fn sync_subcommands_parse_and_deny_agents_before_access() {
     ] {
         let output = sandbox.run(&["--json", "sync", leaf, "--help"]);
         assert!(output.status.success(), "{leaf}: {output:?}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("--include-conversations"));
     }
     let args = [
         "--json",

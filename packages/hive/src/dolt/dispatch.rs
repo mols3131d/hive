@@ -1,6 +1,5 @@
 //! Route record operations to an explicit endpoint or a registered workspace.
 
-mod conversation;
 mod explicit;
 mod records;
 #[cfg(target_os = "linux")]
@@ -11,8 +10,6 @@ use super::{
     DoltFailure, DoltSuccess,
     issue::{self, IssueView},
 };
-#[cfg(not(target_os = "linux"))]
-use crate::cli::BotCommand;
 use crate::cli::{Command, CommonOptions, Format, IssueCommand, IssueListArgs};
 #[cfg(not(target_os = "linux"))]
 use crate::error::{ErrorCode, HiveError};
@@ -68,15 +65,6 @@ pub(crate) fn dispatch(
     };
     #[cfg(not(target_os = "linux"))]
     {
-        if let Command::Bot(BotCommand::Show {
-            bot_id,
-            asset_commit: Some(_),
-            ..
-        }) = command
-            && let Err(error) = super::bot::check_id(bot_id)
-        {
-            return Err(error);
-        }
         let _ = (args, area, needs.area, needs.project, format);
         Err(DoltFailure::without_context(HiveError::new(
             ErrorCode::NotImplemented,

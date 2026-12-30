@@ -47,7 +47,9 @@ pub(in crate::dolt) struct Declaration {
     issuer_ref: String,
     workspace_id: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    // Earlier callers included an explicit null in actor-only declarations.
+    #[serde(default, rename = "bot_id")]
+    _legacy_identity: (),
     pub(in crate::dolt) area_id: String,
     #[serde(rename = "task_id")]
     pub(in crate::dolt) issue_id: String,
@@ -91,7 +93,6 @@ pub(in crate::dolt) enum CurrentInput<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::dolt) struct Request<'a> {
     pub(in crate::dolt) actor_ref: &'a str,
-    pub(in crate::dolt) bot_id: Option<&'a str>,
     pub(in crate::dolt) invocation_id: &'a str,
     pub(in crate::dolt) observed_at: OffsetDateTime,
     pub(in crate::dolt) input: Option<CurrentInput<'a>>,
@@ -125,7 +126,6 @@ pub(in crate::dolt) fn verify(
     evidence.check_binding(&CurrentBinding {
         workspace_id: expected.workspace_id,
         actor_ref: request.actor_ref,
-        bot_id: request.bot_id,
         invocation_id: request.invocation_id,
     })?;
     #[cfg(test)]
@@ -157,7 +157,6 @@ pub(in crate::dolt) fn verify(
 pub(in crate::dolt) struct CurrentBinding<'a> {
     pub(in crate::dolt) workspace_id: &'a str,
     pub(in crate::dolt) actor_ref: &'a str,
-    pub(in crate::dolt) bot_id: Option<&'a str>,
     pub(in crate::dolt) invocation_id: &'a str,
 }
 
@@ -191,7 +190,6 @@ impl Declaration {
                 RecordKind::OperationReceipt => is_uuid(&evidence.record.id),
                 _ => is_uuid_v7(&evidence.record.id),
             }
-            || evidence.bot_id.as_deref().is_some_and(|id| !is_uuid_v7(id))
             || ![
                 &evidence.evidence_id,
                 &evidence.revision,
@@ -231,12 +229,11 @@ impl Declaration {
     ) -> Result<(), HiveError> {
         if self.workspace_id != request.workspace_id
             || self.actor_ref != request.actor_ref
-            || self.bot_id.as_deref() != request.bot_id
             || self.invocation_id != request.invocation_id
         {
             return Err(HiveError::new(
                 ErrorCode::Unauthorized,
-                "The current workflow declaration does not match the requested workspace, actor, Bot, or invocation.",
+                "The current workflow declaration does not match the requested workspace, actor or invocation.",
             ));
         }
         Ok(())

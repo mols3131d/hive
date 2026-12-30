@@ -63,9 +63,7 @@ New Tasks require an explicit schema. [Create a Task](guides/getting-started.md#
 The CLI distinguishes [operator and agent calls](architecture/dolt-mvp-contract.md#callers-and-routine-work).
 Agents keep `--agent` on every call. An assignment grants no additional
 access to private records or authority to publish externally.
-[#183](https://github.com/mols3131d/hive/issues/183) updates the earlier
-identity and reporting decisions in [#34](https://github.com/mols3131d/hive-system/issues/34)
-and [#132](https://github.com/mols3131d/hive-system/issues/132).
+[The host](guides/codex-cli.md) manages agent identity and session access.
 
 ## Outcomes
 
@@ -94,11 +92,8 @@ and [#132](https://github.com/mols3131d/hive-system/issues/132).
   Claims there. Support concurrent sessions in one active development
   environment per project and sequential handoff between devices. Only
   one installation may write to a workspace at a time.
-- Keep portable agent identities in Git-tracked `SOUL.md` files. Let users
-  explicitly import and read selected conversations as UTF-8 Markdown in
-  private local storage outside Git worktrees and identity files. Exclude
-  conversations from context resolution and ordinary backups by default.
-  Allow explicit export or backup inclusion for portability.
+- Leave agent profiles and session histories with the host. Use scoped Task
+  records, Artifacts and handoffs to resume work across sessions.
 - Keep setup and operation lightweight with explicit configuration, optional
   local bindings, explicit synchronization and user-controlled backup and
   restore. Reuse existing Git credentials and repository-specific identities.
@@ -114,13 +109,12 @@ and [#132](https://github.com/mols3131d/hive-system/issues/132).
 - Hive does not orchestrate agents, route models, control sessions, deliver
   messages or schedule notifications. It does not provide identity management,
   sandboxing or credential brokering.
-- Hive does not capture sessions implicitly, read raw host session databases,
-  archive every execution or learn agent personalities autonomously.
+- Hive does not capture sessions, read host session databases or maintain
+  agent profiles or conversation archives.
 - The MVP uses a local Dolt SQL Server. It excludes simultaneous writes from
   multiple installations, automatic synchronization, distributed locks,
   automatic leases and automatic retention cleanup. It defers MCP, a separate
-  Hive service, continuous remote synchronization, curated Bot Memory
-  operations and a wholesale Dolt redesign. Preserve the pinned Memory table.
+  Hive service, continuous remote synchronization and a wholesale Dolt redesign.
 
 ## Acceptance
 
@@ -155,9 +149,8 @@ integrations separately.
 - Verify that ordinary setup and record operations leave an external project's
   tracked and untracked files, Git configuration and hooks untouched. Test
   explicitly enabled local bindings and repository-specific Git identities.
-- Start with a fresh workspace and verify paired Dolt and Soul Git backup and
-  restore on disposable copies. Read an explicitly imported conversation and
-  verify its default exclusion from backups. Hand off the workspace without
+- Start with a fresh workspace and verify paired Dolt and Git asset backup
+  and restore on disposable copies. Hand off the workspace without
   losing Task identities, numbers or history. A workspace authority switch
   requires separate explicit operator approval.
 

@@ -10,7 +10,7 @@ use super::{CommonOptions, DoltTargetArgs};
 pub(crate) enum DevCommand {
     /// Print the supported hive-dev protocol.
     Capability,
-    /// Register a backup copy in hive-dev without importing conversations.
+    /// Register a backup copy in hive-dev.
     Import {
         /// Completed backup create directory.
         #[arg(long)]
@@ -38,9 +38,6 @@ pub(crate) struct ReadinessArgs {
     /// Host-approved workflow participant for reference discovery.
     #[arg(long, value_name = "REF")]
     pub(crate) actor: String,
-    /// Verify the Soul of this active registered Bot, when selected.
-    #[arg(long, value_name = "UUID")]
-    pub(crate) bot: Option<String>,
     /// Current Context evidence for Directive receipts only.
     #[arg(long, value_name = "PATH")]
     pub(crate) evidence_file: Option<PathBuf>,
@@ -180,9 +177,6 @@ pub(crate) enum BackupCommand {
     Create {
         #[arg(long, value_name = "NEW_DIR")]
         destination: PathBuf,
-        /// Include verified private Bot conversation snapshots.
-        #[arg(long)]
-        include_conversations: bool,
     },
     /// Restore a local backup into a separate inactive workspace.
     Restore {
@@ -190,9 +184,6 @@ pub(crate) enum BackupCommand {
         source: PathBuf,
         #[arg(long, value_name = "EMPTY_DIR")]
         target: PathBuf,
-        /// Restore the private Bot conversations listed in the backup.
-        #[arg(long)]
-        include_conversations: bool,
     },
 }
 

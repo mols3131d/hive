@@ -22,7 +22,7 @@ const assertions = {
   ],
   denied: [
     "operator and agent honor denied Task approval",
-    "agent cannot list Bots",
+    "agent cannot list workspace-wide labels",
     "both targets unchanged",
   ],
   wrong_target: ["target refusal", "both targets unchanged"],
@@ -220,15 +220,15 @@ export class Cases {
       );
       require(denied.error.code ===
         "AUTHORITY_UNVERIFIED", "The agent bypassed a denied Task approval.");
-      const bots = await a.cli(
-        "agent-bots-rejected",
-        ["--agent", "bot", "list"],
+      const labels = await a.cli(
+        "agent-global-labels-rejected",
+        ["--agent", "label", "list", "--all"],
         6,
       );
-      require(bots.error.code === "UNAUTHORIZED" &&
+      require(labels.error.code === "UNAUTHORIZED" &&
         !(
-          "data" in bots
-        ), "The agent must not have access to the Bot registry.");
+          "data" in labels
+        ), "The agent must not access workspace-wide labels.");
     }
     const after = [
       await a.takeSnapshot(`after-${a.slug}`),

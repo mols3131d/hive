@@ -131,7 +131,15 @@ pub(super) struct Evidence {
     request_id: String,
     fingerprint: String,
     actor_ref: String,
-    bot_id: Option<String>,
+    // Reconciliation checks exact receipt bytes. Preserve the old explicit
+    // null only when reading a historical record that contains it.
+    #[serde(
+        default,
+        rename = "bot_id",
+        deserialize_with = "legacy_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    legacy_identity: Option<()>,
     area_id: String,
     issue_id: String,
     expected_issue_revision: String,
@@ -162,6 +170,10 @@ pub(super) struct Evidence {
         skip_serializing_if = "Option::is_none"
     )]
     review: Option<ReviewDecision>,
+}
+
+fn legacy_null<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<()>, D::Error> {
+    <()>::deserialize(deserializer).map(Some)
 }
 
 fn optional_object<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -320,7 +332,6 @@ impl Request<'_> {
             || evidence.expected_issue_revision != self.expected
             || evidence.holder_ref.as_deref() != self.holder
             || evidence.fingerprint != fingerprint
-            || evidence.bot_id.is_some()
             || evidence.withdrawn
             || self.stopped.map(|stopped| &stopped.stop) != evidence.stop.as_ref()
             || ![
@@ -415,5 +426,31 @@ impl Request<'_> {
             return Err(workflow::unverified());
         }
         Ok(observed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconciliation_preserves_the_exact_historical_null_without_accepting_an_id() {
+        let fields = json!({
+            "version": 1, "operation": "issue.cancel", "workspace_id": "workspace",
+            "request_id": "request", "fingerprint": "digest", "actor_ref": "actor",
+            "area_id": "area", "issue_id": "task", "expected_issue_revision": "before",
+            "holder_ref": null, "authorization_ref": "approval", "evidence_id": "evidence",
+            "revision": "r1", "source_ref": "source", "issuer_ref": "issuer",
+            "valid_from": "2026-01-01T00:00:00Z", "expires_at": "2026-01-02T00:00:00Z",
+            "withdrawn": false
+        });
+        let current = serde_json::from_value::<Evidence>(fields).unwrap();
+        let encoded = serde_json::to_string(&current).unwrap();
+        assert!(!encoded.contains("bot_id"));
+        let previous = encoded.replace(r#""area_id":"#, r#""bot_id":null,"area_id":"#);
+        let decoded = serde_json::from_str::<Evidence>(&previous).unwrap();
+        assert_eq!(serde_json::to_string(&decoded).unwrap(), previous);
+        let invalid = previous.replace(r#""bot_id":null"#, r#""bot_id":"other""#);
+        assert!(serde_json::from_str::<Evidence>(&invalid).is_err());
     }
 }
